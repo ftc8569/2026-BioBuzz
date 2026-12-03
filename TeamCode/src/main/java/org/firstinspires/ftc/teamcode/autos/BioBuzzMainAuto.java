@@ -30,6 +30,16 @@ public abstract class BioBuzzMainAuto extends OpMode {
     /** A PUSH shorter than this just sits still with the intake on for its time limit instead of following a tiny
      *  path into the wall (a sub-inch path makes Pedro fight the wall and jitter). */
     private static final double PUSH_MIN_IN = 3.0;
+    /** Before every shot the robot drives straight forward (intake side, which faces the wall at every shot pose)
+     *  until it stops moving against the wall, then shoots. Flip the sign if it drives away from the wall. */
+    private static final double WALL_TOUCH_POWER = 0.35;
+    /** Light forward push while shooting so the robot stays against the wall. */
+    private static final double WALL_HOLD_POWER = 0.10;
+    /** Give up looking for the wall after this long and shoot anyway. */
+    private static final double WALL_TOUCH_TIMEOUT_SEC = 2.0;
+    /** "Stopped against the wall" = slower than this (in/s), checked after WALL_TOUCH_MIN_SEC of pushing. */
+    private static final double WALL_STALL_SPEED = 2.0;
+    private static final double WALL_TOUCH_MIN_SEC = 0.3;
 
     /** false = drive the paths only, with the shooter and intake left alone (for a first test on the field). */
     private static final boolean USE_MECHANISMS = true;
@@ -47,6 +57,8 @@ public abstract class BioBuzzMainAuto extends OpMode {
     private boolean forcedPark = false;
     private boolean done = false;
     private boolean pushInPlace = false;
+    private boolean touchingWall = false;   // SHOOT: still driving into the wall, not shooting yet
+    private double shootStartSec = 0;       // SHOOT: step time when the wall touch ended and shooting started
 
     private Pose pose(double x, double y, double headingDeg) {
         return isBlue() ? poseFactory.of(FIELD_IN - x, FIELD_IN - y, headingDeg + 180) : poseFactory.of(x, y, headingDeg);
@@ -79,6 +91,7 @@ public abstract class BioBuzzMainAuto extends OpMode {
         telemetry.addData("time", "%.1f s (step %.1f s)", autoTimer.seconds(), stepTimer.seconds());
         telemetry.addData("pose", "x %.1f  y %.1f  h %.0f", follower.pose().x(), follower.pose().y(), Math.toDegrees(follower.pose().heading()));
         telemetry.addData("mechanisms", mech.status());
+        if (touchingWall) telemetry.addData("wall", "driving into wall before shooting");
         telemetry.update();
     }
 
@@ -124,7 +137,8 @@ public abstract class BioBuzzMainAuto extends OpMode {
                 if (p != null) startFollowing(p);
                 break;
             case SHOOT:
-                mech.startShooting(s.count);
+                touchingWall = true;
+                follower.manual(WALL_TOUCH_POWER, 0, 0);
                 break;
             default:
                 break;
@@ -132,7 +146,11 @@ public abstract class BioBuzzMainAuto extends OpMode {
     }
 
     private void leave(AutoStep s) {
-        if (s.type == AutoStep.Type.SHOOT) mech.stopShooting();
+        if (s.type == AutoStep.Type.SHOOT) {
+            mech.stopShooting();
+            touchingWall = false;
+            follower.stop();
+        }
     }
 
     private boolean finished(AutoStep s) {
@@ -144,7 +162,17 @@ public abstract class BioBuzzMainAuto extends OpMode {
             case DRIVE:
                 return !followerBusy() || (s.intake && mech.hopperFull()) || t > s.timeoutSec * TIMEOUT_SCALE;
             case SHOOT:
-                return mech.shootingDone() || t > SHOOT_TIMEOUT_SEC;
+                if (touchingWall) {
+                    double speed = Math.hypot(follower.velocity().vx, follower.velocity().vy);
+                    if ((t >= WALL_TOUCH_MIN_SEC && speed < WALL_STALL_SPEED) || t >= WALL_TOUCH_TIMEOUT_SEC) {
+                        touchingWall = false;
+                        shootStartSec = t;
+                        follower.manual(WALL_HOLD_POWER, 0, 0);
+                        mech.startShooting(s.count);
+                    }
+                    return false;
+                }
+                return mech.shootingDone() || t - shootStartSec > SHOOT_TIMEOUT_SEC;
             case WAIT:
                 return t >= s.timeoutSec;
             case WAIT_TIP:

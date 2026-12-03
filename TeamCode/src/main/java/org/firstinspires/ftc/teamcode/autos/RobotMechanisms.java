@@ -18,8 +18,11 @@ import org.firstinspires.ftc.teamcode.Subsytem.ShooterSubsystem;
  * Not tested on a robot. TODO tune the numbers below.
  */
 public class RobotMechanisms implements Mechanisms {
-    /** Flywheel speed as a fraction of full motor speed (0.78 measured for the auto shot). */
-    private static final double SHOOTER_FRACTION = 0.78;
+    /** Flywheel speed as a fraction of ShooterSubsystem.MAX_MOTOR_RPM (6000). 0.585 = 3510 RPM, the auto shot that was
+     *  measured as 0.78 back when MAX_MOTOR_RPM was 4500. TeleOp's default preset is 0.66 (3960 RPM). */
+    private static final double SHOOTER_FRACTION = 0.585;
+    /** Intake power while shooting: full power to push the balls up into the flywheels. */
+    private static final double FEED_POWER = 1.0;
     private static final double INTAKE_POWER = 1.0;
     /** The robot holds at most 3 balls. */
     public static final int MAX_BALLS = 3;
@@ -85,7 +88,7 @@ public class RobotMechanisms implements Mechanisms {
                 feedTimer.reset();
             }
             shooter.setBlockerOverride(feedStarted);
-            intake.setPower(SHOOTER_FRACTION);
+            intake.setPower(FEED_POWER);
             status = feedStarted ? "feeding" : "intake on, blocker closed, waiting for flywheel speed";
         } else if (intakeOn) {
             // Collecting: blocker forced closed so balls can't go out the shooter.
@@ -107,6 +110,13 @@ public class RobotMechanisms implements Mechanisms {
     }
 
     @Override public String status() {
-        return status + "  rpm " + Math.round(shooter.getMeasuredRpm1()) + "/" + Math.round(shooter.getMeasuredRpm2());
+        return status
+                + " | rpm " + Math.round(shooter.getMeasuredRpm1()) + "/" + Math.round(shooter.getMeasuredRpm2())
+                + " target " + Math.round(shooter.getTargetRpm())
+                + " | fly pwr " + String.format("%.2f/%.2f", shooter.getFlywheelPower1(), shooter.getFlywheelPower2())
+                + " | ready " + shooter.getFeedReady()
+                + " | blocker " + (shooter.getBlockerOpen() ? "OPEN" : "closed")
+                + String.format(" (%.2f)", shooter.getBlockerCommandedPosition())
+                + " | " + shooter.getSpeedStatus();
     }
 }
