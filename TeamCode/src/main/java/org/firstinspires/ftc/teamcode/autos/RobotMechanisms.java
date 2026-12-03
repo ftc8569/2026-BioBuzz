@@ -10,11 +10,10 @@ import org.firstinspires.ftc.teamcode.Subsytem.ShooterSubsystem;
  * The autonomous's intake and shooter, built on the TeleOp's subsystems (same motors, same PID shooter).
  *
  * How it works, copied from BioBuzzTeleOp / FeedControls:
- *  - Shooting: the flywheels run at SHOOTER_FRACTION in VELOCITY_PID mode; when ShooterSubsystem.feedReady is true the
- *    blocker is open and the intake motors feed balls at the shooter fraction. There is no ball sensor, so a shot
+ *  - Shooting: the flywheels run at SHOOTER_FRACTION in VELOCITY_PID mode and the intake runs the whole time. The blocker
+ *    stays closed until ShooterSubsystem.feedReady (or SPINUP_FALLBACK_SEC), then stays open while the balls feed. There is no ball sensor, so a shot
  *    of N balls (at most MAX_BALLS) feeds for N * FEED_SEC_PER_BALL seconds (counted from when feeding starts).
- *  - Collecting: flywheels off, intake on. (The blocker opens by itself when the flywheels are at speed, so the
- *    flywheels are stopped while the intake collects.)
+ *  - Collecting: flywheels off, intake on, blocker forced closed. The blocker is only ever open while shooting.
  *  - Otherwise: flywheels pre-spin so a shot is ready on arrival; the intake stays off.
  * Not tested on a robot. TODO tune the numbers below.
  */
@@ -26,10 +25,13 @@ public class RobotMechanisms implements Mechanisms {
     public static final int MAX_BALLS = 3;
     /** Emptying 3 balls takes 4-5 s (measured), so about 1.5 s per ball; 4.5 s for a full load. */
     private static final double FEED_SEC_PER_BALL = 1.5;
+    /** If the flywheels never report "at speed" (PID target too high, encoder issue), open the blocker after this anyway. */
+    private static final double SPINUP_FALLBACK_SEC = 2.0;
 
     private final IntakeSubsystem intake;
     private final ShooterSubsystem shooter;
     private final ElapsedTime feedTimer = new ElapsedTime();
+    private final ElapsedTime shootTimer = new ElapsedTime();
     private boolean intakeOn = false;
     private boolean spin = false;
     private boolean feeding = false;
@@ -49,6 +51,7 @@ public class RobotMechanisms implements Mechanisms {
     public void startShooting(int balls) {
         feeding = true;
         feedStarted = false;
+        shootTimer.reset();
         feedSeconds = Math.min(balls, MAX_BALLS) * FEED_SEC_PER_BALL;
     }
 
@@ -60,6 +63,7 @@ public class RobotMechanisms implements Mechanisms {
         intakeOn = false;
         spin = false;
         shooter.setManualBlockerOpen(false);
+        shooter.setBlockerOverride(false);
         shooter.setFlywheelPower(0.0);
         intake.setPower(0.0);
         status = "stopped";
@@ -73,25 +77,30 @@ public class RobotMechanisms implements Mechanisms {
     @Override
     public void update() {
         if (feeding) {
+            // Shooting: the intake always runs. The blocker holds the balls until the flywheels are at speed
+            // (or the fallback time passes), then stays open for the whole feed.
             shooter.updateShot(SHOOTER_FRACTION, ShooterSubsystem.ControlMode.VELOCITY_PID);
-            if (shooter.getFeedReady()) {
-                if (!feedStarted) { feedStarted = true; feedTimer.reset(); }
-                intake.setPower(SHOOTER_FRACTION);
-                status = "feeding";
-            } else {
-                intake.setPower(0.0);
-                status = "waiting for flywheel speed";
+            if (!feedStarted && (shooter.getFeedReady() || shootTimer.seconds() >= SPINUP_FALLBACK_SEC)) {
+                feedStarted = true;
+                feedTimer.reset();
             }
+            shooter.setBlockerOverride(feedStarted);
+            intake.setPower(SHOOTER_FRACTION);
+            status = feedStarted ? "feeding" : "intake on, blocker closed, waiting for flywheel speed";
         } else if (intakeOn) {
+            // Collecting: blocker forced closed so balls can't go out the shooter.
             shooter.setFlywheelPower(0.0);
+            shooter.setBlockerOverride(false);
             intake.setPower(INTAKE_POWER);
             status = "collecting";
         } else if (spin) {
             shooter.updateShot(SHOOTER_FRACTION, ShooterSubsystem.ControlMode.VELOCITY_PID);
+            shooter.setBlockerOverride(false);
             intake.setPower(0.0);
             status = "flywheel spinning";
         } else {
             shooter.setFlywheelPower(0.0);
+            shooter.setBlockerOverride(false);
             intake.setPower(0.0);
             status = "idle";
         }

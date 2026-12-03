@@ -71,11 +71,18 @@ class ShooterSubsystem @JvmOverloads constructor(
     private var inToleranceSinceNanos = -1L
     private var feedbackEstablished = false
     private var manualBlockerOpen = false
+
+    /** null = automatic (open when at speed); true = force open; false = force closed (e.g. while intaking). */
+    var blockerOverride: Boolean? = null
+        set(value) {
+            field = value
+            updateBlocker()
+        }
     private val controller1 = VelocityPidfController()
     private val controller2 = VelocityPidfController()
 
     companion object {
-        const val MAX_MOTOR_RPM = (3600.0 / 8.0) * 10.0
+        const val MAX_MOTOR_RPM = 6000
         private const val ENCODER_CHECK_NANOS = 3_000_000_000L
         private const val POWER_SPINUP_NANOS = 3_000_000_000L
         private const val READY_SPEED_FRACTION = 0.05
@@ -229,8 +236,11 @@ class ShooterSubsystem @JvmOverloads constructor(
 
     private fun updateBlocker() {
         val manualOpenAllowed = manualBlockerOpen && controlMode == ControlMode.MANUAL_POWER
-        blockerOpen = manualOpenAllowed || feedReady
+        val forced = blockerOverride
+        blockerOpen = forced ?: (manualOpenAllowed || feedReady)
         blockerStatus = when {
+            forced == true -> "Forced open"
+            forced == false -> "Forced closed"
             manualOpenAllowed -> "Manual open"
             requestedPower > 0.0 -> feedReadiness
             manualBlockerOpen -> "Manual override disabled in PID"

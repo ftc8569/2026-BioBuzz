@@ -27,6 +27,9 @@ public abstract class BioBuzzMainAuto extends OpMode {
     private static final double VISION_FALLBACK_SEC = 2.5;
     private static final double AUTO_SEC = 30.0;
     private static final double FIELD_IN = 141.5;   // the field is 141.5 in square; center 70.75
+    /** A PUSH shorter than this just sits still with the intake on for its time limit instead of following a tiny
+     *  path into the wall (a sub-inch path makes Pedro fight the wall and jitter). */
+    private static final double PUSH_MIN_IN = 3.0;
 
     /** false = drive the paths only, with the shooter and intake left alone (for a first test on the field). */
     private static final boolean USE_MECHANISMS = true;
@@ -43,6 +46,7 @@ public abstract class BioBuzzMainAuto extends OpMode {
     private int index = -1;
     private boolean forcedPark = false;
     private boolean done = false;
+    private boolean pushInPlace = false;
 
     private Pose pose(double x, double y, double headingDeg) {
         return isBlue() ? poseFactory.of(FIELD_IN - x, FIELD_IN - y, headingDeg + 180) : poseFactory.of(x, y, headingDeg);
@@ -106,9 +110,16 @@ public abstract class BioBuzzMainAuto extends OpMode {
         AutoStep s = routine.steps.get(i);
         stepTimer.reset();
         mech.intake(s.intake);
+        pushInPlace = false;
         switch (s.type) {
-            case DRIVE:
             case PUSH:
+                Pose here = follower.pose(), target = pose(s.x, s.y, s.headingDeg);
+                if (Math.hypot(target.x() - here.x(), target.y() - here.y()) < PUSH_MIN_IN) {
+                    pushInPlace = true;
+                    break;
+                }
+                // fall through: a real push drives like a DRIVE
+            case DRIVE:
                 Path p = pathTo(s);
                 if (p != null) startFollowing(p);
                 break;
@@ -127,8 +138,10 @@ public abstract class BioBuzzMainAuto extends OpMode {
     private boolean finished(AutoStep s) {
         double t = stepTimer.seconds();
         switch (s.type) {
-            case DRIVE:
             case PUSH:
+                if (pushInPlace) return (s.intake && mech.hopperFull()) || t >= s.timeoutSec;
+                // fall through
+            case DRIVE:
                 return !followerBusy() || (s.intake && mech.hopperFull()) || t > s.timeoutSec * TIMEOUT_SCALE;
             case SHOOT:
                 return mech.shootingDone() || t > SHOOT_TIMEOUT_SEC;
