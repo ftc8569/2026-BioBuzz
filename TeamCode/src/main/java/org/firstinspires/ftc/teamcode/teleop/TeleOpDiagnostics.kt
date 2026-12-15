@@ -4,7 +4,7 @@ import com.bylazar.field.PanelsField
 import com.qualcomm.robotcore.util.RobotLog
 import java.util.Locale
 import org.firstinspires.ftc.robotcore.external.Telemetry
-import org.firstinspires.ftc.teamcode.Subsytem.FieldLocation
+import com.pedropathing.math.Pose
 import org.firstinspires.ftc.teamcode.Subsytem.ShooterSubsystem
 import org.firstinspires.ftc.teamcode.diagnostics.LoopProfiler
 import org.firstinspires.ftc.teamcode.diagnostics.LoopStage
@@ -38,25 +38,21 @@ internal class TeleOpDiagnostics {
 
     fun addDriveRows(
         telemetry: Telemetry,
-        location: FieldLocation,
+        location: Pose,
         driveEncoderDeltas: IntArray,
-        blueHiveHeading: Double?,
-        rotatingToBlueHive: Boolean,
-        hiveAutoAim: HiveAutoAim,
-        hiveAimRequest: HiveAimRequest,
-        latestHeadingError: Double?
+        driver: DriverControlCommand
     ) {
         telemetry.addData("Drive encoder change since last display (ticks)", "FL %d, FR %d, BL %d, BR %d",
             driveEncoderDeltas[0], driveEncoderDeltas[1], driveEncoderDeltas[2], driveEncoderDeltas[3])
-        telemetry.addData("Robot X (in)", location.xInches)
-        telemetry.addData("Robot Y (in)", location.yInches)
-        telemetry.addData("Robot Heading (rad)", location.headingRadians)
-        telemetry.addData("Blue Hive Heading (rad)", blueHiveHeading ?: "Press G1 X to save hive, then G2 Y to aim")
-        telemetry.addData("Turning to Blue Hive", if (rotatingToBlueHive) "Yes (right stick cancels)" else "No")
-        telemetry.addData("HIVE tracking (G1 D-pad right)", hiveAutoAim.enabled)
-        telemetry.addData("HIVE target (G1 D-pad left)", hiveAutoAim.color)
-        telemetry.addData("HIVE aim", hiveAimRequest.status)
-        latestHeadingError?.let { telemetry.addData("Heading Error (rad)", it) }
+        telemetry.addData("Robot X (in)", location.x())
+        telemetry.addData("Robot Y (in)", location.y())
+        telemetry.addData("Robot Heading (rad)", location.heading())
+        telemetry.addData("Blue Hive Heading (rad)", driver.savedHiveHeading ?: "Press G1 X to save hive, then G2 Y to aim")
+        telemetry.addData("Turning to Blue Hive", if (driver.rotatingToSavedHive) "Yes (right stick cancels)" else "No")
+        telemetry.addData("HIVE tracking (G1 D-pad right)", driver.hiveAutoAim.enabled)
+        telemetry.addData("HIVE target (G1 D-pad left)", driver.hiveAutoAim.color)
+        telemetry.addData("HIVE aim", driver.hiveAimRequest.status)
+        driver.headingError?.let { telemetry.addData("Heading Error (rad)", it) }
     }
 
     fun addVisionRows(

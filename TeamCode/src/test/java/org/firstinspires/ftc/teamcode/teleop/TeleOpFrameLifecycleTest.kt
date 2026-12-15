@@ -1,67 +1,58 @@
 package org.firstinspires.ftc.teamcode.teleop
 
-import com.qualcomm.robotcore.hardware.Gamepad
 import dev.nextftc.core.commands.CommandManager
-import dev.nextftc.core.commands.utility.LambdaCommand
-import org.firstinspires.ftc.robotcore.external.Telemetry
-import org.junit.Assert.*
+import org.firstinspires.ftc.teamcode.diagnostics.LoopStage
+import org.junit.Assert.assertEquals
 import org.junit.Test
+import org.mockito.ArgumentMatchers.anyDouble
 import org.mockito.Mockito.*
 
 class TeleOpFrameLifecycleTest {
     @Test fun `real loop reads then computes then commits before telemetry`() {
+        var now = 0L
         val events = mutableListOf<String>()
-        val op = mock(BioBuzzTeleOp::class.java, withSettings().useConstructor().defaultAnswer(CALLS_REAL_METHODS))
-        op.telemetry = mock(Telemetry::class.java)
-        var displayClock = 0L
-        BioBuzzTeleOp::class.java.getDeclaredField("telemetryRefresh").apply { isAccessible = true }
-            .set(op, TelemetryRefresh { displayClock += 50_000_000; displayClock })
-        op.gamepad1 = Gamepad()
-        op.gamepad2 = Gamepad()
-        BioBuzzTeleOp::class.java.getDeclaredField("detailedLogging").apply { isAccessible = true }.set(op, false)
-        BioBuzzTeleOp::class.java.getDeclaredField("hardwareFrame").apply { isAccessible = true }
-            .set(op, HardwareFrame({ op.captureControls(); events += "read" }, { events += "write" }))
-        doNothing().`when`(op).onInit()
-        doReturn(false).`when`(op).opModeInInit()
-        doReturn(false).`when`(op).isStopRequested
-        doReturn(true, true, false).`when`(op).opModeIsActive()
-        doNothing().`when`(op).onStop()
+        val r = TeleOpTestRig(nanoTime = { now }, runFrameworkLoop = true)
+        doAnswer { events += "read"; null }.`when`(r.physical).update()
         doAnswer {
-            LambdaCommand("Compute").setIsDone { false }.setUpdate { events += "compute" }.schedule()
+            if (it.getArgument<Double>(0) != 0.0) events += "write"
             null
-        }.`when`(op).onStartButtonPressed()
-        doAnswer { events += "telemetry"; true }.`when`(op.telemetry).update()
+        }.`when`(r.motors[0]).power = anyDouble()
+        doAnswer { events += "telemetry"; true }.`when`(r.telemetry).update()
+        r.op.gamepad1.right_stick_button = true
         try {
-            op.runOpMode()
-            assertEquals(listOf("read", "compute", "write", "telemetry", "read", "compute", "write", "telemetry"), events)
-        } finally { CommandManager.cancelAll() }
-    }
-    @Test fun `telemetry throttling never skips hardware commits or controller updates`() {
-        var reads = 0
-        var writes = 0
-        var updates = 0
-        val op = mock(BioBuzzTeleOp::class.java, withSettings().useConstructor().defaultAnswer(CALLS_REAL_METHODS))
-        op.telemetry = mock(Telemetry::class.java)
-        op.gamepad1 = Gamepad(); op.gamepad2 = Gamepad()
-        BioBuzzTeleOp::class.java.getDeclaredField("detailedLogging").apply { isAccessible = true }.set(op, false)
-        BioBuzzTeleOp::class.java.getDeclaredField("hardwareFrame").apply { isAccessible = true }
-            .set(op, HardwareFrame({ op.captureControls(); reads++ }, { writes++ }))
-        BioBuzzTeleOp::class.java.getDeclaredField("telemetryRefresh").apply { isAccessible = true }
-            .set(op, TelemetryRefresh { 0L })
-        doNothing().`when`(op).onInit()
-        doReturn(false).`when`(op).opModeInInit()
-        doReturn(false).`when`(op).isStopRequested
-        doReturn(true, true, true, false).`when`(op).opModeIsActive()
-        doNothing().`when`(op).onStop()
-        doAnswer {
-            LambdaCommand("Compute").setIsDone { false }.setUpdate { updates++ }.schedule()
-            null
-        }.`when`(op).onStartButtonPressed()
-        try {
-            op.runOpMode()
-            assertEquals(3, reads); assertEquals(3, updates); assertEquals(3, writes)
-            verify(op.telemetry, times(1)).update()
+            r.runLoops(
+                { r.op.gamepad1.left_stick_y = -.25f },
+                { r.op.gamepad1.left_stick_y = -.5f; r.displayNanos += 50_000_000 }
+            )
+            assertEquals(listOf("read", "write", "telemetry", "read", "write", "telemetry"), events)
+            now += 1_000_000_000
+            val stages = r.profiler.snapshotIfDue()!!.associateBy { it.stage }
+            assertEquals(2L, stages.getValue(LoopStage.COMPUTE).calls)
+            assertEquals(2L, stages.getValue(LoopStage.DRIVE_TOTAL).calls)
+            assertEquals(2L, stages.getValue(LoopStage.MECHANISMS_TOTAL).calls)
         } finally { CommandManager.cancelAll() }
     }
 
+    @Test fun `telemetry throttling never skips hardware commits or controller updates`() {
+        var now = 0L
+        val r = TeleOpTestRig(nanoTime = { now }, runFrameworkLoop = true)
+        r.op.gamepad1.right_stick_button = true
+        try {
+            r.runLoops(
+                { r.op.gamepad1.left_stick_y = -.25f },
+                { r.op.gamepad1.left_stick_y = -.5f },
+                { r.op.gamepad1.left_stick_y = -.75f }
+            )
+            now += 1_000_000_000
+            val stages = r.profiler.snapshotIfDue()!!.associateBy { it.stage }
+            for (stage in listOf(LoopStage.READ_INPUTS, LoopStage.DRIVE_TOTAL, LoopStage.MECHANISMS_TOTAL, LoopStage.WRITE_OUTPUTS)) {
+                assertEquals(stage.label, 3L, stages.getValue(stage).calls)
+            }
+            val ordered = inOrder(r.motors[0])
+            for (power in listOf(.225, .45, .675)) {
+                ordered.verify(r.motors[0]).power = org.mockito.AdditionalMatchers.eq(power, 1e-9)
+            }
+            verify(r.telemetry, times(1)).update()
+        } finally { CommandManager.cancelAll() }
+    }
 }
