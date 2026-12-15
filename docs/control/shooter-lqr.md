@@ -1,5 +1,12 @@
 # Shooter LQR
 
+Flywheel 1 feedback and target ticks/second use the installed 1:1 goBILDA
+encoder's 28 counts/revolution, independently of the selected Hub motor profile.
+A 2786-count geared profile would otherwise display about 50 RPM for a physical
+4975 RPM signal. TeleOp displays both the configured profile counts and the
+effective flywheel 1 conversion counts. Flywheel 2 readings remain diagnostic;
+LQR voltage, at-speed detection, and feed readiness use only flywheel 1.
+
 The velocity shooter uses a one-state discrete LQR instead of FTCLib PIDF. Flywheel 1's measured RPM is the state; both motors receive the same voltage command. Manual shooting, reverse, preset RPM conversion, 1% readiness tolerance and readiness latching are preserved. TeleOp uses its existing once-per-frame cached hardware inputs and final output commit. No additional hardware reads or robot-side characterization routines were added.
 
 ## Model and controller

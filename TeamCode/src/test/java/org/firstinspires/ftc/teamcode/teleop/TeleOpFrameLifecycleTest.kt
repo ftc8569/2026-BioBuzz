@@ -20,7 +20,7 @@ class TeleOpFrameLifecycleTest {
         op.gamepad2 = Gamepad()
         BioBuzzTeleOp::class.java.getDeclaredField("detailedLogging").apply { isAccessible = true }.set(op, false)
         BioBuzzTeleOp::class.java.getDeclaredField("hardwareFrame").apply { isAccessible = true }
-            .set(op, HardwareFrame({ events += "read" }, { events += "write" }))
+            .set(op, HardwareFrame({ op.captureControls(); events += "read" }, { events += "write" }))
         doNothing().`when`(op).onInit()
         doReturn(false).`when`(op).opModeInInit()
         doReturn(false).`when`(op).isStopRequested
@@ -45,7 +45,7 @@ class TeleOpFrameLifecycleTest {
         op.gamepad1 = Gamepad(); op.gamepad2 = Gamepad()
         BioBuzzTeleOp::class.java.getDeclaredField("detailedLogging").apply { isAccessible = true }.set(op, false)
         BioBuzzTeleOp::class.java.getDeclaredField("hardwareFrame").apply { isAccessible = true }
-            .set(op, HardwareFrame({ reads++ }, { writes++ }))
+            .set(op, HardwareFrame({ op.captureControls(); reads++ }, { writes++ }))
         BioBuzzTeleOp::class.java.getDeclaredField("telemetryRefresh").apply { isAccessible = true }
             .set(op, TelemetryRefresh { 0L })
         doNothing().`when`(op).onInit()

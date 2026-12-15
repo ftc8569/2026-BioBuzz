@@ -14,7 +14,8 @@ class DriveSubsystem(hardwareMap: HardwareMap) : Subsystem {
 
     private val motors = listOf(frontLeft, frontRight, backLeft, backRight)
     private var phasedIo = false
-    private var desired = DoubleArray(4)
+    private val desired = DoubleArray(4)
+    private val manualPowers = DoubleArray(4)
     private val committed = DoubleArray(4) { Double.NaN }
     private var threshold = 0.0
 
@@ -62,7 +63,7 @@ class DriveSubsystem(hardwareMap: HardwareMap) : Subsystem {
     }
 
     internal fun forceStop() {
-        desired = DoubleArray(4)
+        desired.fill(0.0)
         commitOutputs(force = true)
     }
 
@@ -76,11 +77,11 @@ class DriveSubsystem(hardwareMap: HardwareMap) : Subsystem {
 
     fun drive(forward: Double, strafe: Double, turn: Double) {
         val denominator = maxOf(abs(forward) + abs(strafe) + abs(turn), 1.0)
-        val fl = (forward + strafe + turn) / denominator * 0.9
-        val fr = (forward - strafe - turn) / denominator * 0.9
-        val bl = (forward - strafe + turn) / denominator * 0.9
-        val br = (forward + strafe - turn) / denominator * 0.9
-        requestWheelPowers(doubleArrayOf(fl, fr, bl, br))
+        manualPowers[0] = (forward + strafe + turn) / denominator * 0.9
+        manualPowers[1] = (forward - strafe - turn) / denominator * 0.9
+        manualPowers[2] = (forward - strafe + turn) / denominator * 0.9
+        manualPowers[3] = (forward + strafe - turn) / denominator * 0.9
+        requestWheelPowers(manualPowers)
     }
 
     fun stop() = drive(0.0, 0.0, 0.0)

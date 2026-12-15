@@ -1,5 +1,10 @@
 package org.firstinspires.ftc.teamcode.teleop
 
+import com.bylazar.field.PanelsField
+import com.qualcomm.hardware.limelightvision.Limelight3A
+import org.firstinspires.ftc.teamcode.vision.*
+import kotlin.math.cos
+import kotlin.math.sin
 import com.bylazar.telemetry.JoinedTelemetry
 import com.bylazar.telemetry.PanelsTelemetry
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp
@@ -18,7 +23,6 @@ import dev.nextftc.core.components.SubsystemComponent
 import dev.nextftc.ftc.NextFTCOpMode
 import com.qualcomm.hardware.lynx.LynxModule
 import com.pedropathing.localization.Localizer
-import com.pedropathing.revhub.localizers.PinpointLocalizer
 import org.firstinspires.ftc.teamcode.Subsytem.DriveSubsystem
 import org.firstinspires.ftc.teamcode.Subsytem.IntakeSubsystem
 import org.firstinspires.ftc.teamcode.Subsytem.FieldLocation
@@ -26,6 +30,17 @@ import org.firstinspires.ftc.teamcode.Subsytem.ShooterSubsystem
 
 @TeleOp(name = "BioBuzz NextFTC Kotlin TeleOp")
 class BioBuzzTeleOp : NextFTCOpMode() {
+    private var hiveVision: SnapScriptVision? = null
+    private var hiveVisionFrame = NO_CAMERA_FRAME
+    private val visionFusion = VisionOdometryFusion()
+    private var visionPlot: VisionFieldPlot? = null
+    private var odometryFieldPose = RobotPose(0.0,0.0,0.0)
+    private var fusedFieldPose = RobotPose(0.0,0.0,0.0)
+    private val hiveAutoAim = HiveAutoAim()
+    private var hiveHeadingLock: PedroHiveHeadingLock? = null
+    private var hiveAimRequest = HiveAimRequest()
+    private var visionPoseForAim: RobotPose? = null
+    private var manualHiveTakeover = false
     private lateinit var shootingDriveHold: ShootingDriveHold
     private lateinit var drive: DriveSubsystem
     private lateinit var intake: IntakeSubsystem
@@ -40,12 +55,12 @@ class BioBuzzTeleOp : NextFTCOpMode() {
     private var hiveLocation: FieldLocation? = null
     private var g1 = ControlSnapshot()
     private var g2 = ControlSnapshot()
-    private var driveEncoderPositions: IntArray? = null
     private lateinit var driveMotors: List<DcMotor>
     private var previousDriveEncoderPositions: IntArray? = null
     private val driveEncoderDeltas = IntArray(4)
     private var latestHeadingError: Double? = null
     private val telemetryRefresh = TelemetryRefresh()
+    private var publishTelemetry = false
     private var previousXButtonPressed = false
     private var previousAimButtonPressed = false
     private var blueHiveHeading: Double? = null
@@ -109,7 +124,9 @@ class BioBuzzTeleOp : NextFTCOpMode() {
             timedTelemetry(telemetry, LoopStage.DS_TELEMETRY_UPDATE),
             timedTelemetry(PanelsTelemetry.ftcTelemetry, LoopStage.PANELS_TELEMETRY_UPDATE)
         )
-        telemetry.setMsTransmissionInterval(50)
+        // Frames are selected every 50 ms before I/O. Give both delegates
+        // headroom for variable time between selection and transmission.
+        telemetry.setMsTransmissionInterval(25)
         drive = DriveSubsystem(hardwareMap)
         driveMotors = listOf("driveFL", "driveFR", "driveBL", "driveBR")
             .map { hardwareMap.get(DcMotor::class.java, it) }
@@ -120,20 +137,31 @@ class BioBuzzTeleOp : NextFTCOpMode() {
         intake.enablePhasedIo()
         shooter.enablePhasedIo()
         // One physical localizer, using exactly the Pedro calibration used before this refactor.
-        pinpoint = PinpointLocalizer(hardwareMap, Constants.localizerConfig)
-        shootingDriveHold = ShootingDriveHold(Constants.create(
-            snapshotLocalizer, BufferedMecanum { powers, threshold -> drive.requestWheelPowers(powers, threshold) }))
+        pinpoint = Constants.createPinpointLocalizer(hardwareMap)
+        val headingFollower=Constants.create(
+            snapshotLocalizer, BufferedMecanum { powers, threshold -> drive.requestWheelPowers(powers, threshold) })
+        shootingDriveHold = ShootingDriveHold(headingFollower)
+        hiveHeadingLock = PedroHiveHeadingLock(headingFollower)
         hubs = hardwareMap.getAll(LynxModule::class.java)
         hubs.forEach { it.bulkCachingMode = LynxModule.BulkCachingMode.MANUAL }
-        bulkInputReader = BulkInputReader(hubs,
-            listOf("shooter1", "shooter2").map { hardwareMap.get(DcMotor::class.java, it) }, driveMotors)
+        val shooter1 = hardwareMap.get(DcMotor::class.java, "shooter1")
+        val shooter2 = hardwareMap.get(DcMotor::class.java, "shooter2")
+        bulkInputReader = BulkInputReader(hubs, listOf(shooter1), driveMotors + listOf(shooter1, shooter2))
         hardwareFrame = HardwareFrame(::readInputs, ::writeOutputs)
         addComponents(SubsystemComponent(drive, intake, shooter))
         shooter.startVoltagePolling()
+        visionPlot = VisionFieldPlot(PanelsField.field)
+        hardwareMap.tryGet(Limelight3A::class.java, "limelight")?.let { camera ->
+            hiveVision = SnapScriptVision(camera).also { it.start() }
+        }
     }
 
     override fun onStartButtonPressed() {
         shooter.startBlockerControl()
+        manualHiveTakeover=false
+        hiveAutoAim.cancel()
+        visionFusion.reset()
+        visionPlot?.clear()
         loopTiming.reset()
         telemetryRefresh.reset()
         profiler.reset()
@@ -160,11 +188,11 @@ class BioBuzzTeleOp : NextFTCOpMode() {
 
     private fun updateDrive() {
         profiler.measure(LoopStage.DRIVE_TOTAL) {
-            driveEncoderPositions?.let { positions ->
-                val previousPositions = previousDriveEncoderPositions ?: positions
-                for (i in driveEncoderDeltas.indices) driveEncoderDeltas[i] = positions[i] - previousPositions[i]
-                previousDriveEncoderPositions = positions
-            }
+            val wasHiveTracking=hiveAutoAim.enabled
+            hiveAutoAim.buttons(g1.dpad_right,g1.dpad_left,g1.right_stick_x.toDouble())
+            if(wasHiveTracking && kotlin.math.abs(g1.right_stick_x)>.05) manualHiveTakeover=true
+            if(hiveAutoAim.enabled) manualHiveTakeover=false
+            if(hiveAutoAim.enabled) rotatingToBlueHive=false
             if (g1.x && !previousXButtonPressed) {
                 hiveLocation = location
                 blueHiveHeading = null
@@ -173,6 +201,7 @@ class BioBuzzTeleOp : NextFTCOpMode() {
             previousXButtonPressed = g1.x
             // Gamepad 1 Y is reserved for hold-to-run manual shooting.
             if (g2.y && !previousAimButtonPressed) {
+                hiveAutoAim.cancel()
                 blueHiveHeading = hiveLocation?.let { kotlin.math.atan2(it.yInches - location.yInches, it.xInches - location.xInches) }
                 rotatingToBlueHive = blueHiveHeading != null
             }
@@ -198,15 +227,26 @@ class BioBuzzTeleOp : NextFTCOpMode() {
                     }
                 }
             }
+            hiveAimRequest=hiveAutoAim.request(hiveVisionFrame.packet,visionPoseForAim,location.headingRadians)
+            val targetHeading=hiveAimRequest.targetHeading
+            if(hiveAutoAim.enabled && targetHeading!=null) {
+                val powers=hiveHeadingLock?.calculate(-g1.left_stick_y.toDouble(),g1.left_stick_x.toDouble(),targetHeading)
+                // Pedro turn is CCW; the existing drive mixer takes clockwise stick turn.
+                turn=powers?.turn()?.let { -it } ?: 0.0
+                headingError=hiveAimRequest.error
+            }
             val shooting = (g1.right_bumper || g1.y) && !g1.left_bumper
+            if(!shooting) manualHiveTakeover=false
+            val stationaryShooting=shooting && !hiveAutoAim.enabled && !manualHiveTakeover
             if (shooting && !shootingDriveHold.active) {
                 rotatingToBlueHive = false
             }
-            val holdPose = Pose(location.xInches, location.yInches, location.headingRadians)
-            val holding = if (shooting || shootingDriveHold.active) {
-                profiler.measure(LoopStage.DRIVE_HOLD) { shootingDriveHold.update(shooting, holdPose) }
+            val holding = if (stationaryShooting || shootingDriveHold.active) {
+                profiler.measure(LoopStage.DRIVE_HOLD) {
+                    shootingDriveHold.update(stationaryShooting, snapshotLocalizer.pose())
+                }
             } else {
-                shootingDriveHold.update(shooting, holdPose)
+                false
             }
             if (!holding) {
                 drive.drive(-g1.left_stick_y.toDouble(), g1.left_stick_x.toDouble(), turn)
@@ -216,13 +256,16 @@ class BioBuzzTeleOp : NextFTCOpMode() {
     }
 
     private fun buildDriveTelemetry() = profiler.measure(LoopStage.DRIVE_TELEMETRY) {
-        telemetry.addData("Drive encoder delta (ticks)", "FL %d, FR %d, BL %d, BR %d",
+        telemetry.addData("Drive encoder change since last display (ticks)", "FL %d, FR %d, BL %d, BR %d",
             driveEncoderDeltas[0], driveEncoderDeltas[1], driveEncoderDeltas[2], driveEncoderDeltas[3])
         telemetry.addData("Robot X (in)", location.xInches)
         telemetry.addData("Robot Y (in)", location.yInches)
         telemetry.addData("Robot Heading (rad)", location.headingRadians)
         telemetry.addData("Blue Hive Heading (rad)", blueHiveHeading ?: "Press G1 X to save hive, then G2 Y to aim")
         telemetry.addData("Turning to Blue Hive", if (rotatingToBlueHive) "Yes (right stick cancels)" else "No")
+        telemetry.addData("HIVE tracking (G1 D-pad right)",hiveAutoAim.enabled)
+        telemetry.addData("HIVE target (G1 D-pad left)",hiveAutoAim.color)
+        telemetry.addData("HIVE aim",hiveAimRequest.status)
         latestHeadingError?.let { telemetry.addData("Heading Error (rad)", it) }
     }
 
@@ -234,6 +277,7 @@ class BioBuzzTeleOp : NextFTCOpMode() {
     }
 
     private companion object {
+        val NO_CAMERA_FRAME = SnapVisionFrame(status = "Configure USB camera as limelight")
         const val HEADING_TOLERANCE_RADIANS = 0.035
         const val TURN_GAIN = 0.8
         const val MIN_AUTO_TURN = 0.12
@@ -243,15 +287,6 @@ class BioBuzzTeleOp : NextFTCOpMode() {
     private fun updateMechanisms() {
         profiler.measure(LoopStage.MECHANISMS_TOTAL) {
             driveIntakeControls.update(g1.left_stick_button)
-            val dpadUp = g1.dpad_up || g2.dpad_up
-            val dpadDown = g1.dpad_down || g2.dpad_down
-            shooterControls.update(g1.y, dpadUp, dpadDown)
-
-            currentShooterPower = shooterControls.requestedPower(
-                reverse = g1.left_bumper,
-                velocityShoot = g1.right_bumper
-            )
-
             profiler.measure(LoopStage.SHOOTER_CONTROL) {
                 shooter.setControlMode(shooterMode)
                 if (currentShooterPower > 0.0) {
@@ -290,7 +325,8 @@ class BioBuzzTeleOp : NextFTCOpMode() {
         computeStartedNanos = null
         hardwareFrame?.commit()
         loopTiming.update()
-        if (!telemetryRefresh.isDue()) return
+        if (!publishTelemetry) return
+        publishTelemetry = false
         if (!detailedLogging) {
             profiler.measure(LoopStage.TELEMETRY_BUILD) {
                 telemetry.addData("Loop interval (ms)", "%.2f", loopTiming.intervalMs)
@@ -301,6 +337,7 @@ class BioBuzzTeleOp : NextFTCOpMode() {
         }
         profiler.measure(LoopStage.TELEMETRY_BUILD) {
             buildDriveTelemetry()
+            buildVisionTelemetry()
             telemetry.addData("LQR interval (ms)", "%.2f", shooter.lqrIntervalMs)
             telemetry.addData("LQR frequency (Hz)", "%.1f", shooter.lqrFrequencyHz)
             telemetry.addData("Loop interval (ms)", "%.2f", loopTiming.intervalMs)
@@ -338,6 +375,7 @@ class BioBuzzTeleOp : NextFTCOpMode() {
             telemetry.addData("Blocker commanded position", "%.2f", shooter.blockerCommandedPosition)
             telemetry.addData("Shooter preset reference RPM", "%.0f", ShooterSubsystem.MAX_MOTOR_RPM)
             telemetry.addData("RPM configuration valid", shooter.rpmConfigurationValid)
+            telemetry.addData("Flywheel 1 conversion ticks/rev", ShooterSubsystem.SHOOTER_ENCODER_TICKS_PER_REV)
             telemetry.addData("Raw ticks/s 1 / 2", "%.0f / %.0f",
                 shooter.measuredTicksPerSecond1, shooter.measuredTicksPerSecond2)
             telemetry.addData("Encoder position ticks 1 / 2", "%d / %d",
@@ -351,7 +389,58 @@ class BioBuzzTeleOp : NextFTCOpMode() {
             reportTimings()
         }
         profiler.measure(LoopStage.TELEMETRY_UPDATE) { telemetry.update() }
+        visionPlot?.let {
+            profiler.measure(LoopStage.FIELD_PLOT) { it.draw(odometryFieldPose, hiveVisionFrame, fusedFieldPose) }
+        }
     }
+
+    private fun buildVisionTelemetry() {
+        telemetry.addData("Vision status", hiveVisionFrame.status)
+        telemetry.addData("Field legend", "Odometry cyan | Limelight magenta | Fused green")
+        fun poseRow(label: String, pose: RobotPose?) {
+            if (pose==null) telemetry.addData(label,"Unavailable")
+            else telemetry.addData(label,"x %.1f in, y %.1f in, heading %.1f deg",
+                pose.xMeters/.0254,pose.yMeters/.0254,Math.toDegrees(pose.headingRadians))
+        }
+        poseRow("Odometry field pose",odometryFieldPose)
+        poseRow("Limelight robot pose",hiveVisionFrame.packet?.robot)
+        poseRow("Fused field pose",fusedFieldPose)
+        telemetry.addData("Vision camera offsets",if (HiveCameraMount.configured) "Measured" else "NOMINAL zero XY; measure in HiveCameraMount")
+        telemetry.addData("Vision capture clock uncertainty (ms)",hiveVisionFrame.uncertaintyMillis ?: "Not synchronized")
+        telemetry.addData("Vision capture age estimate (ms)",hiveVisionFrame.captureMillis?.let { SnapScriptBridge.monotonicMillis()-it } ?: "Not synchronized")
+        hiveVisionFrame.packet?.camera?.let { telemetry.addData("Limelight camera XYZ (in)","%.1f / %.1f / %.1f",it.x/.0254,it.y/.0254,it.z/.0254) }
+        telemetry.addData("Red HIVE CAD delta (deg)",hiveVisionFrame.packet?.redAngle?.let(Math::toDegrees) ?: "Not visible")
+        telemetry.addData("Blue HIVE CAD delta (deg)",hiveVisionFrame.packet?.blueAngle?.let(Math::toDegrees) ?: "Not visible")
+        telemetry.addData("Red HIVE direction",HiveTipState.classify(true,hiveVisionFrame.packet?.redAngle))
+        telemetry.addData("Blue HIVE direction",HiveTipState.classify(false,hiveVisionFrame.packet?.blueAngle))
+    }
+
+    private fun updateVisionEstimates() {
+        val heading=Math.toRadians(HiveVisionTuning.odometryStartHeadingDegrees)
+        val x=location.xInches*.0254; val y=location.yInches*.0254
+        odometryFieldPose=RobotPose(HiveVisionTuning.odometryStartXInches*.0254+cos(heading)*x-sin(heading)*y,
+            HiveVisionTuning.odometryStartYInches*.0254+sin(heading)*x+cos(heading)*y,
+            wrapFieldAngle(heading+location.headingRadians))
+        val camera = hiveVision
+        if (camera == null) {
+            hiveVisionFrame = NO_CAMERA_FRAME
+            fusedFieldPose = odometryFieldPose
+            visionPoseForAim = null
+            return
+        }
+        val v = camera.read()
+        hiveVisionFrame = v
+        val timed=if(v.packet!=null && v.captureMillis!=null && v.uncertaintyMillis!=null &&
+            v.uncertaintyMillis<=HiveVisionTuning.maxClockUncertaintyMs)
+            TimedVisionPose(v.packet.robot,v.captureMillis,v.packet.cameraEntryMillis) else null
+        fusedFieldPose=visionFusion.update(SnapScriptBridge.monotonicMillis(),odometryFieldPose,timed,HiveVisionTuning.fusionGain)
+        // Include the toggle's frame so heading lock can engage in the same loop.
+        visionPoseForAim = if (timed != null && (hiveAutoAim.enabled || g1.dpad_right)) {
+            visionFusion.projectVisionToNow(odometryFieldPose, timed)
+        } else null
+    }
+
+    private fun wrapFieldAngle(angle: Double) = kotlin.math.atan2(sin(angle),cos(angle))
 
     private fun updateLoggingToggle() {
         val pressed = g1.right_stick_button
@@ -359,6 +448,7 @@ class BioBuzzTeleOp : NextFTCOpMode() {
             detailedLogging = !detailedLogging
             // Resume deltas from a fresh baseline after diagnostic reads were skipped.
             previousDriveEncoderPositions = null
+            visionPlot?.clear()
             telemetryRefresh.reset()
             telemetry.clearAll()
         }
@@ -391,22 +481,37 @@ class BioBuzzTeleOp : NextFTCOpMode() {
         g1 = ControlSnapshot.capture(gamepad1)
         g2 = ControlSnapshot.capture(gamepad2)
         updateLoggingToggle()
+        publishTelemetry = telemetryRefresh.isDue()
+        shooterControls.update(g1.y, g1.dpad_up || g2.dpad_up, g1.dpad_down || g2.dpad_down)
+        currentShooterPower = shooterControls.requestedPower(g1.left_bumper, g1.right_bumper)
     }
 
     private fun readInputs() = profiler.measure(LoopStage.READ_INPUTS) {
         captureControls()
-        // Fetch once per needed hub, before any cached motor feedback is decoded.
-        profiler.measure(LoopStage.BULK_READ) { bulkInputReader.read(detailedLogging) }
-        shooter.beginFrame()
-        driveEncoderPositions = if (detailedLogging) profiler.measure(LoopStage.DRIVE_ENCODERS) {
-            driveMotors.map { it.currentPosition }.toIntArray()
-        } else null
+        val diagnostics = publishTelemetry && detailedLogging
+        val velocityControl = currentShooterPower > 0.0 && shooterMode == ShooterSubsystem.ControlMode.VELOCITY_LQR
+        // Fetch each required hub once, before decoding any cached motor feedback.
+        profiler.measure(LoopStage.BULK_READ) { bulkInputReader.read(diagnostics, velocityControl) }
+        shooter.beginFrame(readFeedback = velocityControl, includeDiagnostics = diagnostics)
+        if (diagnostics) profiler.measure(LoopStage.DRIVE_ENCODERS) { sampleDriveEncoders() }
         profiler.measure(LoopStage.PINPOINT) {
             pinpoint.update()
             snapshotLocalizer.capture(pinpoint.state())
             val pose = snapshotLocalizer.pose()
             location = FieldLocation(pose.x(), pose.y(), pose.heading())
         }
+        profiler.measure(LoopStage.VISION_ESTIMATES) { updateVisionEstimates() }
+    }
+
+    private fun sampleDriveEncoders() {
+        val previous = previousDriveEncoderPositions
+        val positions = previous ?: IntArray(driveEncoderDeltas.size)
+        for (i in positions.indices) {
+            val position = driveMotors[i].currentPosition
+            driveEncoderDeltas[i] = if (previous == null) 0 else position - positions[i]
+            positions[i] = position
+        }
+        previousDriveEncoderPositions = positions
     }
 
     private fun writeOutputs() = profiler.measure(LoopStage.WRITE_OUTPUTS) {
@@ -419,6 +524,8 @@ class BioBuzzTeleOp : NextFTCOpMode() {
     private fun safeStop() {
         val actions = listOf<() -> Unit>(
             { CommandManager.cancelAll() },
+            { hiveAutoAim.cancel() },
+            { hiveVision?.stop() },
             { if (::shooter.isInitialized) shooter.stopVoltagePolling() },
             { if (::shootingDriveHold.isInitialized) shootingDriveHold.stop() },
             { if (::drive.isInitialized) drive.forceStop() },

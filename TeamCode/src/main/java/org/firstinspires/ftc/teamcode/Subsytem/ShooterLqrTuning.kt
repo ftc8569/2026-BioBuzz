@@ -23,6 +23,18 @@ class ShooterLqrTuning {
         @JvmField @Volatile var rpmTolerance = DEFAULT_RPM_TOLERANCE
         @JvmField @Volatile var voltageTolerance = DEFAULT_VOLTAGE_TOLERANCE
 
-        internal fun snapshot() = FlywheelLqrConfig(kV, kA, rpmTolerance, voltageTolerance)
+        internal fun snapshot(previous: FlywheelLqrConfig? = null): FlywheelLqrConfig {
+            val modelKV = kV
+            val modelKA = kA
+            val modelRpmTolerance = rpmTolerance
+            val modelVoltageTolerance = voltageTolerance
+            if (previous != null &&
+                previous.kV.toBits() == modelKV.toBits() &&
+                previous.kA.toBits() == modelKA.toBits() &&
+                previous.rpmTolerance.toBits() == modelRpmTolerance.toBits() &&
+                previous.voltageTolerance.toBits() == modelVoltageTolerance.toBits()
+            ) return previous
+            return FlywheelLqrConfig(modelKV, modelKA, modelRpmTolerance, modelVoltageTolerance)
+        }
     }
 }

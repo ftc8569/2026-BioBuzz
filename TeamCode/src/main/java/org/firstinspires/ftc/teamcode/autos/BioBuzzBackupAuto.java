@@ -59,12 +59,15 @@ public abstract class BioBuzzBackupAuto extends OpMode {
     }
 
     @Override
+    public void start() {
+        telemetry.addData("x", () -> follower.pose().x());
+        telemetry.addData("y", () -> follower.pose().y());
+        telemetry.addData("heading (deg)", () -> Math.toDegrees(follower.pose().heading()));
+    }
+
+    @Override
     public void loop() {
         follower.update();
         Scheduler.execute();
-        telemetry.addData("x", follower.pose().x());
-        telemetry.addData("y", follower.pose().y());
-        telemetry.addData("heading (deg)", Math.toDegrees(follower.pose().heading()));
-        telemetry.update();
     }
 }

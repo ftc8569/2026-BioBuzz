@@ -75,14 +75,15 @@ data class HivePoseEstimate(
 /**
  * Nominal positions and orientations of the four sticker assemblies in FIRST's 2026-27 STEP CAD.
  * CAD coordinates have Y up and Z toward the audience; convert to our field axes here.
- * Individual tag centers are spaced 4.5 in, with the asymmetry shown in manual fig. 9-15.
+ * Sticker origins are corners; the cluster center is (8.5, 2.75) in from that origin.
+ * Tag X offsets from center are +6.5, +2.75, -2.75, -6.5 in (manual fig. 9-15).
  */
 object HiveFieldModel {
     private const val INCH = 0.0254
     private const val PIVOT_HEIGHT = 43.95 * INCH
     private val cadToField = Mat3.rows(1.0, 0.0, 0.0, 0.0, 0.0, -1.0, 0.0, 1.0, 0.0)
-    // STEP sticker X/Y point opposite Limelight's legacy target X/Y (right/down as viewed).
-    private val stickerToTagAxes = Mat3.rotZ(Math.PI)
+    // Native target axes relative to the STEP sticker: diag(-1,+1,-1).
+    private val stickerToTagAxes = Mat3.rows(-1.0,0.0,0.0, 0.0,1.0,0.0, 0.0,0.0,-1.0)
     private data class Cluster(val startId: Int, val cadOrigin: Vec3, val cadRotation: Mat3)
     private val clusters = listOf(
         Cluster(30, Vec3(-0.53954, 0.8737950292, -0.3444707674), Mat3.rows(1.0, 0.0, 0.0, 0.0, 0.5, -sqrt(3.0) / 2, 0.0, sqrt(3.0) / 2, 0.5)),
@@ -90,14 +91,30 @@ object HiveFieldModel {
         Cluster(38, Vec3(0.5399623190, 0.8737950292, 0.3444707674), Mat3.rows(-1.0, 0.0, 0.0, 0.0, 0.5, -sqrt(3.0) / 2, 0.0, -sqrt(3.0) / 2, -0.5)),
         Cluster(42, Vec3(0.10816, 1.29338, -0.38227), Mat3.rows(1.0, 0.0, 0.0, 0.0, -0.5, -sqrt(3.0) / 2, 0.0, sqrt(3.0) / 2, -0.5))
     )
-    private val localXInches = doubleArrayOf(6.5, 2.0, -2.5, -7.0)
+    private val localXInches = doubleArrayOf(15.0, 11.25, 5.75, 2.0)
+    private val nominalCellCenters = clusters.map { cluster ->
+        // The mean of the four tag positions lies at the sticker center.
+        cadToField * (cluster.cadOrigin + cluster.cadRotation * Vec3(8.5 * INCH, 2.75 * INCH, 0.0))
+    }
 
     fun isRed(id: Int) = id in 30..37
     fun isBlue(id: Int) = id in 38..45
 
+    /** Audience and opposite cell centers, tipped about the same pivot as the tags. */
+    internal fun cellCenters(red: Boolean, angle: Double): Pair<Vec3, Vec3> {
+        val c = cos(angle)
+        val s = sin(angle)
+        fun center(index: Int): Vec3 {
+            val nominal = nominalCellCenters[index]
+            val relativeZ = nominal.z - PIVOT_HEIGHT
+            return Vec3(nominal.x, c * nominal.y - s * relativeZ, PIVOT_HEIGHT + s * nominal.y + c * relativeZ)
+        }
+        return if (red) center(1) to center(0) else center(2) to center(3)
+    }
+
     fun tagPose(id: Int, hiveAngleRadians: Double): Transform3? {
         val cluster = clusters.firstOrNull { id in it.startId..it.startId + 3 } ?: return null
-        val offset = Vec3(localXInches[id - cluster.startId] * INCH, 0.0, 0.0)
+        val offset = Vec3(localXInches[id - cluster.startId] * INCH, 2.75 * INCH, 0.0)
         val cadCenter = cluster.cadOrigin + cluster.cadRotation * offset
         val nominal = Transform3(cadToField * cadCenter, cadToField * cluster.cadRotation * stickerToTagAxes)
         val pivot = Vec3(0.0, 0.0, PIVOT_HEIGHT)

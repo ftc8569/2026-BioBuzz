@@ -5,7 +5,9 @@ import com.pedropathing.follower.Follower
 import com.pedropathing.ivy.Scheduler
 import com.pedropathing.math.Pose
 import com.pedropathing.paths.Path
+import com.qualcomm.hardware.lynx.LynxModule
 import com.qualcomm.robotcore.hardware.HardwareMap
+import org.firstinspires.ftc.robotcore.external.Func
 import org.firstinspires.ftc.robotcore.external.Telemetry
 import org.firstinspires.ftc.teamcode.Subsytem.IntakeSubsystem
 import org.firstinspires.ftc.teamcode.Subsytem.ShooterSubsystem
@@ -13,6 +15,7 @@ import org.firstinspires.ftc.teamcode.commands.ShootCommand
 import org.firstinspires.ftc.teamcode.pedro.Constants
 import org.junit.Assert.*
 import org.junit.Test
+import org.mockito.ArgumentCaptor
 import org.mockito.ArgumentMatchers.anyDouble
 import org.mockito.Mockito.*
 import kotlin.math.atan2
@@ -23,12 +26,15 @@ class BioBuzzRed1_5Test {
     private class Rig(val auto: BioBuzzRed1_5 = BioBuzzRed1_5()) {
         val follower = mock(Follower::class.java)
         val map = mock(HardwareMap::class.java)
+        val hub = mock(LynxModule::class.java)
         val shotsDone = mutableSetOf<Int>()
         val paths = mutableListOf<Path>()
         var following = false
         var intakePower = 0.0
         var startPose: Pose? = null
         init {
+            `when`(map.getAll(LynxModule::class.java)).thenReturn(listOf(hub))
+            `when`(hub.bulkCachingMode).thenReturn(LynxModule.BulkCachingMode.OFF)
             Follower::class.java.getField("holdEnd").apply { isAccessible = true }
                 .set(follower, ConfigVar.of(true))
             `when`(follower.following()).thenAnswer { following }
@@ -125,6 +131,37 @@ class BioBuzzRed1_5Test {
         rig.auto.stop()
         assertEquals(0.0, rig.intakePower, 0.0)
         verify(rig.follower, atLeastOnce()).stop()
+    }
+
+    @Test fun `each control frame clears the hub cache and stop restores its mode`() = withAuto { rig ->
+        rig.auto.start()
+        verify(rig.hub).bulkCachingMode = LynxModule.BulkCachingMode.MANUAL
+
+        repeat(3) { rig.tick() }
+        val calls = inOrder(rig.hub, rig.follower)
+        repeat(3) {
+            calls.verify(rig.hub).clearBulkCache()
+            calls.verify(rig.follower).update()
+        }
+        verify(rig.hub, times(3)).clearBulkCache()
+
+        rig.auto.stop()
+        verify(rig.hub).bulkCachingMode = LynxModule.BulkCachingMode.OFF
+    }
+
+    @Test fun `telemetry reads the latest pose when transmitted instead of every frame`() = withAuto { rig ->
+        rig.auto.start()
+        val x = ArgumentCaptor.forClass(Func::class.java)
+        verify(rig.auto.telemetry).addData(eq("X (in)"), x.capture())
+        clearInvocations(rig.auto.telemetry, rig.follower)
+
+        repeat(3) { rig.tick() }
+        verify(rig.follower, times(3)).update()
+        verify(rig.follower, never()).pose()
+        verifyNoInteractions(rig.auto.telemetry)
+
+        rig.startPose = Pose(12.0, 34.0, 0.0)
+        assertEquals(12.0, x.value.value())
     }
 
     @Test fun `blue rotates all three red curves and headings while preserving the sequence`() {

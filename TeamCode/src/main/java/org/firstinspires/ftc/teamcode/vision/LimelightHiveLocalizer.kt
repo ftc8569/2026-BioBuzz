@@ -20,8 +20,8 @@ object HiveCameraMount {
     @JvmField var leftInches = 0.0
     @JvmField var heightInches = 12.0
     @JvmField var yawLeftDegrees = 0.0
-    @JvmField var pitchUpDegrees = 0.0
-    @JvmField var rollDegrees = 0.0
+    @JvmField var pitchUpDegrees = 50.0
+    @JvmField var rollDegrees = 180.0
 
     private val levelForwardCamera = Mat3.rows(
         0.0, 0.0, 1.0,

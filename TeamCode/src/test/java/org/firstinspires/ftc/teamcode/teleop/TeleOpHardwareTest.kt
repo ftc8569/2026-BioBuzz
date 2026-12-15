@@ -50,7 +50,7 @@ class TeleOpHardwareTest {
             set("drive", drive); set("shooter", shooter); set("intake", intake)
             set("driveMotors", motors.take(4)); set("hubs", listOf(hub)); set("pinpoint", physical)
             `when`(hub.connectionInfo).thenReturn("USB module 1")
-            set("bulkInputReader", BulkInputReader(listOf(hub), motors.slice(4..5), motors.take(4)))
+            set("bulkInputReader", BulkInputReader(listOf(hub), listOf(motors[4]), motors.take(6)))
             val snapshot = field("snapshotLocalizer") as SnapshotLocalizer
             set("shootingDriveHold", ShootingDriveHold(Constants.create(snapshot, BufferedMecanum { p, t -> drive.requestWheelPowers(p,t) })))
             set("hardwareFrame", HardwareFrame({ call("readInputs") }, { call("writeOutputs") }))
@@ -105,8 +105,48 @@ class TeleOpHardwareTest {
         // Render again without a frame commit, to prove getters themselves are cache-only.
         r.set("hardwareFrame", HardwareFrame({}, {}))
         (r.field("hardwareFrame") as HardwareFrame).begin()
+        r.op.captureControls()
         r.op.onUpdate()
         r.verifyNoHardware()
+    }
+
+    @Test fun `idle loops between telemetry frames skip diagnostic hub and encoder reads`() {
+        val r = Rig()
+        var now = 0L
+        r.set("telemetryRefresh", TelemetryRefresh { now })
+        r.read(); r.compute(); r.op.onUpdate()
+        verify(r.hub).bulkData
+        r.motors.take(6).forEach { verify(it).currentPosition }
+
+        r.clearHardware()
+        now = 10_000_000L
+        r.read(); r.compute(); r.op.onUpdate()
+        verifyNoInteractions(r.hub)
+        r.motors.take(6).forEach { verify(it, never()).currentPosition }
+        r.motors.slice(4..5).forEach { verify(it, never()).velocity }
+        verify(r.physical).update()
+
+        r.clearHardware()
+        now = 50_000_000L
+        r.read(); r.compute(); r.op.onUpdate()
+        verify(r.hub).bulkData
+        r.motors.take(6).forEach { verify(it).currentPosition }
+    }
+
+    @Test fun `LQR starts on a non-display frame with fresh primary velocity only`() {
+        val r = Rig()
+        var now = 0L
+        r.set("telemetryRefresh", TelemetryRefresh { now })
+        r.read(); r.compute(); r.op.onUpdate()
+        r.clearHardware()
+        now = 10_000_000L
+        r.op.gamepad1.right_bumper = true
+        r.read(); r.compute(); r.op.onUpdate()
+        val order = inOrder(r.hub, r.motors[4])
+        order.verify(r.hub).bulkData
+        order.verify(r.motors[4]).velocity
+        r.motors.take(6).forEach { verify(it, never()).currentPosition }
+        verify(r.motors[5], never()).velocity
     }
 
     @Test fun `manual hold manual handoff uses one output cache without an intermediate zero write`() {
@@ -147,6 +187,49 @@ class TeleOpHardwareTest {
         assertEquals(7.0, bulk.averageMs, 0.0)
         val decode = samples.first { it.stage == org.firstinspires.ftc.teamcode.diagnostics.LoopStage.SHOOTER_ENCODERS }
         assertEquals(0.0, decode.averageMs, 0.0)
+    }
+
+    @Test fun `hive tracking preserves translation while shooting and pauses turn on vision loss`() {
+        val r=Rig()
+        val lock=mock(PedroHiveHeadingLock::class.java)
+        `when`(lock.calculate(anyDouble(),anyDouble(),anyDouble())).thenReturn(com.pedropathing.drivetrain.DrivePowers(.4,-.2,.2))
+        r.set("hiveHeadingLock",lock)
+        r.op.gamepad1.dpad_right=true
+        r.op.gamepad1.left_stick_y=-.4f
+        r.op.gamepad1.left_stick_x=.2f
+        r.op.gamepad1.right_bumper=true
+        r.read();r.clearHardware()
+        val pose=org.firstinspires.ftc.teamcode.vision.RobotPose(0.0,-1.0,0.0)
+        val packet=org.firstinspires.ftc.teamcode.vision.SnapScriptPacket(
+            org.firstinspires.ftc.teamcode.vision.Vec3(0.0,-1.0,.4),pose,0.0,0.0,10.0,false)
+        r.set("visionPoseForAim",pose)
+        r.set("hiveVisionFrame",org.firstinspires.ftc.teamcode.vision.SnapVisionFrame(packet=packet))
+        r.compute();r.verifyNoHardware()
+        assertFalse((r.field("shootingDriveHold") as ShootingDriveHold).active)
+        assertEquals(.72,r.drive.commandedPowerMagnitude,1e-6)
+        verify(lock).calculate(anyDouble(),anyDouble(),anyDouble())
+        r.op.gamepad1.dpad_right=false
+        r.read();clearInvocations(lock);r.compute()
+        verifyNoInteractions(lock)
+        assertFalse((r.field("shootingDriveHold") as ShootingDriveHold).active)
+        assertEquals(.54,r.drive.commandedPowerMagnitude,1e-6)
+    }
+
+    @Test fun `manual takeover from hive tracking keeps driving through remainder of shot`() {
+        val r=Rig()
+        r.op.gamepad1.dpad_right=true
+        r.op.gamepad1.left_stick_y=-.4f
+        r.op.gamepad1.right_bumper=true
+        r.read();r.compute()
+        assertFalse((r.field("shootingDriveHold") as ShootingDriveHold).active)
+        r.op.gamepad1.dpad_right=false
+        r.op.gamepad1.right_stick_x=.2f
+        r.read();r.compute()
+        assertFalse((r.field("shootingDriveHold") as ShootingDriveHold).active)
+        assertTrue(r.drive.commandedPowerMagnitude>.4)
+        r.op.gamepad1.right_stick_x=0f
+        r.read();r.compute()
+        assertFalse((r.field("shootingDriveHold") as ShootingDriveHold).active)
     }
 
 }

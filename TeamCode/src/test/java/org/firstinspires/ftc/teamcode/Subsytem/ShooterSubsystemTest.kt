@@ -67,7 +67,8 @@ class ShooterSubsystemTest {
         }
 
         fun rpm(first: Double, second: Double = first) {
-            speed1 = first * cpr1 / 60.0
+            // Physical shooter-1 encoder counts are independent of the selected Hub profile.
+            speed1 = first * 28.0 / 60.0
             speed2 = -second * cpr2 / 60.0
         }
 
@@ -96,6 +97,50 @@ class ShooterSubsystemTest {
         rig.shooter.commitOutputs(force = true)
         rig.shooter.forceStop()
         verify(rig.blocker, never()).setPosition(anyDouble())
+    }
+
+    @Test fun `phased feedback reads only the encoder required by LQR`() {
+        val rig = Rig()
+        rig.shooter.enablePhasedIo()
+        rig.rpm(2880.0, 4000.0)
+        clearInvocations(rig.motor1, rig.motor2)
+
+        rig.shooter.beginFrame(readFeedback = true, includeDiagnostics = false)
+        assertTrue(rig.shooter.updateShot(0.64, ControlMode.VELOCITY_LQR))
+        verify(rig.motor1).velocity
+        verifyNoMoreInteractions(rig.motor1)
+        verifyNoInteractions(rig.motor2)
+        assertEquals(2880.0, rig.shooter.measuredRpm1, 1e-9)
+        assertEquals(0.0, rig.shooter.measuredRpm2, 0.0)
+
+        clearInvocations(rig.motor1, rig.motor2)
+        rig.shooter.beginFrame(readFeedback = false, includeDiagnostics = true)
+        verify(rig.motor1).currentPosition
+        verify(rig.motor1).velocity
+        verify(rig.motor2).currentPosition
+        verify(rig.motor2).velocity
+        assertEquals(4000.0, rig.shooter.measuredRpm2, 1e-9)
+    }
+
+    @Test fun `phased manual and idle frames skip encoders while still sampling battery voltage`() {
+        val rig = Rig()
+        rig.shooter.enablePhasedIo()
+        rig.voltage = 10.0
+        rig.shooter.batteryVoltage.pollOnce()
+        clearInvocations(rig.motor1, rig.motor2)
+
+        rig.shooter.beginFrame(readFeedback = false, includeDiagnostics = false)
+        rig.shooter.updateShot(0.5, ControlMode.MANUAL_POWER)
+        verifyNoInteractions(rig.motor1, rig.motor2)
+        assertEquals(0.6, rig.shooter.flywheelPower1, 1e-9)
+
+        rig.now += 3_000_000_000L
+        rig.shooter.beginFrame(readFeedback = false, includeDiagnostics = false)
+        rig.shooter.updateShot(0.5, ControlMode.MANUAL_POWER)
+        assertTrue(rig.shooter.feedReady)
+        rig.shooter.setFlywheelPower(0.0)
+        assertFalse(rig.shooter.feedReady)
+        verifyNoInteractions(rig.motor1, rig.motor2)
     }
 
     @Test fun `100 Hz LQR ticks use fresh feedback without repeated mode or telemetry reads`() {
@@ -230,6 +275,19 @@ class ShooterSubsystemTest {
         assertEquals(1344.0, rig.shooter.targetTicksPerSecond1, 1e-9)
     }
 
+    @Test fun `geared hub profile does not scale down one to one shooter feedback`() {
+        val rig = Rig(2786.0, 2786.0)
+        rig.speed1 = 1512.0 // 3240 RPM on the installed 28-count encoder.
+        rig.speed2 = Double.NaN // Diagnostic only; cannot affect control or readiness.
+        rig.step(power = 0.72)
+        assertEquals(3240.0, rig.shooter.measuredRpm1, 1e-9)
+        assertEquals(1512.0, rig.shooter.targetTicksPerSecond1, 1e-9)
+        assertTrue(rig.shooter.atSpeed)
+        assertTrue(rig.shooter.feedReady)
+        assertEquals(ShooterLqrTuning.kV * 3240.0 / 12.0, rig.power1, 1e-9)
+        assertEquals(rig.power1, rig.power2, 0.0)
+    }
+
     @Test fun `Panels model changes affect shared LQR output on next loop`() {
         val rig = Rig()
         rig.rpm(2880.0)
@@ -240,6 +298,16 @@ class ShooterSubsystemTest {
         assertEquals(previous * 1.1, rig.power1, 1e-9)
         assertEquals(rig.power1, rig.power2, 0.0)
         verify(rig.motor1).setMode(DcMotor.RunMode.RUN_WITHOUT_ENCODER)
+    }
+
+    @Test fun `unchanged Panels settings reuse their model while live edits replace it`() {
+        val initial = ShooterLqrTuning.snapshot()
+        assertSame(initial, ShooterLqrTuning.snapshot(initial))
+        ShooterLqrTuning.kV = Double.NaN
+        val edited = ShooterLqrTuning.snapshot(initial)
+        assertTrue(edited.kV.isNaN())
+        assertNotSame(initial, edited)
+        assertSame(edited, ShooterLqrTuning.snapshot(edited))
     }
 
     @Test fun `invalid LQR model stops output and closes latched feeding`() {

@@ -12,12 +12,16 @@ internal class BulkInputReader(
     private val feedbackConnections = feedback.map { it.controller.connectionInfo }.toSet()
     private val diagnosticConnections = diagnostics.map { it.controller.connectionInfo }.toSet()
     private val feedbackHubs = hubs.filter { it.connectionInfo in feedbackConnections }
-    private val diagnosticHubs = hubs.filter { it !in feedbackHubs && it.connectionInfo in diagnosticConnections }
+    private val diagnosticHubs = hubs.filter { it.connectionInfo in diagnosticConnections }
+    private val diagnosticOnlyHubs = diagnosticHubs.filter { it !in feedbackHubs }
 
-    fun read(includeDiagnostics: Boolean) {
+    fun read(includeDiagnostics: Boolean, readFeedback: Boolean = true) {
         // SDK getBulkData clears and populates its cache. MANUAL motor getters then
         // decode this response without initiating another hub transaction.
-        feedbackHubs.forEach { it.bulkData }
-        if (includeDiagnostics) diagnosticHubs.forEach { it.bulkData }
+        if (readFeedback) feedbackHubs.forEach { it.bulkData }
+        if (includeDiagnostics) {
+            val needed = if (readFeedback) diagnosticOnlyHubs else diagnosticHubs
+            needed.forEach { it.bulkData }
+        }
     }
 }

@@ -53,9 +53,9 @@ class ShooterSubsystem(
         if (phasedIo) commitOutputs()
     }
 
-    internal fun beginFrame() {
+    internal fun beginFrame(readFeedback: Boolean = true, includeDiagnostics: Boolean = true) {
         frameVoltage = batteryVoltage.voltage
-        sampleSpeeds()
+        if (readFeedback || includeDiagnostics) sampleSpeeds(includeDiagnostics)
     }
 
     internal fun commitOutputs(force: Boolean = false) {
@@ -105,7 +105,7 @@ class ShooterSubsystem(
     var targetRpm = 0.0
         private set
     val targetTicksPerSecond1: Double get() =
-        if (rpmConfigurationValid) targetRpm * configuredTicksPerRev1 / 60.0 else 0.0
+        if (rpmConfigurationValid) targetRpm * SHOOTER_ENCODER_TICKS_PER_REV / 60.0 else 0.0
     val targetTicksPerSecond2: Double get() =
         if (configuredTicksPerRev2.isFinite() && configuredTicksPerRev2 > 0.0)
             targetRpm * configuredTicksPerRev2 / 60.0 else 0.0
@@ -148,6 +148,8 @@ class ShooterSubsystem(
         private set
 
     companion object {
+        // Installed 1:1 goBILDA shooter encoder; a geared Hub profile must not scale feedback.
+        const val SHOOTER_ENCODER_TICKS_PER_REV = 28.0
         // Application reference for preset -> RPM, not the motor's rated 6000 RPM.
         const val MAX_MOTOR_RPM = (3600.0 / 8.0) * 10.0
         const val DEFAULT_SHOOTER_PRESET = 0.720//0.715
@@ -211,8 +213,8 @@ class ShooterSubsystem(
         }
 
         targetRpm = clipped * MAX_MOTOR_RPM
-        val model = ShooterLqrTuning.snapshot()
-        if (model != lastLqrModel) {
+        val model = ShooterLqrTuning.snapshot(lastLqrModel)
+        if (model !== lastLqrModel) {
             lastLqrModel = model
             lqrModelRead = "kV=${model.kV}, kA=${model.kA}, RPM cost=${model.rpmTolerance}, V cost=${model.voltageTolerance}"
         }
@@ -293,18 +295,20 @@ class ShooterSubsystem(
         applyNormalizedPower(0.0)
     }
 
-    private fun readSpeeds() { if (!phasedIo) sampleSpeeds() }
+    private fun readSpeeds() { if (!phasedIo) sampleSpeeds(includeDiagnostics = true) }
 
-    private fun sampleSpeeds() {
+    private fun sampleSpeeds(includeDiagnostics: Boolean) {
         timed(LoopStage.SHOOTER_ENCODERS) {
-            encoderPosition1 = shooter1.currentPosition
-            encoderPosition2 = shooter2.currentPosition
             measuredTicksPerSecond1 = abs(shooter1.velocity)
-            measuredTicksPerSecond2 = abs(shooter2.velocity)
             measuredRpm1 = if (rpmConfigurationValid)
-                measuredTicksPerSecond1 * 60.0 / configuredTicksPerRev1 else Double.NaN
-            measuredRpm2 = if (configuredTicksPerRev2.isFinite() && configuredTicksPerRev2 > 0.0)
-                measuredTicksPerSecond2 * 60.0 / configuredTicksPerRev2 else Double.NaN
+                measuredTicksPerSecond1 * 60.0 / SHOOTER_ENCODER_TICKS_PER_REV else Double.NaN
+            if (includeDiagnostics) {
+                encoderPosition1 = shooter1.currentPosition
+                encoderPosition2 = shooter2.currentPosition
+                measuredTicksPerSecond2 = abs(shooter2.velocity)
+                measuredRpm2 = if (configuredTicksPerRev2.isFinite() && configuredTicksPerRev2 > 0.0)
+                    measuredTicksPerSecond2 * 60.0 / configuredTicksPerRev2 else Double.NaN
+            }
         }
     }
 

@@ -17,9 +17,16 @@ import com.qualcomm.robotcore.hardware.HardwareMap;
 import org.firstinspires.ftc.robotcore.external.navigation.DistanceUnit;
 
 public class Constants {
+    // Confirmed on this robot: raw Pinpoint heading decreases during a physical CCW turn.
+    public static final double PINPOINT_HEADING_DIRECTION = -1.0;
+
+    public static com.pedropathing.localization.Localizer createPinpointLocalizer(HardwareMap h) {
+        return new PinpointHeadingLocalizer(new PinpointLocalizer(h, localizerConfig));
+    }
+
     public static Follower create(HardwareMap h) {
         return new Follower(
-                new PinpointLocalizer(h, localizerConfig),
+                createPinpointLocalizer(h),
                 new Mecanum(h, drivetrainConfig),
                 new Foresight(foresightConfig));
     }

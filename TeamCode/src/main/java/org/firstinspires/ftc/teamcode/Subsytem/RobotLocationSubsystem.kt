@@ -8,6 +8,7 @@ import org.firstinspires.ftc.robotcore.external.navigation.Pose2D
 
 import dev.nextftc.core.subsystems.Subsystem
 import org.firstinspires.ftc.teamcode.pedro.Constants
+import org.firstinspires.ftc.teamcode.pedro.PinpointHeadingLocalizer
 
 data class FieldLocation(
     // X and Y describe where the robot is on the field. Heading describes the
@@ -82,7 +83,7 @@ class RobotLocationSubsystem(
             // Convert Pinpoint's values to the units used by the team code.
             xInches = pose.getX(DistanceUnit.INCH),
             yInches = pose.getY(DistanceUnit.INCH),
-            headingRadians = pose.getHeading(AngleUnit.RADIANS)
+            headingRadians = PinpointHeadingLocalizer.toRobotHeading(pose.getHeading(AngleUnit.RADIANS))
         )
 
     }
@@ -96,7 +97,7 @@ class RobotLocationSubsystem(
                 location.xInches,
                 location.yInches,
                 AngleUnit.RADIANS,
-                location.headingRadians
+                PinpointHeadingLocalizer.toSensorHeading(location.headingRadians)
             )
         )
     }

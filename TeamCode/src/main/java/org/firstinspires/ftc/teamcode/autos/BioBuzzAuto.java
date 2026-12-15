@@ -15,7 +15,6 @@ import org.firstinspires.ftc.teamcode.pedro.Constants;
 
 import java.util.function.LongSupplier;
 import java.util.List;
-import org.firstinspires.ftc.teamcode.teleop.TelemetryRefresh;
 import org.firstinspires.ftc.teamcode.teleop.BlockerFeedDelay;
 
 /** Shoot while stationary, follow pedro paths/basicred.pp, then stop. */
@@ -41,7 +40,6 @@ public class BioBuzzAuto extends OpMode {
     private ShooterSubsystem shooter;
     private Path path;
     private List<LynxModule> hubs;
-    private final TelemetryRefresh telemetryRefresh = new TelemetryRefresh();
 
     @Override
     public void init() {
@@ -74,9 +72,18 @@ public class BioBuzzAuto extends OpMode {
         blockerFeedDelay = new BlockerFeedDelay(nanoTime::getAsLong);
         feedingStartedNanos = -1L;
         stage = Stage.INITIAL_SHOT;
-        telemetryRefresh.reset();
         // Remain stationary while the preload shot spins up and feeds.
         follower.stop();
+        telemetry.addData("Auto stage", () -> stage);
+        telemetry.addData("LQR interval (ms)", shooter::getLqrIntervalMs);
+        telemetry.addData("LQR frequency (Hz)", shooter::getLqrFrequencyHz);
+        telemetry.addData("Shooter target RPM", shooter::getTargetRpm);
+        telemetry.addData("Flywheel 1 RPM", shooter::getMeasuredRpm1);
+        telemetry.addData("Flywheel 2 RPM", shooter::getMeasuredRpm2);
+        telemetry.addData("Feed latched", shooter::getFeedReady);
+        telemetry.addData("x", () -> follower.pose().x());
+        telemetry.addData("y", () -> follower.pose().y());
+        telemetry.addData("heading (deg)", () -> Math.toDegrees(follower.pose().heading()));
     }
 
     @Override
@@ -94,19 +101,6 @@ public class BioBuzzAuto extends OpMode {
         } else if (stage == Stage.DRIVING && !follower.isBusy()) {
             stop();
         }
-
-        if (!telemetryRefresh.isDue()) return;
-        telemetry.addData("Auto stage", stage);
-        telemetry.addData("LQR interval (ms)", shooter.getLqrIntervalMs());
-        telemetry.addData("LQR frequency (Hz)", shooter.getLqrFrequencyHz());
-        telemetry.addData("Shooter target RPM", shooter.getTargetRpm());
-        telemetry.addData("Flywheel 1 RPM", shooter.getMeasuredRpm1());
-        telemetry.addData("Flywheel 2 RPM", shooter.getMeasuredRpm2());
-        telemetry.addData("Feed latched", shooter.getFeedReady());
-        telemetry.addData("x", follower.pose().x());
-        telemetry.addData("y", follower.pose().y());
-        telemetry.addData("heading (deg)", Math.toDegrees(follower.pose().heading()));
-        telemetry.update();
     }
 
     /** Count two seconds of transfer after spin-up and the blocker-opening delay. */

@@ -15,8 +15,9 @@ internal class BufferedMecanum(private val submit: (DoubleArray, Double) -> Unit
     override fun drive(powers: DrivePowers, manual: Boolean) {
         val raw = wheels(powers)
         val scale = maxOf(1.0, raw.maxOf { abs(it) })
-        lastPowers = raw.map { it / scale }.toDoubleArray()
-        submit(lastPowers, Constants.drivetrainConfig.powerThreshold.get())
+        for (i in raw.indices) raw[i] /= scale
+        lastPowers = raw
+        submit(raw, Constants.drivetrainConfig.powerThreshold.get())
     }
     override fun maxScaling(current: DrivePowers, delta: DrivePowers): Double {
         val a = wheels(current)
@@ -24,9 +25,10 @@ internal class BufferedMecanum(private val submit: (DoubleArray, Double) -> Unit
         var scale = 1.0
         for (i in a.indices) {
             if (abs(b[i]) < 1e-9) continue
-            for (t in doubleArrayOf((1.0-a[i])/b[i], (-1.0-a[i])/b[i])) {
-                if (t >= 0.0 && t < scale) scale = t
-            }
+            val upper = (1.0 - a[i]) / b[i]
+            val lower = (-1.0 - a[i]) / b[i]
+            if (upper >= 0.0 && upper < scale) scale = upper
+            if (lower >= 0.0 && lower < scale) scale = lower
         }
         return scale.coerceIn(0.0, 1.0)
     }

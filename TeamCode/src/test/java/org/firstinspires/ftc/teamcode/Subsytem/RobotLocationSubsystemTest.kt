@@ -30,4 +30,19 @@ class RobotLocationSubsystemTest {
             config.offsetUnits.set(oldUnits)
         }
     }
+    @Test fun `legacy reader normalizes rotation and writes raw heading on reset`() {
+        val pinpoint=mock(GoBildaPinpointDriver::class.java)
+        val map=mock(HardwareMap::class.java)
+        `when`(map.get(GoBildaPinpointDriver::class.java,"pinpoint")).thenReturn(pinpoint)
+        val unit=org.firstinspires.ftc.robotcore.external.navigation.AngleUnit.RADIANS
+        `when`(pinpoint.position).thenReturn(org.firstinspires.ftc.robotcore.external.navigation.Pose2D(DistanceUnit.INCH,2.0,3.0,unit,-.4))
+        val reader=RobotLocationSubsystem(map)
+        org.junit.Assert.assertEquals(.4,reader.getLocation().headingRadians,1e-9)
+        reader.setStartingLocation(FieldLocation(5.0,6.0,.7))
+        val position=org.mockito.ArgumentCaptor.forClass(org.firstinspires.ftc.robotcore.external.navigation.Pose2D::class.java)
+        verify(pinpoint).setPosition(position.capture())
+        org.junit.Assert.assertEquals(-.7,position.value.getHeading(unit),1e-9)
+        org.junit.Assert.assertEquals(5.0,position.value.getX(DistanceUnit.INCH),1e-9)
+    }
+
 }

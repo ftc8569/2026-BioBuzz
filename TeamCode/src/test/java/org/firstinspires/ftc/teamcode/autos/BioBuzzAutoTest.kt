@@ -9,6 +9,7 @@ import com.qualcomm.robotcore.eventloop.opmode.Autonomous
 import com.qualcomm.robotcore.hardware.HardwareMap
 import com.qualcomm.robotcore.hardware.Servo
 import com.qualcomm.robotcore.hardware.configuration.typecontainers.MotorConfigurationType
+import org.firstinspires.ftc.robotcore.external.Func
 import org.firstinspires.ftc.robotcore.external.Telemetry
 import org.firstinspires.ftc.teamcode.Subsytem.ShooterSubsystem
 import org.firstinspires.ftc.teamcode.Subsytem.ShooterLqrTuning
@@ -129,7 +130,9 @@ class BioBuzzAutoTest {
             // Initial LQR spin-up commands forward power at the shared preset RPM target.
             for (name in listOf("shooter1", "shooter2"))
                 verify(motors.getValue(name), atLeastOnce()).power = doubleThat { it > 0.0 && it <= 1.0 }
-            verify(auto.telemetry, atLeastOnce()).addData("Shooter target RPM", targetRpm)
+            val displayedTarget = ArgumentCaptor.forClass(Func::class.java)
+            verify(auto.telemetry).addData(eq("Shooter target RPM"), displayedTarget.capture())
+            assertEquals(targetRpm, displayedTarget.value.value())
             verify(motors.getValue("intake1"), never()).power = shooterPreset
             `when`(motors.getValue("shooter1").velocity).thenReturn(targetRpm * 28 / 60)
             auto.loop() // RPM 1 reaches target; open the blocker before feeding.
