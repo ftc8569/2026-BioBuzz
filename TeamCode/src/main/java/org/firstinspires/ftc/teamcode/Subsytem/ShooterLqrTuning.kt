@@ -11,7 +11,7 @@ class ShooterLqrTuning {
     companion object {
         // Seed steady-speed voltage from the previous 12 V normalized feedforward.
         const val DEFAULT_KV = 0.00240
-        // Assumed 0.25 s first-order time constant; replace with fitted kA.
+        // Estimated acceleration coefficient. Replace with the fitted kA when available.
         const val DEFAULT_KA = 0.00015
         const val DEFAULT_RPM_TOLERANCE = 10.0
         const val DEFAULT_VOLTAGE_TOLERANCE = 3.0

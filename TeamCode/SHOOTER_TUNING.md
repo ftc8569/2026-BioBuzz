@@ -34,16 +34,9 @@ override. Releasing Y stops manual shooting.
 
 ## Panels tuning
 
-Open Panels > **Configurables** > **ShooterLqrTuning**:
-
-| Field | Initial value | Units / purpose |
-| --- | --- | --- |
-| kV | 0.002436 | V/RPM; steady-speed model |
-| kA | 0.000609 | V/(RPM/s); acceleration model |
-| rpmTolerance | 150 | RPM error cost scale; smaller is more aggressive |
-| voltageTolerance | 3 | Voltage cost scale; larger is more aggressive |
-
-The model defaults are estimates, not characterized robot measurements. Live edits
+Open Panels > **Configurables** > **ShooterLqrTuning**. See the
+[model defaults](../docs/control/shooter-lqr.md#estimated-initial-model).
+Live edits
 apply on the next velocity update. All fields must be finite and strictly positive;
 invalid parameters or flywheel-1 feedback stop output and close feeding.
 The cost tolerances do not change the 1% readiness band. There is no integral term,

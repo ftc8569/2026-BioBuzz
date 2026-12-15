@@ -23,4 +23,6 @@ The camera tests use the packages in [tools/hive_camera/requirements.txt](tools/
 
 Match TeleOp reads hardware before computing and committing outputs, and samples diagnostics at the telemetry cadence. [Loop profiling](docs/loop-profiling.md) describes the timing rows and how to read them. [Shooter LQR](docs/control/shooter-lqr.md) describes the voltage controller and RPM feedback. The blocker stays at its existing position during INIT and is controlled after START.
 
+Match autos that shoot skip a shot if seven seconds elapse before feeding begins. They continue the route, preserving the full feed duration for a shot that is already transferring. The autonomous error display identifies the phase when a device or controller fails. Backup autos hold the park pose until Stop.
+
 [HIVE vision and aiming](docs/hive-vision.md) describes the optional Limelight pipeline, moving heading lock, and Panels pose traces. The checked-in [robot configuration](TeamCode/robot-configs/BioBuzz.xml) omits the Limelight entry. HIVE vision requires a device named `limelight`, with SnapScript pipeline 8 by default.
