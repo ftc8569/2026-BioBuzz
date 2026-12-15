@@ -5,6 +5,8 @@ import com.pedropathing.api.PoseFactory;
 import com.pedropathing.math.Pose;
 import com.pedropathing.paths.Path;
 
+import org.firstinspires.ftc.teamcode.commands.FollowPathCommand;
+
 /**
  * Backup auto: one straight line from the start pose to the loading zone, ending facing the
  * alliance wall (LEAVE + PARK). No obstacle avoidance.
@@ -55,7 +57,7 @@ public abstract class BioBuzzBackupAuto extends GuardedAuto {
         telemetry.addData("y", () -> follower.pose().y());
         telemetry.addData("heading (deg)", () -> Math.toDegrees(follower.pose().heading()));
         setPhase("START parking path");
-        follower.follow(toPark);
+        startRoutine(new FollowPathCommand(follower, toPark, () -> !follower.following()));
     }
 
     @Override
@@ -63,5 +65,6 @@ public abstract class BioBuzzBackupAuto extends GuardedAuto {
         setPhase("LOOP Pedro / Pinpoint");
         // Pedro maintains the parked pose until the Driver Station stops the OpMode.
         follower.update();
+        if (getRoutineRunning()) updateRoutine();
     }
 }

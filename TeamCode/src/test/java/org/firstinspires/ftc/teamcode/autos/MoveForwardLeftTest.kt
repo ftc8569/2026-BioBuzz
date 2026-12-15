@@ -3,6 +3,7 @@ package org.firstinspires.ftc.teamcode.autos
 import com.qualcomm.robotcore.hardware.DcMotor
 import com.qualcomm.robotcore.hardware.DcMotorSimple
 import com.qualcomm.robotcore.hardware.HardwareMap
+import org.firstinspires.ftc.robotcore.external.Telemetry
 import org.junit.Assert.*
 import org.junit.Test
 import org.mockito.ArgumentMatchers.anyDouble
@@ -21,6 +22,7 @@ class MoveForwardLeftTest {
                 doAnswer { powers[i] = it.getArgument(0); null }.`when`(motors[i]).setPower(anyDouble())
             }
             auto.hardwareMap = map
+            auto.telemetry = mock(Telemetry::class.java)
             auto.init()
         }
     }
@@ -54,6 +56,16 @@ class MoveForwardLeftTest {
         rig.auto.start()
         rig.now = 100_000_000L
         rig.auto.stop()
+        assertArrayEquals(doubleArrayOf(0.0, 0.0, 0.0, 0.0), rig.powers, 0.0)
+        clearInvocations(*rig.motors.toTypedArray())
+        rig.auto.loop()
+        verifyNoInteractions(*rig.motors.toTypedArray())
+    }
+
+    @Test fun `a failed Start zeros wheels that already received power`() {
+        val rig = Rig()
+        doThrow(IllegalStateException("wheel write failed")).`when`(rig.motors[2]).setPower(0.5)
+        rig.auto.start()
         assertArrayEquals(doubleArrayOf(0.0, 0.0, 0.0, 0.0), rig.powers, 0.0)
         clearInvocations(*rig.motors.toTypedArray())
         rig.auto.loop()

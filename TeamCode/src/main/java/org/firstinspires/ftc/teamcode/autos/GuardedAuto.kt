@@ -6,6 +6,7 @@ import com.qualcomm.hardware.lynx.LynxModule
 import com.qualcomm.robotcore.eventloop.opmode.OpMode
 import com.qualcomm.robotcore.hardware.DcMotor
 import com.qualcomm.robotcore.util.RobotLog
+import dev.nextftc.core.commands.Command
 import org.firstinspires.ftc.teamcode.Subsytem.IntakeSubsystem
 import org.firstinspires.ftc.teamcode.Subsytem.ShooterSubsystem
 import org.firstinspires.ftc.teamcode.hardware.HubBulkCaching
@@ -25,14 +26,46 @@ abstract class GuardedAuto : OpMode() {
     @JvmField protected var follower: Follower? = null
     @JvmField protected var intake: IntakeSubsystem? = null
     @JvmField protected var shooter: ShooterSubsystem? = null
+    private var routine: Command? = null
     private var driveMotorNames = emptyArray<String>()
+    private val driveMotors = mutableMapOf<String, DcMotor>()
     private var intakeSetupAttempted = false
     private var shooterSetupAttempted = false
 
     protected abstract fun initializeAuto()
     protected abstract fun startAuto()
     protected abstract fun updateAuto()
-    protected open fun stopRoutine() {}
+
+    protected val routineRunning: Boolean get() = routine != null
+
+    // Each iterative auto owns a single root. Keep callbacks inside the guarded OpMode phases.
+    protected fun startRoutine(command: Command) {
+        check(routine == null)
+        routine = command
+        command.start()
+    }
+
+    protected fun updateRoutine(): Boolean {
+        val command = checkNotNull(routine)
+        command.update()
+        if (!command.isDone) return false
+        endRoutine(interrupted = false)
+        return true
+    }
+
+    private fun endRoutine(interrupted: Boolean) {
+        val command = routine
+        routine = null
+        command?.stop(interrupted)
+    }
+
+    protected fun initializeDriveMotors(vararg names: String): List<DcMotor> {
+        phase = "INIT drive motors"
+        driveMotorNames = arrayOf(*names)
+        return names.map { name ->
+            hardwareMap.get(DcMotor::class.java, name).also { driveMotors[name] = it }
+        }
+    }
 
     protected fun initializeFollower(pose: Pose) {
         phase = "INIT Pedro / Pinpoint"
@@ -93,7 +126,7 @@ abstract class GuardedAuto : OpMode() {
         shutdown(null)?.let { recordFailure(it, "STOP") }
     }
 
-    protected fun stopShot() {
+    private fun stopShot() {
         var error = attemptCleanup(null) { intake?.forceStop() }
         error = attemptCleanup(error) { shooter?.forceStop() }
         error?.let { throw it }
@@ -103,7 +136,7 @@ abstract class GuardedAuto : OpMode() {
         running = false
         ready = false
         if (released) return cause
-        var cleanup = attemptCleanup(null, ::stopRoutine)
+        var cleanup = attemptCleanup(null) { endRoutine(interrupted = true) }
         cleanup = attemptCleanup(cleanup) { shooter?.stopVoltagePolling() }
         cleanup = attemptCleanup(cleanup, ::stopShot)
         cleanup = attemptCleanup(cleanup) { follower?.stop() }
@@ -124,7 +157,7 @@ abstract class GuardedAuto : OpMode() {
     private fun stopMotors(cause: Throwable?, vararg names: String): Throwable? {
         var failure = cause
         for (name in names) failure = attemptCleanup(failure) {
-            hardwareMap.tryGet(DcMotor::class.java, name)?.power = 0.0
+            (driveMotors[name] ?: hardwareMap.tryGet(DcMotor::class.java, name))?.power = 0.0
         }
         return failure
     }

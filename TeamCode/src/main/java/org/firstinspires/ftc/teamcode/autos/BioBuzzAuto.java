@@ -6,8 +6,11 @@ import com.pedropathing.math.Pose;
 import com.pedropathing.paths.Path;
 import com.qualcomm.robotcore.eventloop.opmode.Autonomous;
 
+import dev.nextftc.core.commands.groups.SequentialGroup;
+
 import org.firstinspires.ftc.teamcode.Subsytem.ShooterSubsystem;
-import org.firstinspires.ftc.teamcode.teleop.BlockerFeedDelay;
+import org.firstinspires.ftc.teamcode.commands.FollowPathCommand;
+import org.firstinspires.ftc.teamcode.commands.ShootCommand;
 
 import java.util.function.LongSupplier;
 
@@ -15,12 +18,9 @@ import java.util.function.LongSupplier;
 @Autonomous(name = "BasicRed Auto")
 public class BioBuzzAuto extends GuardedAuto {
     private static final double SHOOTER_PRESET = ShooterSubsystem.DEFAULT_SHOOTER_PRESET;
-    private static final long FEED_DURATION_NANOS = 2_000_000_000L;
-    private enum Stage { INITIAL_SHOT, DRIVING, DONE }
-    private Stage stage = Stage.DONE;
     private final LongSupplier nanoTime;
-    private AutoShotTiming shotTiming;
-    private BlockerFeedDelay blockerFeedDelay;
+    private ShootCommand shot;
+    private Path path;
 
     public BioBuzzAuto() {
         this(System::nanoTime);
@@ -29,7 +29,6 @@ public class BioBuzzAuto extends GuardedAuto {
     BioBuzzAuto(LongSupplier nanoTime) {
         this.nanoTime = nanoTime;
     }
-    private Path path;
 
     @Override
     protected void initializeAuto() {
@@ -39,7 +38,6 @@ public class BioBuzzAuto extends GuardedAuto {
         initializeFollower(start);
         initializeIntake();
         initializeShooter(nanoTime);
-        stage = Stage.DONE;
         enableManualCaching();
         telemetry.setMsTransmissionInterval(50);
         setPhase("INIT voltage polling");
@@ -60,13 +58,14 @@ public class BioBuzzAuto extends GuardedAuto {
     protected void startAuto() {
         setPhase("START blocker");
         shooter.startBlockerControl();
-        blockerFeedDelay = new BlockerFeedDelay(nanoTime::getAsLong);
-        shotTiming = new AutoShotTiming(FEED_DURATION_NANOS, nanoTime.getAsLong());
-        stage = Stage.INITIAL_SHOT;
-        // Remain stationary while the preload shot spins up and feeds.
+        shot = new ShootCommand(follower, shooter, intake, SHOOTER_PRESET, nanoTime::getAsLong,
+                () -> telemetry.addData("Auto shot", "Spin-up timed out. Continuing to park."),
+                ShootCommand.Profile.PRELOAD);
         setPhase("START Pedro / Pinpoint");
-        follower.stop();
-        telemetry.addData("Auto stage", () -> stage);
+        startRoutine(new SequentialGroup(shot, new FollowPathCommand(follower, path,
+                () -> !follower.isBusy(), null, 0.0,
+                () -> setPhase("LOOP begin parking path"))));
+        telemetry.addData("Auto stage", this::routineStage);
         telemetry.addData("LQR interval (ms)", shooter::getLqrIntervalMs);
         telemetry.addData("LQR frequency (Hz)", shooter::getLqrFrequencyHz);
         telemetry.addData("Shooter target RPM", shooter::getTargetRpm);
@@ -82,35 +81,12 @@ public class BioBuzzAuto extends GuardedAuto {
     protected void updateAuto() {
         setPhase("LOOP Pedro / Pinpoint");
         follower.update();
-        if (stage == Stage.INITIAL_SHOT) {
-            setPhase("LOOP shooter / feed");
-            AutoShotTiming.Result result = updateShooting();
-            if (result != AutoShotTiming.Result.RUNNING) {
-                stopShot();
-                if (result == AutoShotTiming.Result.TIMED_OUT) {
-                    telemetry.addData("Auto shot", "Spin-up timed out. Continuing to park.");
-                }
-                setPhase("LOOP begin parking path");
-                stage = Stage.DRIVING;
-                follower.follow(path);
-            }
-        } else if (stage == Stage.DRIVING && !follower.isBusy()) {
-            stop();
-        }
+        setPhase(shot.isDone() ? "LOOP parking path" : "LOOP shooter / feed");
+        if (updateRoutine()) stop();
     }
 
-    /** Count two seconds of transfer after spin-up and the blocker-opening delay. */
-    private AutoShotTiming.Result updateShooting() {
-        shooter.updateShot(SHOOTER_PRESET, ShooterSubsystem.ControlMode.VELOCITY_LQR);
-        double requestedPower = shooter.getFeedReady() ? SHOOTER_PRESET : 0.0;
-        double transferPower = blockerFeedDelay.apply(requestedPower, shooter.getBlockerOpen());
-        AutoShotTiming.Result result = shotTiming.update(nanoTime.getAsLong(), transferPower);
-        if (result == AutoShotTiming.Result.RUNNING) intake.setPower(transferPower);
-        return result;
-    }
-
-    @Override
-    protected void stopRoutine() {
-        stage = Stage.DONE;
+    private String routineStage() {
+        if (!getRoutineRunning()) return "DONE";
+        return shot.isDone() ? "DRIVING" : "INITIAL_SHOT";
     }
 }

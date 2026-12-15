@@ -2,7 +2,6 @@ package org.firstinspires.ftc.teamcode.autos
 
 import com.pedropathing.config.ConfigVar
 import com.pedropathing.follower.Follower
-import com.pedropathing.ivy.Scheduler
 import com.pedropathing.math.Pose
 import com.pedropathing.paths.Path
 import com.qualcomm.hardware.lynx.LynxModule
@@ -11,7 +10,6 @@ import org.firstinspires.ftc.robotcore.external.Func
 import org.firstinspires.ftc.robotcore.external.Telemetry
 import org.firstinspires.ftc.teamcode.Subsytem.IntakeSubsystem
 import org.firstinspires.ftc.teamcode.Subsytem.ShooterSubsystem
-import org.firstinspires.ftc.teamcode.commands.ShootCommand
 import org.firstinspires.ftc.teamcode.pedro.Constants
 import org.junit.Assert.*
 import org.junit.Test
@@ -23,11 +21,13 @@ import kotlin.math.cos
 import kotlin.math.sin
 
 class BioBuzzRed1_5Test {
-    private class Rig(val auto: BioBuzzRed1_5 = BioBuzzRed1_5()) {
+    private class Rig(blue: Boolean) {
+        var now = 0L
+        val auto = if (blue) BioBuzzAutoBlue { now } else BioBuzzRed1_5(false) { now }
         val follower = mock(Follower::class.java)
         val map = mock(HardwareMap::class.java)
         val hub = mock(LynxModule::class.java)
-        val shotsDone = mutableSetOf<Int>()
+        var shotReady = false
         val paths = mutableListOf<Path>()
         var following = false
         var intakePower = 0.0
@@ -46,28 +46,45 @@ class BioBuzzRed1_5Test {
             auto.telemetry = mock(Telemetry::class.java)
         }
         fun tick() = auto.loop()
+        fun finishShot() {
+            val pathsBeforeShot = paths.size
+            shotReady = true
+            tick()
+            now += 200_000_000L
+            tick()
+            assertEquals(1.0, intakePower, 0.0)
+            now += 999_000_000L
+            tick()
+            assertEquals(1.0, intakePower, 0.0)
+            now += 1_000_000L
+            tick()
+            assertEquals(0.0, intakePower, 0.0)
+            assertEquals(pathsBeforeShot, paths.size)
+            tick()
+            assertEquals(pathsBeforeShot + 1, paths.size)
+            shotReady = false
+        }
         fun until(condition: () -> Boolean) {
             repeat(12) { if (condition()) return; tick() }
             assertTrue("Auto did not reach the expected step", condition())
         }
     }
 
-    private fun withAuto(auto: BioBuzzRed1_5 = BioBuzzRed1_5(), test: (Rig) -> Unit) {
-        val rig = Rig(auto)
-        mockConstruction(ShooterSubsystem::class.java).use {
+    private fun withAuto(blue: Boolean = false, test: (Rig) -> Unit) {
+        val rig = Rig(blue)
+        mockConstruction(ShooterSubsystem::class.java) { shooter, _ ->
+            `when`(shooter.feedReady).thenAnswer { rig.shotReady }
+            `when`(shooter.blockerOpen).thenAnswer { rig.shotReady }
+        }.use {
             mockConstruction(IntakeSubsystem::class.java) { intake, _ ->
                 doAnswer { rig.intakePower = it.getArgument(0); null }
                     .`when`(intake).setPower(anyDouble())
+                doAnswer { rig.intakePower = 0.0; null }.`when`(intake).forceStop()
             }.use {
-                mockConstruction(ShootCommand::class.java) { command, context ->
-                    `when`(command.requirements()).thenReturn(emptySet())
-                    `when`(command.done()).thenAnswer { context.count in rig.shotsDone }
-                }.use {
-                    mockStatic(Constants::class.java).use { factory ->
-                        factory.`when`<Follower> { Constants.create(rig.map) }.thenReturn(rig.follower)
-                        try { rig.auto.init(); test(rig) }
-                        finally { rig.auto.stop(); Scheduler.reset() }
-                    }
+                mockStatic(Constants::class.java).use { factory ->
+                    factory.`when`<Follower> { Constants.create(rig.map) }.thenReturn(rig.follower)
+                    try { rig.auto.init(); test(rig) }
+                    finally { rig.auto.stop() }
                 }
             }
         }
@@ -79,8 +96,7 @@ class BioBuzzRed1_5Test {
         rig.auto.start()
         repeat(3) { rig.tick() }
         assertTrue(rig.paths.isEmpty())
-        rig.shotsDone += 1
-        rig.until { rig.paths.size == 1 }
+        rig.finishShot()
         assertEquals(1.0, rig.intakePower, 0.0)
         // Reaching the curve's parametric end alone must not advance the routine.
         `when`(rig.follower.atParametricEnd()).thenReturn(true)
@@ -93,8 +109,7 @@ class BioBuzzRed1_5Test {
         repeat(4) { rig.tick() }
         assertEquals(2, rig.paths.size)
         assertEquals(0.0, rig.intakePower, 0.0)
-        rig.shotsDone += 2
-        rig.until { rig.paths.size == 3 }
+        rig.finishShot()
         assertEquals(0.0, rig.intakePower, 0.0)
 
         val (one, two, three) = rig.paths
@@ -129,8 +144,7 @@ class BioBuzzRed1_5Test {
 
     @Test fun `cancel during collection stops intake and follower`() = withAuto { rig ->
         rig.auto.start()
-        rig.shotsDone += 1
-        rig.until { rig.paths.size == 1 }
+        rig.finishShot()
         assertEquals(1.0, rig.intakePower, 0.0)
         rig.auto.stop()
         assertEquals(0.0, rig.intakePower, 0.0)
@@ -176,7 +190,7 @@ class BioBuzzRed1_5Test {
             advanceToThirdPath(rig)
             redPaths = rig.paths.toList()
         }
-        withAuto(BioBuzzAutoBlue()) { rig ->
+        withAuto(blue = true) { rig ->
             assertEquals(83.0066, rig.startPose!!.x(), 1e-9)
             assertEquals(132.4611, rig.startPose!!.y(), 1e-9)
             assertAngle(90.0, rig.startPose!!.heading())
@@ -196,8 +210,7 @@ class BioBuzzRed1_5Test {
         rig.auto.start()
         repeat(3) { rig.tick() }
         assertTrue(rig.paths.isEmpty())
-        rig.shotsDone += 1
-        rig.until { rig.paths.size == 1 }
+        rig.finishShot()
         assertEquals(1.0, rig.intakePower, 0.0)
         rig.following = false
         rig.until { rig.paths.size == 2 }
@@ -205,8 +218,7 @@ class BioBuzzRed1_5Test {
         rig.following = false
         repeat(4) { rig.tick() }
         assertEquals(2, rig.paths.size)
-        rig.shotsDone += 2
-        rig.until { rig.paths.size == 3 }
+        rig.finishShot()
         assertEquals(0.0, rig.intakePower, 0.0)
     }
 

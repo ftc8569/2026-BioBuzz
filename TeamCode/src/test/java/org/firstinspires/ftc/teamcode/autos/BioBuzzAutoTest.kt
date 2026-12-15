@@ -143,8 +143,10 @@ class BioBuzzAutoTest {
                 doThrow(IllegalStateException("localizer lost")).`when`(follower).update()
                 doThrow(IllegalStateException("intake1 lost")).`when`(motors.getValue("intake1")).setPower(0.0)
                 auto.loop()
-                for (motor in motors.values + driveMotors.values) verify(motor).power = 0.0
-                verify(blocker).position = 0.78
+                // Ending an interrupted shot and guarded shutdown independently stop the mechanisms.
+                for (motor in motors.values) verify(motor, atLeastOnce()).power = 0.0
+                for (motor in driveMotors.values) verify(motor).power = 0.0
+                verify(blocker, atLeastOnce()).position = 0.78
                 verify(hub).bulkCachingMode = LynxModule.BulkCachingMode.OFF
                 verify(auto.telemetry).addData(eq("Auto error"), eq<Any>("LOOP Pedro / Pinpoint: IllegalStateException: localizer lost"))
                 verify(follower, never()).follow(any(Path::class.java))
