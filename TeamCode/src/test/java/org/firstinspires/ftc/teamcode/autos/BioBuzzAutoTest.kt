@@ -4,6 +4,7 @@ import com.pedropathing.follower.Follower
 import com.pedropathing.math.Pose
 import com.pedropathing.paths.Path
 import com.qualcomm.hardware.lynx.LynxModule
+import com.qualcomm.robotcore.hardware.DcMotor
 import com.qualcomm.robotcore.hardware.DcMotorEx
 import com.qualcomm.robotcore.eventloop.opmode.Autonomous
 import com.qualcomm.robotcore.hardware.HardwareMap
@@ -133,11 +134,16 @@ class BioBuzzAutoTest {
             verify(blocker).position = 0.78
             auto.loop() // Spin up while stationary: the two-second timer has not started.
             if (localizerFailure) {
+                val driveMotors = listOf("driveFL", "driveFR", "driveBL", "driveBR")
+                    .associateWith { mock(DcMotor::class.java) }
+                for ((name, motor) in driveMotors) {
+                    `when`(map.tryGet(DcMotor::class.java, name)).thenReturn(motor)
+                }
                 clearInvocations(*motors.values.toTypedArray(), blocker)
                 doThrow(IllegalStateException("localizer lost")).`when`(follower).update()
                 doThrow(IllegalStateException("intake1 lost")).`when`(motors.getValue("intake1")).setPower(0.0)
                 auto.loop()
-                for (motor in motors.values) verify(motor).power = 0.0
+                for (motor in motors.values + driveMotors.values) verify(motor).power = 0.0
                 verify(blocker).position = 0.78
                 verify(hub).bulkCachingMode = LynxModule.BulkCachingMode.OFF
                 verify(auto.telemetry).addData(eq("Auto error"), eq<Any>("LOOP Pedro / Pinpoint: IllegalStateException: localizer lost"))

@@ -25,7 +25,7 @@ abstract class GuardedAuto : OpMode() {
     @JvmField protected var follower: Follower? = null
     @JvmField protected var intake: IntakeSubsystem? = null
     @JvmField protected var shooter: ShooterSubsystem? = null
-    private var driveSetupAttempted = false
+    private var driveMotorNames = emptyArray<String>()
     private var intakeSetupAttempted = false
     private var shooterSetupAttempted = false
 
@@ -36,7 +36,9 @@ abstract class GuardedAuto : OpMode() {
 
     protected fun initializeFollower(pose: Pose) {
         phase = "INIT Pedro / Pinpoint"
-        driveSetupAttempted = true
+        val config = Constants.drivetrainConfig
+        driveMotorNames = arrayOf(config.frontLeftName.get(), config.frontRightName.get(),
+            config.backLeftName.get(), config.backRightName.get())
         follower = Constants.create(hardwareMap)
         checkNotNull(follower).setPose(pose)
     }
@@ -105,13 +107,9 @@ abstract class GuardedAuto : OpMode() {
         cleanup = attemptCleanup(cleanup) { shooter?.stopVoltagePolling() }
         cleanup = attemptCleanup(cleanup, ::stopShot)
         cleanup = attemptCleanup(cleanup) { follower?.stop() }
-        val driveFailure = attemptCleanup(null) { follower?.drivetrain?.stop() }
-        if (driveFailure != null) cleanup = attemptCleanup(cleanup) { throw driveFailure }
-        if (driveSetupAttempted && (follower == null || driveFailure != null)) {
-            val config = Constants.drivetrainConfig
-            cleanup = stopMotors(cleanup, config.frontLeftName.get(), config.frontRightName.get(),
-                config.backLeftName.get(), config.backRightName.get())
-        }
+        cleanup = attemptCleanup(cleanup) { follower?.drivetrain?.stop() }
+        // Pedro's cache can report zero even if the corresponding hardware write failed.
+        cleanup = stopMotors(cleanup, *driveMotorNames)
         if (intakeSetupAttempted && intake == null) cleanup = stopMotors(cleanup, "intake1", "intake2")
         if (shooterSetupAttempted && shooter == null) cleanup = stopMotors(cleanup, "shooter1", "shooter2")
         cleanup = attemptCleanup(cleanup, hubs::restore)
@@ -126,7 +124,7 @@ abstract class GuardedAuto : OpMode() {
     private fun stopMotors(cause: Throwable?, vararg names: String): Throwable? {
         var failure = cause
         for (name in names) failure = attemptCleanup(failure) {
-            hardwareMap.get(DcMotor::class.java, name).power = 0.0
+            hardwareMap.tryGet(DcMotor::class.java, name)?.power = 0.0
         }
         return failure
     }
