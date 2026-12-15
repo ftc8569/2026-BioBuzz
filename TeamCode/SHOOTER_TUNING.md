@@ -11,7 +11,7 @@ See [the LQR model and tuning guide](../docs/control/shooter-lqr.md).
 - Hold gamepad 1 right bumper: LQR shooting.
 - Hold gamepad 1 Y: manual power, taking priority over right bumper.
 - Release both: stop the shooter and automatic transfer.
-- Left bumper: reverse, taking priority over shooting.
+- Left bumper: reverse at a normalized power of -0.8, taking priority over shooting.
 - Either D-pad up/down: adjust the preset by 0.005.
 
 ## RPM and transfer

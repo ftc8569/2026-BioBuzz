@@ -1,13 +1,16 @@
 package org.firstinspires.ftc.teamcode.Subsytem
 
-/** Normal commits fail fast; forced shutdown attempts every device before rethrowing. */
+import org.firstinspires.ftc.teamcode.hardware.attemptCleanup
+
+/** Normal commits fail fast. Forced shutdown attempts all outputs and rethrows the first failure. */
 internal inline fun outputWrites(force: Boolean, count: Int, write: (Int) -> Unit) {
+    if (!force) {
+        repeat(count, write)
+        return
+    }
     var failure: Throwable? = null
-    for (index in 0 until count) {
-        try { write(index) } catch (t: Throwable) {
-            if (!force || (t !is Exception && t !is LinkageError)) throw t
-            if (failure == null) failure = t else if (failure !== t) failure.addSuppressed(t)
-        }
+    repeat(count) { index ->
+        failure = attemptCleanup(failure) { write(index) }
     }
     failure?.let { throw it }
 }

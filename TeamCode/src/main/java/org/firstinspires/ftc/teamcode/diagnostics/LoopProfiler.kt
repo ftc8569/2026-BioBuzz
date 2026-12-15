@@ -20,7 +20,6 @@ internal enum class LoopStage(val label: String) {
     SHOOTER_CONTROL("Shooter control total"),
     SHOOTER_ENCODERS("Shooter encoder and velocity reads"),
     SHOOTER_LQR("Shooter LQR calculation"),
-    SHOOTER_MODES("Shooter motor mode writes"),
     SHOOTER_OUTPUT("Shooter motor output commit"),
     BLOCKER_OUTPUT("Blocker servo output commit"),
     INTAKE_OUTPUT("Intake motor writes"),

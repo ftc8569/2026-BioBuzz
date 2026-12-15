@@ -12,7 +12,7 @@ class DriveSubsystem(hardwareMap: HardwareMap) : Subsystem {
     private val backLeft = hardwareMap.get(DcMotor::class.java, "driveBL")
     private val backRight = hardwareMap.get(DcMotor::class.java, "driveBR")
 
-    private val motors = listOf(frontLeft, frontRight, backLeft, backRight)
+    internal val motors = listOf(frontLeft, frontRight, backLeft, backRight)
     private var phasedIo = false
     private val desired = DoubleArray(4)
     private val manualPowers = DoubleArray(4)

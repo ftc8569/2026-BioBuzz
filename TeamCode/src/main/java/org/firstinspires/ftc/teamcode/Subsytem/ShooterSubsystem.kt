@@ -31,7 +31,7 @@ class ShooterSubsystem(
         }
     private val blocker = hardwareMap.get(Servo::class.java, "blocker")
 
-    private val flywheels = listOf(shooter1, shooter2)
+    internal val flywheels = listOf(shooter1, shooter2)
     private var phasedIo = false
     private var frameVoltage = 12.0
     private var desiredPower = 0.0
@@ -151,8 +151,8 @@ class ShooterSubsystem(
         // Installed 1:1 goBILDA shooter encoder; a geared Hub profile must not scale feedback.
         const val SHOOTER_ENCODER_TICKS_PER_REV = 28.0
         // Application reference for preset -> RPM, not the motor's rated 6000 RPM.
-        const val MAX_MOTOR_RPM = (3600.0 / 8.0) * 10.0
-        const val DEFAULT_SHOOTER_PRESET = 0.720//0.715
+        const val MAX_MOTOR_RPM = 4500.0
+        const val DEFAULT_SHOOTER_PRESET = 0.720
         private const val NOMINAL_VOLTAGE = 12.0
         private const val POWER_SPINUP_NANOS = 3_000_000_000L
         private const val READY_SPEED_FRACTION = 0.01
@@ -161,15 +161,13 @@ class ShooterSubsystem(
     }
 
     init {
-        // Reverse both motor polarities while preserving logical forward/reverse controls.
-        shooter1.direction = DcMotorSimple.Direction.FORWARD
-        shooter2.direction = DcMotorSimple.Direction.REVERSE
-        shooter1.zeroPowerBehavior = DcMotor.ZeroPowerBehavior.FLOAT
-        shooter2.zeroPowerBehavior = DcMotor.ZeroPowerBehavior.FLOAT
-        // LQR commands voltage through motor power; Hub velocity control stays disabled.
-        setRunWithoutEncoder()
-        shooter1.power = 0.0
-        shooter2.power = 0.0
+        flywheels.forEachIndexed { index, motor ->
+            motor.direction = if (index == 0) DcMotorSimple.Direction.FORWARD else DcMotorSimple.Direction.REVERSE
+            motor.zeroPowerBehavior = DcMotor.ZeroPowerBehavior.FLOAT
+            // The software commands voltage through motor power.
+            motor.mode = DcMotor.RunMode.RUN_WITHOUT_ENCODER
+            motor.power = 0.0
+        }
         updateBlocker()
     }
 
@@ -273,22 +271,13 @@ class ShooterSubsystem(
         desiredPower = if (power.isFinite())
             (power * (NOMINAL_VOLTAGE / voltage)).coerceIn(-1.0, 1.0) else 0.0
         if (!phasedIo) timed(LoopStage.SHOOTER_OUTPUT) {
-            shooter1.power = desiredPower
-            shooter2.power = desiredPower
+            flywheels.forEach { it.power = desiredPower }
         }
     }
 
     private inline fun <T> timed(stage: LoopStage, block: () -> T): T {
         val timing = loopProfiler ?: return block()
         return timing.measure(stage, block)
-    }
-
-    private fun setRunWithoutEncoder() {
-        if (phasedIo) return
-        timed(LoopStage.SHOOTER_MODES) {
-            shooter1.mode = DcMotor.RunMode.RUN_WITHOUT_ENCODER
-            shooter2.mode = DcMotor.RunMode.RUN_WITHOUT_ENCODER
-        }
     }
 
     private fun stopFlywheels() {

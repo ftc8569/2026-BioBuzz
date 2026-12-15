@@ -27,24 +27,18 @@ class IntakeSubsystem(hardwareMap: HardwareMap) : Subsystem {
     internal fun forceStop() { desiredPower = 0.0; commitOutputs(force = true) }
 
     init {
-        // Reverse both motor polarities while preserving logical forward/reverse controls.
-        intake1.direction = DcMotorSimple.Direction.REVERSE
-        intake2.direction = DcMotorSimple.Direction.FORWARD
-        // A previous OpMode may leave an encoder/position mode active on these ports.
-        intake1.mode = DcMotor.RunMode.RUN_WITHOUT_ENCODER
-        intake2.mode = DcMotor.RunMode.RUN_WITHOUT_ENCODER
-        intake1.power = 0.0
-        intake2.power = 0.0
-        intake1.zeroPowerBehavior = DcMotor.ZeroPowerBehavior.BRAKE
-        intake2.zeroPowerBehavior = DcMotor.ZeroPowerBehavior.BRAKE
+        motors.forEachIndexed { index, motor ->
+            motor.direction = if (index == 0) DcMotorSimple.Direction.REVERSE else DcMotorSimple.Direction.FORWARD
+            // A previous OpMode may leave the controller in an encoder or position mode.
+            motor.mode = DcMotor.RunMode.RUN_WITHOUT_ENCODER
+            motor.power = 0.0
+            motor.zeroPowerBehavior = DcMotor.ZeroPowerBehavior.BRAKE
+        }
     }
 
     fun setPower(power: Double) {
         val clipped = if (power.isFinite()) power.coerceIn(-1.0, 1.0) else 0.0
         desiredPower = clipped
-        if (!phasedIo) {
-            intake1.power = clipped
-            intake2.power = clipped
-        }
+        if (!phasedIo) motors.forEach { it.power = clipped }
     }
 }
