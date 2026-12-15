@@ -61,7 +61,7 @@ public abstract class BioBuzzBackupAuto extends GuardedAuto {
     @Override
     protected void updateAuto() {
         setPhase("LOOP Pedro / Pinpoint");
+        // Pedro maintains the parked pose until the Driver Station stops the OpMode.
         follower.update();
-        if (!follower.following()) stop();
     }
 }
