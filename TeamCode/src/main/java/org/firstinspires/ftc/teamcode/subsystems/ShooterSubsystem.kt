@@ -1,8 +1,6 @@
 package org.firstinspires.ftc.teamcode.subsystems
 
 import org.firstinspires.ftc.teamcode.hardware.outputWrites
-import org.firstinspires.ftc.teamcode.Subsytem.ShooterLqrTuning
-import org.firstinspires.ftc.teamcode.Subsytem.FlywheelLqrConfig
 import com.qualcomm.robotcore.hardware.DcMotor
 import com.qualcomm.robotcore.hardware.DcMotorEx
 import com.qualcomm.robotcore.hardware.DcMotorSimple

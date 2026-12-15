@@ -1,6 +1,5 @@
 package org.firstinspires.ftc.teamcode.subsystems
 
-import org.firstinspires.ftc.teamcode.Subsytem.FlywheelLqrConfig
 import kotlin.math.expm1
 import kotlin.math.hypot
 

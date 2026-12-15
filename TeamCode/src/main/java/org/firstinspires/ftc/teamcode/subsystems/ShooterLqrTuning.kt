@@ -1,4 +1,4 @@
-package org.firstinspires.ftc.teamcode.Subsytem
+package org.firstinspires.ftc.teamcode.subsystems
 
 // Sloth uses the binary class names of this configurable and the types in its pinned methods.
 

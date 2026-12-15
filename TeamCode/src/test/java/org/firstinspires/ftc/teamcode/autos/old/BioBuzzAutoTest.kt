@@ -14,7 +14,7 @@ import org.firstinspires.ftc.robotcore.external.Func
 import org.firstinspires.ftc.robotcore.external.Telemetry
 import org.firstinspires.ftc.teamcode.autos.PreloadAutoTestFactory
 import org.firstinspires.ftc.teamcode.subsystems.ShooterSubsystem
-import org.firstinspires.ftc.teamcode.Subsytem.ShooterLqrTuning
+import org.firstinspires.ftc.teamcode.subsystems.ShooterLqrTuning
 import org.firstinspires.ftc.teamcode.pedro.Constants
 import org.junit.Assert.*
 import org.junit.Test
