@@ -1,4 +1,4 @@
-package org.firstinspires.ftc.teamcode.teleop
+package org.firstinspires.ftc.teamcode.diagnostics
 
 import com.qualcomm.hardware.lynx.LynxModule
 import com.qualcomm.robotcore.eventloop.opmode.OpMode
@@ -8,7 +8,7 @@ import com.qualcomm.robotcore.hardware.DcMotorEx
 import com.qualcomm.robotcore.hardware.DcMotorSimple
 import com.qualcomm.robotcore.hardware.Servo
 
-/** Direct motor test: no PID, intake, or automatic blocker movement. Clear the wheels first. */
+/** Drives the flywheels directly and holds the blocker closed after Start. Clear the wheels first. */
 @TeleOp(name = "Shooter Motor Diagnostic", group = "Test")
 class ShooterMotorDiagnosticTeleOp : OpMode() {
     private lateinit var shooter1: DcMotorEx
@@ -47,7 +47,7 @@ class ShooterMotorDiagnosticTeleOp : OpMode() {
 
     override fun start() {
         started = true
-        blocker.position = 0.24
+        blocker.position = DIAGNOSTIC_BLOCKER_CLOSED
     }
 
     override fun loop() {
@@ -56,7 +56,7 @@ class ShooterMotorDiagnosticTeleOp : OpMode() {
         val power = 0.25 + 0.55 * gamepad1.right_trigger.toDouble().coerceIn(0.0, 1.0)
         shooter1.power = if (gamepad1.x || gamepad1.b) power else 0.0
         shooter2.power = if (gamepad1.y || gamepad1.b) power else 0.0
-        blocker.position = 0.24
+        blocker.position = DIAGNOSTIC_BLOCKER_CLOSED
 
         telemetry.addLine("Hold X: motor 1 | Y: motor 2 | B: both | RT: raise power")
         telemetry.addData("Power 1 / 2", "%.2f / %.2f", shooter1.power, shooter2.power)
@@ -82,7 +82,7 @@ class ShooterMotorDiagnosticTeleOp : OpMode() {
     override fun stop() {
         shooter1.power = 0.0
         shooter2.power = 0.0
-        if (started) blocker.position = 0.24
+        if (started) blocker.position = DIAGNOSTIC_BLOCKER_CLOSED
         started = false
         previousCacheModes.forEach { (hub, mode) ->
             hub.clearBulkCache()

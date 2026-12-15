@@ -451,7 +451,6 @@ class HeadingBraking extends TuningOpMode<List<Double>> {
     private double measuredVelocity;
     private double totalHeading;
     private double previousHeading;
-//    private VoltageSensor voltageSensor;
 
     public HeadingBraking(Function<HardwareMap, Localizer> localizerFunction, Function<HardwareMap, Drivetrain> drivetrainFunction) {
         super("Heading Braking", "A tuner for finding the Heading Braking Coefficients. The robot will turn back at forth at various speed levels.", false);
@@ -488,12 +487,6 @@ class HeadingBraking extends TuningOpMode<List<Double>> {
             if (iteration < POWERS.length) {
                 power = POWERS[iteration];
             }
-
-//            if (state != State.DONE) {
-//                double voltage = voltageSensor.getVoltage();
-//                double duty = state == State.BRAKE ? -brakingPower * direction: power * direction;
-//                double appliedVoltage = voltage * duty;
-//            }
 
             switch (state) {
                 case DRIVE: {
@@ -582,14 +575,10 @@ class HeadingTuner extends TuningOpMode<Double> {
 
     private double tau;
     private double K;
-    private double kV;
-    private double kA;
-    private double vMax = 0;
     private final List<Double> times = new ArrayList<>();
     private final List<Double> velocities = new ArrayList<>();
     private final ElapsedTime timer = new ElapsedTime();
     private boolean done = false;
-    private double lastTime = 0.0;
 
     public HeadingTuner(Function<HardwareMap, Localizer> localizerFunction, Function<HardwareMap, Drivetrain> drivetrainFunction) {
         super("Heading Tuner", "A tuner for finding the Heading Tuning Coefficients using system identification. This will spin the robot in place for a couple seconds.", false);
@@ -608,30 +597,21 @@ class HeadingTuner extends TuningOpMode<Double> {
         times.clear();
         velocities.clear();
         done = false;
-        vMax = 0;
-        lastTime = 0.0;
 
         Thread.sleep(1000);
         waitForStart();
         localizer.setPose(Pose.zero());
         localizer.update();
         timer.reset();
-        lastTime = timer.seconds();
         drivetrain.drive(new DrivePowers(0.0, 0.0, POWER), false);
 
         while (!done && !isStopRequested()) {
-            double now = timer.seconds();
-            double dt = now - lastTime;
-            if (dt <= 0) dt = 1e-6;
-            lastTime = now;
-
             localizer.update();
 
             if (!done) {
                 times.add(timer.seconds());
 
                 double turnVel = Math.abs(localizer.velocity().omega);
-                vMax = Math.max(vMax, turnVel / POWER);
 
                 velocities.add(turnVel);
 
@@ -650,8 +630,6 @@ class HeadingTuner extends TuningOpMode<Double> {
     }
 
     private double calculatekP(double alpha) {
-        kV = 1 / K;
-        kA = tau / K;
         return tau * alpha * alpha / K;
     }
 
@@ -1035,14 +1013,10 @@ class ForwardTranslational extends TuningOpMode<List<Double>> {
 
     private double tau;
     private double K;
-    private double kV;
-    private double kA;
-    private double vMax = 0;
     private final List<Double> times = new ArrayList<>();
     private final List<Double> velocities = new ArrayList<>();
     private final ElapsedTime timer = new ElapsedTime();
     private boolean done = false;
-    private double lastTime = 0.0;
 
     public ForwardTranslational(Function<HardwareMap, Localizer> localizerFunction, Function<HardwareMap, Drivetrain> drivetrainFunction) {
         super("Forward Translational", "A tuner for finding the Forward Translational kP coefficients using system identification. This will move around 12-24 inches in front of the robot and then stop.", false);
@@ -1061,30 +1035,21 @@ class ForwardTranslational extends TuningOpMode<List<Double>> {
         times.clear();
         velocities.clear();
         done = false;
-        vMax = 0;
-        lastTime = 0.0;
 
         Thread.sleep(1000);
         waitForStart();
         localizer.setPose(Pose.zero());
         localizer.update();
         timer.reset();
-        lastTime = timer.seconds();
         drivetrain.drive(new DrivePowers(POWER, 0.0, 0.0), false);
 
         while (!done && !isStopRequested()) {
-            double now = timer.seconds();
-            double dt = now - lastTime;
-            if (dt <= 0) dt = 1e-6;
-            lastTime = now;
-
             localizer.update();
 
             if (!done) {
                 times.add(timer.seconds());
 
                 double forwardVelocity = Math.abs(localizer.twist().toVector2D().x());
-                vMax = Math.max(vMax, forwardVelocity / POWER);
 
                 velocities.add(forwardVelocity);
 
@@ -1103,13 +1068,13 @@ class ForwardTranslational extends TuningOpMode<List<Double>> {
         double kP_large = calculatekP(ALPHA_LARGE);
         double kP_small = calculatekP(ALPHA_SMALL);
 
-        //  kP_large, kP_small, coast kV, and brake kV (scaled by aggressiveness factor)
+        double kV = 1 / K;
+
+        // kP_large, kP_small, coast kV, and brake kV (scaled by aggressiveness factor)
         return List.of(kP_large, kP_small, kV, kV * VEL_AGGRESSIVENESS);
     }
 
     private double calculatekP(double alpha) {
-        kV = 1 / K;
-        kA = tau / K;
         return tau * alpha * alpha / K;
     }
 
@@ -1155,14 +1120,10 @@ class StrafeTranslational extends TuningOpMode<List<Double>> {
 
     private double tau;
     private double K;
-    private double kV;
-    private double kA;
-    private double vMax = 0;
     private final List<Double> times = new ArrayList<>();
     private final List<Double> velocities = new ArrayList<>();
     private final ElapsedTime timer = new ElapsedTime();
     private boolean done = false;
-    private double lastTime = 0.0;
 
     public StrafeTranslational(Function<HardwareMap, Localizer> localizerFunction, Function<HardwareMap, Drivetrain> drivetrainFunction) {
         super("Strafe Translational", "A tuner for finding the Strafe Translational kP coefficients using system identification. This will move around 12-24 inches to the left and right of the robot and then stop.", false);
@@ -1181,30 +1142,21 @@ class StrafeTranslational extends TuningOpMode<List<Double>> {
         times.clear();
         velocities.clear();
         done = false;
-        vMax = 0;
-        lastTime = 0.0;
 
         Thread.sleep(1000);
         waitForStart();
         localizer.setPose(Pose.zero());
         localizer.update();
         timer.reset();
-        lastTime = timer.seconds();
         drivetrain.drive(new DrivePowers(0.0, POWER, 0.0), false);
 
         while (!done && !isStopRequested()) {
-            double now = timer.seconds();
-            double dt = now - lastTime;
-            if (dt <= 0) dt = 1e-6;
-            lastTime = now;
-
             localizer.update();
 
             if (!done) {
                 times.add(timer.seconds());
 
                 double lateralVelocity = Math.abs(localizer.twist().toVector2D().y());
-                vMax = Math.max(vMax, lateralVelocity / POWER);
 
                 velocities.add(lateralVelocity);
 
@@ -1227,8 +1179,6 @@ class StrafeTranslational extends TuningOpMode<List<Double>> {
     }
 
     private double calculatekP(double alpha) {
-        kV = 1 / K;
-        kA = tau / K;
         return tau * alpha * alpha / K;
     }
 
