@@ -19,7 +19,8 @@ The camera tests use the packages in [tools/hive_camera/requirements.txt](tools/
 | [Commands](TeamCode/src/main/java/org/firstinspires/ftc/teamcode/commands) | Reusable shooting and path-following commands |
 | [Subsystems](TeamCode/src/main/java/org/firstinspires/ftc/teamcode/subsystems) | Drive, shooter, intake, and battery-voltage behavior |
 | [Hardware](TeamCode/src/main/java/org/firstinspires/ftc/teamcode/hardware) | Sampled inputs, buffered output writes, and hub caching |
-| [Diagnostics](TeamCode/src/main/java/org/firstinspires/ftc/teamcode/diagnostics) | Test OpModes and timing instrumentation |
+| [Diagnostics](TeamCode/src/main/java/org/firstinspires/ftc/teamcode/diagnostics) | Loop timing and telemetry cadence |
+| [Diagnostic TeleOps](TeamCode/src/main/java/org/firstinspires/ftc/teamcode/teleop/diagnostics) | Standalone blocker and shooter diagnostics |
 | [Autonomous](TeamCode/src/main/java/org/firstinspires/ftc/teamcode/autos) | Preload close/far and timed-move routines, with shared guarded lifecycle |
 | [Older autonomous routes](TeamCode/src/main/java/org/firstinspires/ftc/teamcode/autos/old) | Basic red/blue, collection, and backup routes |
 | [Pedro](TeamCode/src/main/java/org/firstinspires/ftc/teamcode/pedro) | Pinpoint localization, path following, and tuning |

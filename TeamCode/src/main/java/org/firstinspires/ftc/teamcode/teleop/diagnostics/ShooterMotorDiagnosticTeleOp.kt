@@ -1,4 +1,4 @@
-package org.firstinspires.ftc.teamcode.diagnostics
+package org.firstinspires.ftc.teamcode.teleop.diagnostics
 
 import com.qualcomm.hardware.lynx.LynxModule
 import com.qualcomm.robotcore.eventloop.opmode.OpMode
