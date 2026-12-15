@@ -2,14 +2,11 @@ package org.firstinspires.ftc.teamcode.commands
 
 import com.pedropathing.follower.Follower
 import dev.nextftc.core.commands.Command
-import org.firstinspires.ftc.teamcode.Subsytem.IntakeSubsystem
-import org.firstinspires.ftc.teamcode.Subsytem.ShooterSubsystem
-import org.firstinspires.ftc.teamcode.Subsytem.ShooterSubsystem.ControlMode
-import org.firstinspires.ftc.teamcode.autos.AutoShotTiming
-import org.firstinspires.ftc.teamcode.autos.AutoShotTiming.Result
+import org.firstinspires.ftc.teamcode.subsystems.IntakeSubsystem
+import org.firstinspires.ftc.teamcode.subsystems.ShooterSubsystem
+import org.firstinspires.ftc.teamcode.subsystems.ShooterSubsystem.ControlMode
+import org.firstinspires.ftc.teamcode.commands.AutoShotTiming.Result
 import org.firstinspires.ftc.teamcode.hardware.attemptCleanup
-import org.firstinspires.ftc.teamcode.teleop.BlockerFeedDelay
-import org.firstinspires.ftc.teamcode.teleop.FeedControls
 
 /** Spin up, wait for the blocker, and run a timed transfer. */
 class ShootCommand @JvmOverloads constructor(

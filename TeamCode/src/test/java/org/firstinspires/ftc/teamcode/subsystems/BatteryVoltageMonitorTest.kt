@@ -1,4 +1,4 @@
-package org.firstinspires.ftc.teamcode.Subsytem
+package org.firstinspires.ftc.teamcode.subsystems
 
 import com.qualcomm.robotcore.hardware.VoltageSensor
 import org.junit.Assert.*

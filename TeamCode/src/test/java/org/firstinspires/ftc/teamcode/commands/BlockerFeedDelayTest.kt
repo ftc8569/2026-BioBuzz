@@ -1,4 +1,4 @@
-package org.firstinspires.ftc.teamcode.teleop
+package org.firstinspires.ftc.teamcode.commands
 
 import org.junit.Assert.assertEquals
 import org.junit.Test

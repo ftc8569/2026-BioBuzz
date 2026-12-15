@@ -1,4 +1,4 @@
-package org.firstinspires.ftc.teamcode.teleop
+package org.firstinspires.ftc.teamcode.hardware
 
 /** A failed read invalidates the entire frame; stale outputs must never be committed. */
 internal class HardwareFrame(private val read: () -> Unit, private val write: () -> Unit) {

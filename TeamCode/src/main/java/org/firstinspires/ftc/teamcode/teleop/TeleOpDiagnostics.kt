@@ -1,11 +1,12 @@
 package org.firstinspires.ftc.teamcode.teleop
 
+import org.firstinspires.ftc.teamcode.diagnostics.LoopTiming
 import com.bylazar.field.PanelsField
 import com.qualcomm.robotcore.util.RobotLog
 import java.util.Locale
 import org.firstinspires.ftc.robotcore.external.Telemetry
 import com.pedropathing.math.Pose
-import org.firstinspires.ftc.teamcode.Subsytem.ShooterSubsystem
+import org.firstinspires.ftc.teamcode.subsystems.ShooterSubsystem
 import org.firstinspires.ftc.teamcode.diagnostics.LoopProfiler
 import org.firstinspires.ftc.teamcode.diagnostics.LoopStage
 import org.firstinspires.ftc.teamcode.vision.HiveCameraMount

@@ -3,7 +3,7 @@ package org.firstinspires.ftc.teamcode.commands
 import com.pedropathing.follower.Follower
 import com.pedropathing.paths.Path
 import dev.nextftc.core.commands.Command
-import org.firstinspires.ftc.teamcode.Subsytem.IntakeSubsystem
+import org.firstinspires.ftc.teamcode.subsystems.IntakeSubsystem
 import org.firstinspires.ftc.teamcode.hardware.attemptCleanup
 import java.util.function.BooleanSupplier
 

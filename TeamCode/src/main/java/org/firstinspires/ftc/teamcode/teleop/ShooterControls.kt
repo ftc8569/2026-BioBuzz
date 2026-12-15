@@ -1,7 +1,7 @@
 package org.firstinspires.ftc.teamcode.teleop
 
-import org.firstinspires.ftc.teamcode.Subsytem.ShooterSubsystem.ControlMode
-import org.firstinspires.ftc.teamcode.Subsytem.ShooterSubsystem
+import org.firstinspires.ftc.teamcode.subsystems.ShooterSubsystem.ControlMode
+import org.firstinspires.ftc.teamcode.subsystems.ShooterSubsystem
 import kotlin.math.roundToInt
 
 /** Hold Y for manual shooting; preset adjustments happen once per D-pad press. */

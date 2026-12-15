@@ -1,4 +1,4 @@
-package org.firstinspires.ftc.teamcode.teleop
+package org.firstinspires.ftc.teamcode.diagnostics
 
 /** Match the 50 ms display interval without formatting or publishing on every PID tick. */
 class TelemetryRefresh @JvmOverloads constructor(

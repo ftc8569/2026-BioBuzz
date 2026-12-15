@@ -1,5 +1,11 @@
 package org.firstinspires.ftc.teamcode.teleop
 
+import org.firstinspires.ftc.teamcode.diagnostics.TelemetryRefresh
+import org.firstinspires.ftc.teamcode.diagnostics.LoopTiming
+import org.firstinspires.ftc.teamcode.pedro.SnapshotLocalizer
+import org.firstinspires.ftc.teamcode.pedro.BufferedMecanum
+import org.firstinspires.ftc.teamcode.hardware.HardwareFrame
+import org.firstinspires.ftc.teamcode.hardware.BulkInputReader
 import com.bylazar.telemetry.JoinedTelemetry
 import com.bylazar.telemetry.PanelsTelemetry
 import com.pedropathing.localization.Localizer
@@ -12,9 +18,9 @@ import dev.nextftc.core.components.Component
 import dev.nextftc.core.components.SubsystemComponent
 import dev.nextftc.ftc.NextFTCOpMode
 import org.firstinspires.ftc.robotcore.external.Telemetry
-import org.firstinspires.ftc.teamcode.Subsytem.DriveSubsystem
-import org.firstinspires.ftc.teamcode.Subsytem.IntakeSubsystem
-import org.firstinspires.ftc.teamcode.Subsytem.ShooterSubsystem
+import org.firstinspires.ftc.teamcode.subsystems.DriveSubsystem
+import org.firstinspires.ftc.teamcode.subsystems.IntakeSubsystem
+import org.firstinspires.ftc.teamcode.subsystems.ShooterSubsystem
 import org.firstinspires.ftc.teamcode.diagnostics.LoopProfiler
 import org.firstinspires.ftc.teamcode.diagnostics.LoopStage
 import org.firstinspires.ftc.teamcode.hardware.HubBulkCaching

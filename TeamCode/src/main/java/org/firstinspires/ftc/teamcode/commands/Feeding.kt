@@ -1,6 +1,6 @@
-package org.firstinspires.ftc.teamcode.teleop
+package org.firstinspires.ftc.teamcode.commands
 
-import org.firstinspires.ftc.teamcode.Subsytem.ShooterSubsystem.ControlMode
+import org.firstinspires.ftc.teamcode.subsystems.ShooterSubsystem.ControlMode
 
 /** Resolve feeding every loop; a trigger cannot bypass RPM readiness in LQR shooting. */
 internal object FeedControls {
@@ -20,5 +20,20 @@ internal object FeedControls {
         }
         // Ordinary collection is available with the shooter off.
         return maxOf(manual, minimum)
+    }
+}
+
+/** Allow the blocker 200 ms to open before applying forward intake power. */
+internal class BlockerFeedDelay(private val nanoTime: () -> Long = System::nanoTime) {
+    private var openedAt: Long? = null
+
+    fun apply(power: Double, blockerOpen: Boolean): Double {
+        if (!blockerOpen) {
+            openedAt = null
+            return power
+        }
+        val now = nanoTime()
+        val start = openedAt ?: now.also { openedAt = it }
+        return if (power > 0.0 && now - start < 200_000_000L) 0.0 else power
     }
 }

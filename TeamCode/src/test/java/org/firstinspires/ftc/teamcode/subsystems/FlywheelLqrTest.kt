@@ -1,5 +1,6 @@
-package org.firstinspires.ftc.teamcode.Subsytem
+package org.firstinspires.ftc.teamcode.subsystems
 
+import org.firstinspires.ftc.teamcode.Subsytem.FlywheelLqrConfig
 import org.junit.Assert.*
 import org.junit.Test
 import kotlin.math.*

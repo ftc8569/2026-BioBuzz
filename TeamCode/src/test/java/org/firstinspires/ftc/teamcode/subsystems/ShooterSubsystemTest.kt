@@ -1,5 +1,6 @@
-package org.firstinspires.ftc.teamcode.Subsytem
+package org.firstinspires.ftc.teamcode.subsystems
 
+import org.firstinspires.ftc.teamcode.Subsytem.ShooterLqrTuning
 import com.qualcomm.robotcore.hardware.DcMotor
 import com.qualcomm.robotcore.hardware.DcMotorEx
 import com.qualcomm.robotcore.hardware.HardwareMap
@@ -8,8 +9,8 @@ import com.qualcomm.robotcore.hardware.Servo
 import com.qualcomm.robotcore.hardware.configuration.annotations.MotorType
 import com.qualcomm.robotcore.hardware.configuration.typecontainers.MotorConfigurationType
 import org.firstinspires.ftc.teamcode.hardware.BioBuzzShooterMotor
-import org.firstinspires.ftc.teamcode.Subsytem.ShooterSubsystem.ControlMode
-import org.firstinspires.ftc.teamcode.teleop.FeedControls
+import org.firstinspires.ftc.teamcode.subsystems.ShooterSubsystem.ControlMode
+import org.firstinspires.ftc.teamcode.commands.FeedControls
 import org.firstinspires.ftc.teamcode.diagnostics.LoopProfiler
 import org.firstinspires.ftc.teamcode.diagnostics.LoopStage
 import org.junit.After

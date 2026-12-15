@@ -1,4 +1,4 @@
-package org.firstinspires.ftc.teamcode.teleop
+package org.firstinspires.ftc.teamcode.diagnostics
 
 /** Interval between the same point in consecutive TeleOp loops, including all loop work. */
 internal class LoopTiming(private val nanoTime: () -> Long = System::nanoTime) {

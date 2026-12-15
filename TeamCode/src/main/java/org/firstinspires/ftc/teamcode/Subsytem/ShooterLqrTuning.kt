@@ -1,5 +1,7 @@
 package org.firstinspires.ftc.teamcode.Subsytem
 
+// Sloth uses the binary class names of this configurable and the types in its pinned methods.
+
 import com.bylazar.configurables.annotations.Configurable
 import dev.frozenmilk.sinister.loading.Pinned
 
@@ -38,3 +40,10 @@ class ShooterLqrTuning {
         }
     }
 }
+
+internal data class FlywheelLqrConfig(
+    val kV: Double, // V / RPM
+    val kA: Double, // V / (RPM/s)
+    val rpmTolerance: Double,
+    val voltageTolerance: Double
+)

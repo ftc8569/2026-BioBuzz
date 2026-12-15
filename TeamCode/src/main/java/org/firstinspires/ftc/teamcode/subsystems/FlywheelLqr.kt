@@ -1,14 +1,8 @@
-package org.firstinspires.ftc.teamcode.Subsytem
+package org.firstinspires.ftc.teamcode.subsystems
 
+import org.firstinspires.ftc.teamcode.Subsytem.FlywheelLqrConfig
 import kotlin.math.expm1
 import kotlin.math.hypot
-
-internal data class FlywheelLqrConfig(
-    val kV: Double, // V / RPM
-    val kA: Double, // V / (RPM/s)
-    val rpmTolerance: Double,
-    val voltageTolerance: Double
-)
 
 /** Single measured velocity state: dRPM/dt = -(kV/kA) RPM + volts/kA.
  * No hardware, observer, numerical matrix solver, or accumulated integral error.

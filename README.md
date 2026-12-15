@@ -15,14 +15,18 @@ The camera tests use the packages in [tools/hive_camera/requirements.txt](tools/
 
 | Path | Responsibility |
 | --- | --- |
-| [TeleOp](TeamCode/src/main/java/org/firstinspires/ftc/teamcode/teleop) | Driver controls, frame scheduling, hardware I/O, and match telemetry |
+| [TeleOp](TeamCode/src/main/java/org/firstinspires/ftc/teamcode/teleop) | Match composition, driver commands, and frame scheduling |
+| [Commands](TeamCode/src/main/java/org/firstinspires/ftc/teamcode/commands) | Reusable shooting and path-following commands |
+| [Subsystems](TeamCode/src/main/java/org/firstinspires/ftc/teamcode/subsystems) | Drive, shooter, intake, and battery-voltage behavior |
+| [Hardware](TeamCode/src/main/java/org/firstinspires/ftc/teamcode/hardware) | Sampled inputs, buffered output writes, and hub caching |
+| [Diagnostics](TeamCode/src/main/java/org/firstinspires/ftc/teamcode/diagnostics) | Test OpModes and timing instrumentation |
 | [Autonomous](TeamCode/src/main/java/org/firstinspires/ftc/teamcode/autos) | Basic, collection, preload-and-park, backup, and timed-move routines |
 | [Pedro](TeamCode/src/main/java/org/firstinspires/ftc/teamcode/pedro) | Pinpoint localization, path following, and tuning |
 | [Vision](TeamCode/src/main/java/org/firstinspires/ftc/teamcode/vision) | Limelight SnapScript input, clock synchronization, and pose estimation |
 | [Camera tools](tools/hive_camera) | SnapScript source, camera configuration snapshots, desktop tools, and test fixtures |
 
-Match TeleOp reads hardware before computing and committing outputs, and samples diagnostics at the telemetry cadence. [Loop profiling](docs/loop-profiling.md) describes the timing rows and how to read them. [Shooter LQR](docs/control/shooter-lqr.md) describes the voltage controller and RPM feedback. The blocker stays at its existing position during INIT and is controlled after START.
+Match TeleOp samples hardware once, executes one NextFTC command pass, and commits changed outputs once per frame. Drive and shooter/intake commands have explicit subsystem requirements. Diagnostics sample at their own cadence. [Loop profiling](docs/loop-profiling.md) describes the timing rows and how to read them. [Shooter LQR](docs/control/shooter-lqr.md) describes the voltage controller and RPM feedback. The blocker stays at its existing position during INIT and is controlled after START.
 
-Match autos that shoot skip a shot if seven seconds elapse before feeding begins. They continue the route, preserving the full feed duration for a shot that is already transferring. The autonomous error display identifies the phase when a device or controller fails. Backup autos hold the park pose until Stop.
+Autonomous routines compose the same NextFTC command interface into route sequences. The guarded autonomous loop owns the root command and cancels it on Stop or failure. Match autos that shoot skip a shot if seven seconds elapse before feeding begins. They continue the route, preserving the full feed duration for a shot that is already transferring. The autonomous error display identifies the phase when a device or controller fails. Backup autos hold the park pose until Stop.
 
 [HIVE vision and aiming](docs/hive-vision.md) describes the optional Limelight pipeline, moving heading lock, and Panels pose traces. The checked-in [robot configuration](TeamCode/robot-configs/BioBuzz.xml) omits the Limelight entry. HIVE vision requires a device named `limelight`, with SnapScript pipeline 8 by default.

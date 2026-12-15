@@ -1,4 +1,4 @@
-package org.firstinspires.ftc.teamcode.autos
+package org.firstinspires.ftc.teamcode.commands
 
 /** Bound spin-up and readiness recovery while allowing the full uninterrupted transfer. */
 internal class AutoShotTiming(private val transferDurationNanos: Long, private val started: Long) {

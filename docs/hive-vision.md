@@ -182,9 +182,9 @@ The observed device heading decreases during a physical counterclockwise turn.
 XY and translational velocity are retained. Setting a pose converts the requested
 robot heading back to the sensor convention, including angle wrap.
 
-TeleOp, the standard Pedro follower factory, Foresight/test tuner factories and
-the legacy `RobotLocationSubsystem` use this convention. The dedicated Pinpoint
-calibration procedures intentionally retain raw sensor access. No dashboard-only
+TeleOp, the standard Pedro follower factory, and the Foresight/test tuner factories
+use this convention. The dedicated Pinpoint calibration procedures intentionally
+retain raw sensor access. No dashboard-only
 negation or negative hardware yaw calibration scalar is applied. If the physical
 mount/firmware convention is later corrected, set this one direction constant
 back to +1 rather than adding a second sign change downstream. This software
