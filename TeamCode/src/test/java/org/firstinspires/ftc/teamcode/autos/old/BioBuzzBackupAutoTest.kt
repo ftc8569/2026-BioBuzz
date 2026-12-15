@@ -1,4 +1,4 @@
-package org.firstinspires.ftc.teamcode.autos
+package org.firstinspires.ftc.teamcode.autos.old
 
 import com.pedropathing.follower.Follower
 import com.qualcomm.hardware.lynx.LynxModule

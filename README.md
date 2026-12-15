@@ -20,7 +20,8 @@ The camera tests use the packages in [tools/hive_camera/requirements.txt](tools/
 | [Subsystems](TeamCode/src/main/java/org/firstinspires/ftc/teamcode/subsystems) | Drive, shooter, intake, and battery-voltage behavior |
 | [Hardware](TeamCode/src/main/java/org/firstinspires/ftc/teamcode/hardware) | Sampled inputs, buffered output writes, and hub caching |
 | [Diagnostics](TeamCode/src/main/java/org/firstinspires/ftc/teamcode/diagnostics) | Test OpModes and timing instrumentation |
-| [Autonomous](TeamCode/src/main/java/org/firstinspires/ftc/teamcode/autos) | Basic, collection, preload-and-park, backup, and timed-move routines |
+| [Autonomous](TeamCode/src/main/java/org/firstinspires/ftc/teamcode/autos) | Preload close/far and timed-move routines, with shared guarded lifecycle |
+| [Older autonomous routes](TeamCode/src/main/java/org/firstinspires/ftc/teamcode/autos/old) | Basic red/blue, collection, and backup routes |
 | [Pedro](TeamCode/src/main/java/org/firstinspires/ftc/teamcode/pedro) | Pinpoint localization, path following, and tuning |
 | [Vision](TeamCode/src/main/java/org/firstinspires/ftc/teamcode/vision) | Limelight SnapScript input, clock synchronization, and pose estimation |
 | [Camera tools](tools/hive_camera) | SnapScript source, camera configuration snapshots, desktop tools, and test fixtures |

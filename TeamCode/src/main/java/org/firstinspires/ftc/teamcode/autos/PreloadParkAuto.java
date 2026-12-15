@@ -5,6 +5,8 @@ import com.pedropathing.api.PoseFactory;
 import com.pedropathing.math.Pose;
 import com.pedropathing.paths.Path;
 
+import org.firstinspires.ftc.teamcode.autos.old.BioBuzzAuto;
+
 import java.util.function.LongSupplier;
 
 /** Two red preload-and-park curves and their alliance rotations. */

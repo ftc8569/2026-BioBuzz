@@ -1,4 +1,4 @@
-package org.firstinspires.ftc.teamcode.autos
+package org.firstinspires.ftc.teamcode.autos.old
 
 import com.pedropathing.follower.Follower
 import com.pedropathing.math.Pose
@@ -12,6 +12,7 @@ import com.qualcomm.robotcore.hardware.Servo
 import com.qualcomm.robotcore.hardware.configuration.typecontainers.MotorConfigurationType
 import org.firstinspires.ftc.robotcore.external.Func
 import org.firstinspires.ftc.robotcore.external.Telemetry
+import org.firstinspires.ftc.teamcode.autos.PreloadAutoTestFactory
 import org.firstinspires.ftc.teamcode.subsystems.ShooterSubsystem
 import org.firstinspires.ftc.teamcode.Subsytem.ShooterLqrTuning
 import org.firstinspires.ftc.teamcode.pedro.Constants
@@ -83,10 +84,10 @@ class BioBuzzAutoTest {
         `when`(follower.isBusy).thenReturn(true)
         var now = 0L
         val auto = when {
-            kind == AutoKind.BLUE_PRELOAD_FAR -> BluePreloadParkFar { now }
-            kind == AutoKind.BLUE_PRELOAD_CLOSE -> BluePreloadParkClose { now }
-            preloadFarPark -> RedPreloadParkFar { now }
-            preloadClosePark -> RedPreloadParkClose { now }
+            kind == AutoKind.BLUE_PRELOAD_FAR -> PreloadAutoTestFactory.blueFar { now }
+            kind == AutoKind.BLUE_PRELOAD_CLOSE -> PreloadAutoTestFactory.blueClose { now }
+            preloadFarPark -> PreloadAutoTestFactory.redFar { now }
+            preloadClosePark -> PreloadAutoTestFactory.redClose { now }
             blue -> BasicBlueAuto { now }
             else -> BioBuzzAuto { now }
         }
