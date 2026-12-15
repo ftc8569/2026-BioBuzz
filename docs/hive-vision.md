@@ -40,8 +40,9 @@ background image. Three independent bounded trails and concentric heading marker
 
 Telemetry includes the color legend, all three XY/heading values, both visible
 hive CAD-relative angles and down-side classifications, clock uncertainty,
-status, and nominal/mapped camera-offset state. The detailed-logging toggle
-continues to hide detailed telemetry; the Field plot keeps updating.
+status, and nominal/mapped camera-offset state. Gamepad 1 right-stick click
+toggles detailed telemetry and Field plot updates together. The plot starts
+fresh trails when detailed logging resumes.
 
 Before starting, set `HiveVisionTuning.odometryStartXInches`,
 `odometryStartYInches`, and `odometryStartHeadingDegrees` to the field pose of

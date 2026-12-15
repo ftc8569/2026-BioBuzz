@@ -121,6 +121,10 @@ class BioBuzzRed1_5Test {
         repeat(4) { rig.tick() }
         assertEquals(3, rig.paths.size)
         assertEquals(0.0, rig.intakePower, 0.0)
+        verify(rig.hub).bulkCachingMode = LynxModule.BulkCachingMode.OFF
+        clearInvocations(rig.follower)
+        rig.tick()
+        verifyNoInteractions(rig.follower)
     }
 
     @Test fun `cancel during collection stops intake and follower`() = withAuto { rig ->

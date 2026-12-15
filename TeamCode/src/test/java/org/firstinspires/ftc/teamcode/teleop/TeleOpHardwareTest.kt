@@ -9,6 +9,7 @@ import com.pedropathing.math.Pose
 import com.pedropathing.math.Velocity
 import org.firstinspires.ftc.robotcore.external.Telemetry
 import org.firstinspires.ftc.teamcode.Subsytem.*
+import org.firstinspires.ftc.teamcode.hardware.HubBulkCaching
 import org.firstinspires.ftc.teamcode.pedro.Constants
 import org.junit.Assert.*
 import org.junit.Test
@@ -48,7 +49,7 @@ class TeleOpHardwareTest {
             shooter = ShooterSubsystem(map) { 0L }.also { it.enablePhasedIo() }
             val intake = IntakeSubsystem(map).also { it.enablePhasedIo() }
             set("drive", drive); set("shooter", shooter); set("intake", intake)
-            set("driveMotors", motors.take(4)); set("hubs", listOf(hub)); set("pinpoint", physical)
+            set("driveMotors", motors.take(4)); set("pinpoint", physical)
             `when`(hub.connectionInfo).thenReturn("USB module 1")
             set("bulkInputReader", BulkInputReader(listOf(hub), listOf(motors[4]), motors.take(6)))
             val snapshot = field("snapshotLocalizer") as SnapshotLocalizer
@@ -172,6 +173,22 @@ class TeleOpHardwareTest {
             r.motors.filterIndexed { index, _ -> index != failedIndex }.forEach { verify(it).power = 0.0 }
             verify(r.servo).position = 0.78
         }
+    }
+
+    @Test fun `stop restores cache mode and stops remaining hardware after a linkage error`() {
+        val r = Rig()
+        `when`(r.hub.bulkCachingMode).thenReturn(LynxModule.BulkCachingMode.AUTO)
+        (r.field("bulkCaching") as HubBulkCaching).enableManual(listOf(r.hub))
+        val disconnected = LinkageError("FTC driver unavailable")
+        doAnswer { throw disconnected }.`when`(r.motors[0]).power = 0.0
+
+        val failure = assertThrows(LinkageError::class.java) { r.op.onStop() }
+
+        assertSame(disconnected, failure)
+        verify(r.motors[4]).power = 0.0
+        verify(r.motors[6]).power = 0.0
+        verify(r.servo).position = 0.78
+        verify(r.hub).bulkCachingMode = LynxModule.BulkCachingMode.AUTO
     }
     @Test fun `bulk transaction time is recorded before feedback getter decoding`() {
         val r = Rig()

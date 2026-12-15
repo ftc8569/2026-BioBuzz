@@ -5,6 +5,8 @@ import com.pedropathing.ivy.CommandBuilder
 import org.firstinspires.ftc.teamcode.Subsytem.IntakeSubsystem
 import org.firstinspires.ftc.teamcode.Subsytem.ShooterSubsystem
 import org.firstinspires.ftc.teamcode.Subsytem.ShooterSubsystem.ControlMode
+import org.firstinspires.ftc.teamcode.autos.AutoShotTiming
+import org.firstinspires.ftc.teamcode.hardware.attemptCleanup
 import org.firstinspires.ftc.teamcode.teleop.BlockerFeedDelay
 import org.firstinspires.ftc.teamcode.teleop.FeedControls
 
@@ -14,23 +16,24 @@ class ShootCommand @JvmOverloads constructor(
     shooter: ShooterSubsystem,
     intake: IntakeSubsystem,
     power: Double = ShooterSubsystem.DEFAULT_SHOOTER_PRESET,
-    nanoTime: () -> Long = System::nanoTime
+    nanoTime: () -> Long = System::nanoTime,
+    onTimeout: Runnable = Runnable {}
 ) : CommandBuilder() {
     init {
         require(power.isFinite() && power > 0.0 && power <= 1.0)
         var finished = false
-        var transferStarted: Long? = null
+        lateinit var shotTiming: AutoShotTiming
         var blockerDelay = BlockerFeedDelay(nanoTime)
         fun stopAll() {
-            intake.setPower(0.0)
-            shooter.setManualBlockerOpen(false)
-            shooter.setFlywheelPower(0.0)
-            follower.stop()
+            var failure = attemptCleanup(null, intake::forceStop)
+            failure = attemptCleanup(failure, shooter::forceStop)
+            failure = attemptCleanup(failure) { follower.stop() }
+            failure?.let { throw it }
         }
         requiring(follower, shooter, intake)
         setStart {
             finished = false
-            transferStarted = null
+            shotTiming = AutoShotTiming(1_000_000_000L, nanoTime())
             blockerDelay = BlockerFeedDelay(nanoTime)
             stopAll()
             shooter.startBlockerControl()
@@ -46,15 +49,14 @@ class ShootCommand @JvmOverloads constructor(
                     feedReady = shooter.feedReady, manualBlockerOpen = false
                 )
                 val transferPower = blockerDelay.apply(requested, shooter.blockerOpen)
-                val now = nanoTime()
-                if (transferPower > 0.0) {
-                    val start = transferStarted ?: now.also { transferStarted = it }
-                    finished = now - start >= 1_000_000_000L
+                val result = shotTiming.update(nanoTime(), transferPower)
+                finished = result != AutoShotTiming.Result.RUNNING
+                if (finished) {
+                    stopAll()
+                    if (result == AutoShotTiming.Result.TIMED_OUT) onTimeout.run()
                 } else {
-                    // A readiness interruption must not count as running the transfer.
-                    transferStarted = null
+                    intake.setPower(transferPower)
                 }
-                if (finished) stopAll() else intake.setPower(transferPower)
             }
         }
         setDone { finished }

@@ -25,6 +25,7 @@ class ShootCommandTest {
             `when`(shooter.feedReady).thenAnswer { ready }
             `when`(shooter.blockerOpen).thenAnswer { ready }
             doAnswer { power = it.getArgument(0); null }.`when`(intake).setPower(anyDouble())
+            doAnswer { power = 0.0; null }.`when`(intake).forceStop()
             command.start()
         }
         fun step(ms: Long) { now = ms * 1_000_000; command.execute() }
@@ -50,8 +51,7 @@ class ShootCommandTest {
         assertTrue(rig.command.done())
         rig.command.end(EndCondition.NATURALLY)
         assertEquals(0.0, rig.power, 0.0)
-        verify(rig.shooter, atLeastOnce()).setFlywheelPower(0.0)
-        verify(rig.shooter, atLeastOnce()).setManualBlockerOpen(false)
+        verify(rig.shooter, times(3)).forceStop()
     }
 
     @Test fun `cancel stops transfer and command can be reused with fresh timers`() {
@@ -62,7 +62,7 @@ class ShootCommandTest {
         assertEquals(1.0, rig.power, 0.0)
         rig.command.end(EndCondition.INTERRUPTED)
         assertEquals(0.0, rig.power, 0.0)
-        verify(rig.shooter, atLeastOnce()).setFlywheelPower(0.0)
+        verify(rig.shooter, times(2)).forceStop()
         rig.command.start()
         rig.step(200)
         assertEquals(0.0, rig.power, 0.0)
@@ -70,6 +70,16 @@ class ShootCommandTest {
         rig.step(400)
         assertEquals(1.0, rig.power, 0.0)
         assertFalse(rig.command.done())
+    }
+
+    @Test fun `a failed spin-up ends the command without transferring`() {
+        val rig = Rig()
+        rig.step(6999)
+        assertFalse(rig.command.done())
+        rig.step(7000)
+        assertTrue(rig.command.done())
+        verify(rig.intake, never()).setPower(1.0)
+        assertEquals(0.0, rig.power, 0.0)
     }
     @Test fun `readiness loss stops transfer and restarts its timing after recovery`() {
         val rig = Rig()

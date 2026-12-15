@@ -1,24 +1,16 @@
 package org.firstinspires.ftc.teamcode.autos;
 
-import static com.pedropathing.ivy.groups.Groups.sequential;
-import static com.pedropathing.ivy.pedro.PedroCommands.follow;
-
 import com.pedropathing.api.Paths;
 import com.pedropathing.api.PoseFactory;
-import com.pedropathing.follower.Follower;
-import com.pedropathing.ivy.Scheduler;
 import com.pedropathing.math.Pose;
 import com.pedropathing.paths.Path;
-import com.qualcomm.robotcore.eventloop.opmode.OpMode;
-
-import org.firstinspires.ftc.teamcode.pedro.Constants;
 
 /**
  * Backup auto: one straight line from the start pose to the loading zone, ending facing the
  * alliance wall (LEAVE + PARK). No obstacle avoidance.
  * Pedro inches, field 141.5 x 141.5, heading in degrees CCW from +x.
  */
-public abstract class BioBuzzBackupAuto extends OpMode {
+public abstract class BioBuzzBackupAuto extends GuardedAuto {
     // TODO: set to the real robot length in inches.
     protected static final double ROBOT_LENGTH_IN = 18;
     private static final double FIELD_IN = 141.5;
@@ -26,7 +18,7 @@ public abstract class BioBuzzBackupAuto extends OpMode {
 
     private final double startX, startY, startHeadingDeg, endHeadingDeg, parkX, parkY;
 
-    private Follower follower;
+    private Path toPark;
 
     /**
      * Red OpModes pass red coordinates; blue ones pass the 180-degree rotated equivalents.
@@ -43,31 +35,33 @@ public abstract class BioBuzzBackupAuto extends OpMode {
     }
 
     @Override
-    public void init() {
-        Scheduler.reset();
+    protected void initializeAuto() {
         PoseFactory p = PoseFactory.degrees();
         Pose startPose = p.of(startX, startY, startHeadingDeg);
         Pose parkPose = p.of(parkX, parkY, endHeadingDeg);
 
-        follower = Constants.create(hardwareMap);
-        follower.setPose(startPose);
+        initializeFollower(startPose);
         follower.update();
 
-        Path toPark = Paths.line(startPose, parkPose)
+        setPhase("INIT path construction");
+        toPark = Paths.line(startPose, parkPose)
                 .linear(Math.toRadians(startHeadingDeg), Math.toRadians(endHeadingDeg));
-        Scheduler.schedule(sequential(follow(follower, toPark)));
+        enableManualCaching();
     }
 
     @Override
-    public void start() {
+    protected void startAuto() {
         telemetry.addData("x", () -> follower.pose().x());
         telemetry.addData("y", () -> follower.pose().y());
         telemetry.addData("heading (deg)", () -> Math.toDegrees(follower.pose().heading()));
+        setPhase("START parking path");
+        follower.follow(toPark);
     }
 
     @Override
-    public void loop() {
+    protected void updateAuto() {
+        setPhase("LOOP Pedro / Pinpoint");
         follower.update();
-        Scheduler.execute();
+        if (!follower.following()) stop();
     }
 }

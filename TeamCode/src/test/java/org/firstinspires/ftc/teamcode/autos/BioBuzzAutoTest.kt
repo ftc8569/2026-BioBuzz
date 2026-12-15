@@ -48,7 +48,14 @@ class BioBuzzAutoTest {
     @Test fun `STOP before Start leaves preload blocker untouched`() =
         verifyBasicAuto(AutoKind.RED_PRELOAD_CLOSE, stopBeforeStart = true)
 
-    private fun verifyBasicAuto(kind: AutoKind, stopBeforeStart: Boolean = false) {
+    @Test fun `preload parks without feeding if the shooter never reaches speed`() =
+        verifyBasicAuto(AutoKind.RED_PRELOAD_FAR, spinupTimeout = true)
+
+    @Test fun `localizer failure closes the blocker stops all mechanisms and restores hub caching`() =
+        verifyBasicAuto(AutoKind.RED_PRELOAD_FAR, localizerFailure = true)
+
+    private fun verifyBasicAuto(kind: AutoKind, stopBeforeStart: Boolean = false,
+                                spinupTimeout: Boolean = false, localizerFailure: Boolean = false) {
         val blue = kind in setOf(AutoKind.BASIC_BLUE, AutoKind.BLUE_PRELOAD_FAR, AutoKind.BLUE_PRELOAD_CLOSE)
         val preloadFarPark = kind in setOf(AutoKind.RED_PRELOAD_FAR, AutoKind.BLUE_PRELOAD_FAR)
         val preloadClosePark = kind in setOf(AutoKind.RED_PRELOAD_CLOSE, AutoKind.BLUE_PRELOAD_CLOSE)
@@ -60,6 +67,7 @@ class BioBuzzAutoTest {
         val map = mock(HardwareMap::class.java)
         val hub = mock(LynxModule::class.java)
         `when`(map.getAll(LynxModule::class.java)).thenReturn(listOf(hub))
+        `when`(hub.bulkCachingMode).thenReturn(LynxModule.BulkCachingMode.OFF)
         val motors = listOf("shooter1", "shooter2", "intake1", "intake2")
             .associateWith { mock(DcMotorEx::class.java) }
         val blocker = mock(Servo::class.java)
@@ -124,7 +132,32 @@ class BioBuzzAutoTest {
             auto.start()
             verify(blocker).position = 0.78
             auto.loop() // Spin up while stationary: the two-second timer has not started.
-            now = 10_000_000_000L
+            if (localizerFailure) {
+                clearInvocations(*motors.values.toTypedArray(), blocker)
+                doThrow(IllegalStateException("localizer lost")).`when`(follower).update()
+                doThrow(IllegalStateException("intake1 lost")).`when`(motors.getValue("intake1")).setPower(0.0)
+                auto.loop()
+                for (motor in motors.values) verify(motor).power = 0.0
+                verify(blocker).position = 0.78
+                verify(hub).bulkCachingMode = LynxModule.BulkCachingMode.OFF
+                verify(auto.telemetry).addData(eq("Auto error"), eq<Any>("LOOP Pedro / Pinpoint: IllegalStateException: localizer lost"))
+                verify(follower, never()).follow(any(Path::class.java))
+                return
+            }
+            if (spinupTimeout) {
+                now = 6_999_000_000L
+                auto.loop()
+                verify(follower, never()).follow(any(Path::class.java))
+                now += 1_000_000L
+                auto.loop()
+                verify(follower).follow(any(Path::class.java))
+                verify(motors.getValue("intake1"), never()).power = shooterPreset
+                verify(motors.getValue("intake2"), never()).power = shooterPreset
+                for (motor in motors.values) verify(motor, atLeast(2)).power = 0.0
+                verify(blocker, never()).position = 0.65
+                return
+            }
+            now = 5_000_000_000L
             auto.loop()
             verify(follower, never()).follow(any(Path::class.java))
             // Initial LQR spin-up commands forward power at the shared preset RPM target.
@@ -189,7 +222,7 @@ class BioBuzzAutoTest {
             verify(blocker, atLeastOnce()).position = 0.78
             verify(follower).stop()
             verify(hub, atLeastOnce()).clearBulkCache()
-            verify(hub).bulkCachingMode = LynxModule.BulkCachingMode.AUTO
+            verify(hub).bulkCachingMode = LynxModule.BulkCachingMode.OFF
             verify(follower, never()).follow(any(Path::class.java))
             clearInvocations(*motors.values.toTypedArray(), follower)
             auto.loop() // Completion cannot restart shooting or the path.

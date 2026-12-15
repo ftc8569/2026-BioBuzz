@@ -2,30 +2,24 @@ package org.firstinspires.ftc.teamcode.autos;
 
 import com.pedropathing.api.Paths;
 import com.pedropathing.api.PoseFactory;
-import com.pedropathing.follower.Follower;
 import com.pedropathing.math.Pose;
 import com.pedropathing.paths.Path;
-import com.qualcomm.hardware.lynx.LynxModule;
 import com.qualcomm.robotcore.eventloop.opmode.Autonomous;
-import com.qualcomm.robotcore.eventloop.opmode.OpMode;
 
-import org.firstinspires.ftc.teamcode.Subsytem.IntakeSubsystem;
 import org.firstinspires.ftc.teamcode.Subsytem.ShooterSubsystem;
-import org.firstinspires.ftc.teamcode.pedro.Constants;
+import org.firstinspires.ftc.teamcode.teleop.BlockerFeedDelay;
 
 import java.util.function.LongSupplier;
-import java.util.List;
-import org.firstinspires.ftc.teamcode.teleop.BlockerFeedDelay;
 
 /** Shoot while stationary, follow pedro paths/basicred.pp, then stop. */
 @Autonomous(name = "BasicRed Auto")
-public class BioBuzzAuto extends OpMode {
+public class BioBuzzAuto extends GuardedAuto {
     private static final double SHOOTER_PRESET = ShooterSubsystem.DEFAULT_SHOOTER_PRESET;
     private static final long FEED_DURATION_NANOS = 2_000_000_000L;
     private enum Stage { INITIAL_SHOT, DRIVING, DONE }
     private Stage stage = Stage.DONE;
     private final LongSupplier nanoTime;
-    private long feedingStartedNanos = -1L;
+    private AutoShotTiming shotTiming;
     private BlockerFeedDelay blockerFeedDelay;
 
     public BioBuzzAuto() {
@@ -35,24 +29,20 @@ public class BioBuzzAuto extends OpMode {
     BioBuzzAuto(LongSupplier nanoTime) {
         this.nanoTime = nanoTime;
     }
-    private Follower follower;
-    private IntakeSubsystem intake;
-    private ShooterSubsystem shooter;
     private Path path;
-    private List<LynxModule> hubs;
 
     @Override
-    public void init() {
+    protected void initializeAuto() {
+        setPhase("INIT path construction");
         Pose start = startingPose();
         path = buildPath(start);
-        follower = Constants.create(hardwareMap);
-        follower.setPose(start);
-        intake = new IntakeSubsystem(hardwareMap);
-        shooter = new ShooterSubsystem(hardwareMap, nanoTime::getAsLong);
+        initializeFollower(start);
+        initializeIntake();
+        initializeShooter(nanoTime);
         stage = Stage.DONE;
-        hubs = hardwareMap.getAll(LynxModule.class);
-        for (LynxModule hub : hubs) hub.setBulkCachingMode(LynxModule.BulkCachingMode.MANUAL);
+        enableManualCaching();
         telemetry.setMsTransmissionInterval(50);
+        setPhase("INIT voltage polling");
         shooter.startVoltagePolling();
     }
 
@@ -67,12 +57,14 @@ public class BioBuzzAuto extends OpMode {
     }
 
     @Override
-    public void start() {
+    protected void startAuto() {
+        setPhase("START blocker");
         shooter.startBlockerControl();
         blockerFeedDelay = new BlockerFeedDelay(nanoTime::getAsLong);
-        feedingStartedNanos = -1L;
+        shotTiming = new AutoShotTiming(FEED_DURATION_NANOS, nanoTime.getAsLong());
         stage = Stage.INITIAL_SHOT;
         // Remain stationary while the preload shot spins up and feeds.
+        setPhase("START Pedro / Pinpoint");
         follower.stop();
         telemetry.addData("Auto stage", () -> stage);
         telemetry.addData("LQR interval (ms)", shooter::getLqrIntervalMs);
@@ -87,14 +79,18 @@ public class BioBuzzAuto extends OpMode {
     }
 
     @Override
-    public void loop() {
-        if (stage == Stage.DONE) return;
-        for (LynxModule hub : hubs) hub.clearBulkCache();
+    protected void updateAuto() {
+        setPhase("LOOP Pedro / Pinpoint");
         follower.update();
         if (stage == Stage.INITIAL_SHOT) {
-            if (updateShooting()) {
-                shooter.setFlywheelPower(0.0);
-                intake.setPower(0.0);
+            setPhase("LOOP shooter / feed");
+            AutoShotTiming.Result result = updateShooting();
+            if (result != AutoShotTiming.Result.RUNNING) {
+                stopShot();
+                if (result == AutoShotTiming.Result.TIMED_OUT) {
+                    telemetry.addData("Auto shot", "Spin-up timed out. Continuing to park.");
+                }
+                setPhase("LOOP begin parking path");
                 stage = Stage.DRIVING;
                 follower.follow(path);
             }
@@ -104,36 +100,17 @@ public class BioBuzzAuto extends OpMode {
     }
 
     /** Count two seconds of transfer after spin-up and the blocker-opening delay. */
-    private boolean updateShooting() {
+    private AutoShotTiming.Result updateShooting() {
         shooter.updateShot(SHOOTER_PRESET, ShooterSubsystem.ControlMode.VELOCITY_LQR);
         double requestedPower = shooter.getFeedReady() ? SHOOTER_PRESET : 0.0;
         double transferPower = blockerFeedDelay.apply(requestedPower, shooter.getBlockerOpen());
-        intake.setPower(transferPower);
-        if (transferPower <= 0.0) {
-            feedingStartedNanos = -1L;
-            return false;
-        }
-        long now = nanoTime.getAsLong();
-        if (feedingStartedNanos == -1L) feedingStartedNanos = now;
-        return now - feedingStartedNanos >= FEED_DURATION_NANOS;
+        AutoShotTiming.Result result = shotTiming.update(nanoTime.getAsLong(), transferPower);
+        if (result == AutoShotTiming.Result.RUNNING) intake.setPower(transferPower);
+        return result;
     }
 
     @Override
-    public void stop() {
-        if (shooter != null) shooter.stopVoltagePolling();
+    protected void stopRoutine() {
         stage = Stage.DONE;
-        feedingStartedNanos = -1L;
-        if (follower != null) {
-            follower.stop();
-            follower.update();
-        }
-        if (hubs != null) {
-            for (LynxModule hub : hubs) hub.setBulkCachingMode(LynxModule.BulkCachingMode.AUTO);
-        }
-        if (intake != null) intake.setPower(0.0);
-        if (shooter != null) {
-            shooter.setManualBlockerOpen(false);
-            shooter.setFlywheelPower(0.0);
-        }
     }
 }
