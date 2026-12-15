@@ -15,12 +15,15 @@ The camera tests use the packages in [tools/hive_camera/requirements.txt](tools/
 
 | Path | Responsibility |
 | --- | --- |
-| [TeleOp](TeamCode/src/main/java/org/firstinspires/ftc/teamcode/teleop) | Match composition, driver commands, and frame scheduling |
+| [TeleOp](TeamCode/src/main/java/org/firstinspires/ftc/teamcode/teleop) | Match OpMode composition and sampled-frame scheduling |
+| [TeleOp commands](TeamCode/src/main/java/org/firstinspires/ftc/teamcode/teleop/commands) | Driver and shooter/intake command logic |
+| [TeleOp controls](TeamCode/src/main/java/org/firstinspires/ftc/teamcode/teleop/controls) | Input snapshots and control state |
+| [TeleOp vision](TeamCode/src/main/java/org/firstinspires/ftc/teamcode/teleop/vision) | HIVE aiming, heading lock, and camera integration |
 | [Commands](TeamCode/src/main/java/org/firstinspires/ftc/teamcode/commands) | Reusable shooting and path-following commands |
 | [Subsystems](TeamCode/src/main/java/org/firstinspires/ftc/teamcode/subsystems) | Drive, shooter, intake, and battery-voltage behavior |
 | [Hardware](TeamCode/src/main/java/org/firstinspires/ftc/teamcode/hardware) | Sampled inputs, buffered output writes, and hub caching |
 | [Diagnostics](TeamCode/src/main/java/org/firstinspires/ftc/teamcode/diagnostics) | Loop timing and telemetry cadence |
-| [Diagnostic TeleOps](TeamCode/src/main/java/org/firstinspires/ftc/teamcode/teleop/diagnostics) | Standalone blocker and shooter diagnostics |
+| [TeleOp diagnostics](TeamCode/src/main/java/org/firstinspires/ftc/teamcode/teleop/diagnostics) | Diagnostic OpModes and match telemetry formatting |
 | [Autonomous](TeamCode/src/main/java/org/firstinspires/ftc/teamcode/autos) | Preload close/far and timed-move routines, with shared guarded lifecycle |
 | [Older autonomous routes](TeamCode/src/main/java/org/firstinspires/ftc/teamcode/autos/old) | Basic red/blue, collection, and backup routes |
 | [Pedro](TeamCode/src/main/java/org/firstinspires/ftc/teamcode/pedro) | Pinpoint localization, path following, and tuning |

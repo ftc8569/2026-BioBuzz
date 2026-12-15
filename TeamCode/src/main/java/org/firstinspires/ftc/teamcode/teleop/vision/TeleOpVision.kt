@@ -1,4 +1,4 @@
-package org.firstinspires.ftc.teamcode.teleop
+package org.firstinspires.ftc.teamcode.teleop.vision
 
 import com.pedropathing.math.Pose
 import org.firstinspires.ftc.teamcode.vision.HiveVisionTuning

@@ -1,8 +1,14 @@
-package org.firstinspires.ftc.teamcode.teleop
+package org.firstinspires.ftc.teamcode.teleop.commands
 
 import org.firstinspires.ftc.teamcode.pedro.SnapshotLocalizer
 import com.pedropathing.math.Pose
 import dev.nextftc.core.commands.Command
+import org.firstinspires.ftc.teamcode.teleop.controls.ControlSnapshot
+import org.firstinspires.ftc.teamcode.teleop.controls.ShootingDriveHold
+import org.firstinspires.ftc.teamcode.teleop.vision.HiveAimRequest
+import org.firstinspires.ftc.teamcode.teleop.vision.HiveAutoAim
+import org.firstinspires.ftc.teamcode.teleop.vision.PedroHiveHeadingLock
+import org.firstinspires.ftc.teamcode.teleop.vision.TeleOpVision
 import org.firstinspires.ftc.teamcode.subsystems.DriveSubsystem
 import org.firstinspires.ftc.teamcode.diagnostics.LoopProfiler
 import org.firstinspires.ftc.teamcode.diagnostics.LoopStage

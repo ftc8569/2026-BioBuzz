@@ -1,10 +1,9 @@
-package org.firstinspires.ftc.teamcode.teleop
+package org.firstinspires.ftc.teamcode.pedro
 
 import com.pedropathing.localization.Localizer
 import com.pedropathing.localization.MotionState
 import com.pedropathing.math.Pose
 import com.pedropathing.math.Velocity
-import org.firstinspires.ftc.teamcode.pedro.PinpointHeadingLocalizer
 import org.junit.Assert.*
 import org.junit.Test
 import org.mockito.Mockito.*

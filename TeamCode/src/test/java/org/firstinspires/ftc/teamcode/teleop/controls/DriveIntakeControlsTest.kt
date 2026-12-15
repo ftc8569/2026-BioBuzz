@@ -1,4 +1,4 @@
-package org.firstinspires.ftc.teamcode.teleop
+package org.firstinspires.ftc.teamcode.teleop.controls
 
 import org.junit.Assert.*
 import org.junit.Test

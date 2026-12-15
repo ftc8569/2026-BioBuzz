@@ -1,5 +1,8 @@
-package org.firstinspires.ftc.teamcode.teleop
+package org.firstinspires.ftc.teamcode.teleop.diagnostics
 
+import org.firstinspires.ftc.teamcode.teleop.commands.DriverControlCommand
+import org.firstinspires.ftc.teamcode.teleop.controls.ControlSnapshot
+import org.firstinspires.ftc.teamcode.teleop.controls.ShooterControls
 import org.firstinspires.ftc.teamcode.diagnostics.LoopTiming
 import com.bylazar.field.PanelsField
 import com.qualcomm.robotcore.util.RobotLog

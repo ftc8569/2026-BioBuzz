@@ -27,6 +27,13 @@ import org.firstinspires.ftc.teamcode.hardware.HubBulkCaching
 import org.firstinspires.ftc.teamcode.hardware.attemptCleanup
 import org.firstinspires.ftc.teamcode.pedro.Constants
 import org.firstinspires.ftc.teamcode.vision.SnapScriptVision
+import org.firstinspires.ftc.teamcode.teleop.commands.DriverControlCommand
+import org.firstinspires.ftc.teamcode.teleop.commands.ShooterIntakeCommand
+import org.firstinspires.ftc.teamcode.teleop.controls.ControlSnapshot
+import org.firstinspires.ftc.teamcode.teleop.controls.ShootingDriveHold
+import org.firstinspires.ftc.teamcode.teleop.diagnostics.TeleOpDiagnostics
+import org.firstinspires.ftc.teamcode.teleop.vision.PedroHiveHeadingLock
+import org.firstinspires.ftc.teamcode.teleop.vision.TeleOpVision
 
 @TeleOp(name = "BioBuzz NextFTC Kotlin TeleOp")
 class BioBuzzTeleOp internal constructor(

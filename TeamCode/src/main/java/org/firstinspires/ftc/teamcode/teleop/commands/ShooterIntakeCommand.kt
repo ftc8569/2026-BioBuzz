@@ -1,8 +1,11 @@
-package org.firstinspires.ftc.teamcode.teleop
+package org.firstinspires.ftc.teamcode.teleop.commands
 
 import org.firstinspires.ftc.teamcode.commands.FeedControls
 import org.firstinspires.ftc.teamcode.commands.BlockerFeedDelay
 import dev.nextftc.core.commands.Command
+import org.firstinspires.ftc.teamcode.teleop.controls.ControlSnapshot
+import org.firstinspires.ftc.teamcode.teleop.controls.DriveIntakeControls
+import org.firstinspires.ftc.teamcode.teleop.controls.ShooterControls
 import org.firstinspires.ftc.teamcode.subsystems.DriveSubsystem
 import org.firstinspires.ftc.teamcode.subsystems.IntakeSubsystem
 import org.firstinspires.ftc.teamcode.subsystems.ShooterSubsystem

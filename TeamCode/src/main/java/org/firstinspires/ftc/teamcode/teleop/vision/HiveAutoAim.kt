@@ -1,4 +1,4 @@
-package org.firstinspires.ftc.teamcode.teleop
+package org.firstinspires.ftc.teamcode.teleop.vision
 
 import com.bylazar.configurables.annotations.Configurable
 import dev.frozenmilk.sinister.loading.Pinned

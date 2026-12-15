@@ -1,4 +1,4 @@
-package org.firstinspires.ftc.teamcode.teleop
+package org.firstinspires.ftc.teamcode.teleop.controls
 
 import com.pedropathing.follower.Follower
 import com.pedropathing.math.Pose

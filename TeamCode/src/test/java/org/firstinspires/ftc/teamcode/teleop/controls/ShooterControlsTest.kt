@@ -1,4 +1,4 @@
-package org.firstinspires.ftc.teamcode.teleop
+package org.firstinspires.ftc.teamcode.teleop.controls
 
 import org.firstinspires.ftc.teamcode.subsystems.ShooterSubsystem.ControlMode
 import org.junit.Assert.*
