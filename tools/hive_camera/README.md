@@ -152,6 +152,30 @@ Use `--json` for the original JSON-line output. Redirected/piped output defaults
 to JSON automatically; `--pretty` forces the terminal dashboard. `--record`
 continues to save raw JSON frames independently of the display format.
 
+## Local browser dashboard
+
+From the repository root, start the read-only browser dashboard:
+
+```sh
+python3 tools/hive_camera/dashboard.py
+```
+
+Open [http://127.0.0.1:8000](http://127.0.0.1:8000). The camera hostname
+defaults to `limelight.local`; enter a hostname or IP address in the dashboard's
+Camera hostname or IP field to connect to another address. The local HTTP server
+binds only to `127.0.0.1`, so it is available on this computer and is not exposed
+on the network.
+
+The dashboard receives camera results from the read-only WebSocket stream on
+port 5806. It does not upload scripts, switch pipelines, or change camera
+settings. It shows the reported active pipeline index. Pipeline 9 is the
+upright-camera HIVE test profile; pipeline 8 remains the saved robot profile.
+
+The page distinguishes `tracking`, `no usable pose`, `stale`, and connection
+failure states. Invalid or stale results clear the camera marker and HIVE angles
+instead of displaying zero angles as measurements. The frame-age indicator
+marks data stale when no new frame arrives for 250 ms.
+
 ## On-camera version
 
 See [SNAPSCRIPT.md](SNAPSCRIPT.md) for the standalone `hive_snapscript.py`,

@@ -6,6 +6,14 @@ It imports only OpenCV, NumPy, Python standard modules, and the camera's bundled
 native results, or perform localization on the Hub. The PC monitor only displays
 results and performs clock exchanges.
 
+## Test and saved camera profiles
+
+`hive_snapscript.py` is the upward-facing standalone test source, intended for
+pipeline 9. Pipeline 9 is the HIVE test profile; it is separate from the saved
+robot camera profile. `camera-config/current/snapscript.py` is the saved source
+for pipeline 8, which remains the original robot profile. To restore that camera
+output, select pipeline 8 in the Limelight dashboard.
+
 ## Setup and status
 
 The script was uploaded and successfully exercised on the directly attached
