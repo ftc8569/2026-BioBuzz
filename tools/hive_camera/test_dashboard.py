@@ -176,6 +176,46 @@ class DashboardWorkerTests(unittest.TestCase):
             time.sleep(0.01)
         self.fail(f'timed out waiting for feed state; last state was {state!r}')
 
+    def test_reasonless_connection_update_preserves_invalid_frame_reason(self):
+        service = DashboardService(connector=FakeConnector([]))
+        service._publish_packet(
+            packet(flags=0, timestamp=50),
+            service.camera_host,
+            now=1,
+            last_timestamp=None,
+        )
+
+        service._publish_connection('connected', service.camera_host)
+
+        state, _ = service.feed.snapshot()
+        self.assertEqual(state['status'], 'connected')
+        self.assertEqual(
+            state['reason'],
+            'No usable tag observations, or requested gyro input is stale',
+        )
+
+    def test_successful_new_frame_clears_inherited_invalid_reason(self):
+        service = DashboardService(connector=FakeConnector([]))
+        last_timestamp, _ = service._publish_packet(
+            packet(flags=0, timestamp=51),
+            service.camera_host,
+            now=1,
+            last_timestamp=None,
+        )
+
+        service._publish_packet(
+            packet(flags=7, timestamp=52),
+            service.camera_host,
+            now=2,
+            last_timestamp=last_timestamp,
+        )
+
+        state, _ = service.feed.snapshot()
+        self.assertEqual(state['status'], 'tracking')
+        self.assertEqual(state['frame_timestamp'], 52)
+        self.assertNotIn('reason', state)
+        self.assertIn('position_m', state)
+
     def test_invalid_packet_clears_pose_immediately(self):
         stream = FakeStream([packet(flags=0, timestamp=10)])
         service = DashboardService(connector=FakeConnector([stream]))

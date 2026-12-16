@@ -161,10 +161,11 @@ class DashboardService:
             'connection_status': status,
             'camera_host': host,
         })
-        if reason:
-            state['reason'] = reason
-        else:
-            state.pop('reason', None)
+        if reason is not None:
+            if reason:
+                state['reason'] = reason
+            else:
+                state.pop('reason', None)
         self.feed.publish(state)
 
     def _frame_timestamp(self, packet):
@@ -189,6 +190,8 @@ class DashboardService:
         state, _ = self.feed.snapshot()
         state = self._without_pose(state)
         state.update(result)
+        if result.get('status') == 'tracking' and 'reason' not in result:
+            state.pop('reason', None)
         state.update({
             'connection_status': 'connected',
             'camera_host': host,
