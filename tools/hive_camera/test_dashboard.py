@@ -221,7 +221,32 @@ class DashboardWorkerTests(unittest.TestCase):
         try:
             self.wait_for(service, lambda state: state.get('status') == 'tracking')
             stale = self.wait_for(service, lambda state: state.get('status') == 'stale', timeout=1)
+            self.assertEqual(stale['reason'], 'No unique camera frame received for 250 ms')
             for key in ('position_m', 'rotation_camera_to_field', 'hive_delta_deg'):
+                self.assertNotIn(key, stale)
+        finally:
+            service.stop()
+
+    def test_invalid_packet_reason_survives_stale_transition(self):
+        stream = FakeStream([packet(flags=0, timestamp=23)])
+        service = DashboardService(connector=FakeConnector([stream]))
+        service.start_reader()
+        try:
+            invalid = self.wait_for(
+                service, lambda state: state.get('status') == 'no usable pose')
+            self.assertEqual(
+                invalid['reason'],
+                'No usable tag observations, or requested gyro input is stale',
+            )
+
+            stale = self.wait_for(
+                service, lambda state: state.get('status') == 'stale', timeout=1)
+
+            self.assertEqual(
+                stale['reason'],
+                'No usable tag observations, or requested gyro input is stale',
+            )
+            for key in ('position_m', 'rotation_camera_to_field', 'hive_delta_deg', 'tip'):
                 self.assertNotIn(key, stale)
         finally:
             service.stop()

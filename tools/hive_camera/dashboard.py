@@ -206,7 +206,8 @@ class DashboardService:
             return
         state = self._without_pose(state)
         state['status'] = 'stale'
-        state['reason'] = 'No unique camera frame received for 250 ms'
+        if not state.get('reason'):
+            state['reason'] = 'No unique camera frame received for 250 ms'
         self.feed.publish(state)
 
     def _read_camera(self):
