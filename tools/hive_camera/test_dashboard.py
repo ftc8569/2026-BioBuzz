@@ -216,6 +216,38 @@ class DashboardWorkerTests(unittest.TestCase):
         self.assertNotIn('reason', state)
         self.assertIn('position_m', state)
 
+    def test_tracking_packet_reusing_invalid_timestamp_is_ignored_entirely(self):
+        service = DashboardService(connector=FakeConnector([]))
+        timestamp, received_at = service._publish_packet(
+            packet(flags=0, timestamp=53),
+            service.camera_host,
+            now=1,
+            last_timestamp=None,
+        )
+        self.assertEqual(timestamp, 53)
+        self.assertEqual(received_at, 1)
+        before, revision = service.feed.snapshot()
+
+        repeated_timestamp, repeated_received_at = service._publish_packet(
+            packet(flags=7, timestamp=53),
+            service.camera_host,
+            now=2,
+            last_timestamp=timestamp,
+        )
+        after, repeated_revision = service.feed.snapshot()
+
+        self.assertEqual(repeated_timestamp, timestamp)
+        self.assertIsNone(repeated_received_at)
+        self.assertEqual(repeated_revision, revision)
+        self.assertEqual(after, before)
+        self.assertEqual(after['status'], 'no usable pose')
+        self.assertEqual(
+            after['reason'],
+            'No usable tag observations, or requested gyro input is stale',
+        )
+        self.assertNotIn('position_m', after)
+        self.assertNotIn('hive_delta_deg', after)
+
     def test_invalid_packet_clears_pose_immediately(self):
         stream = FakeStream([packet(flags=0, timestamp=10)])
         service = DashboardService(connector=FakeConnector([stream]))
