@@ -60,7 +60,7 @@
 
   <section id="visuals">
     <div class="panel">
-      <h2>Field — center origin</h2>
+      <h2>Field — center origin · arrow = image +X</h2>
       <svg id="field-map" viewBox="0 0 720 720" role="img" aria-label="Top-down field with camera position">
         <rect x="18" y="18" width="684" height="684" rx="8" fill="#172333" stroke="#4d6079" stroke-width="3"/>
         <g stroke="#2d3c50" stroke-width="1">
@@ -151,6 +151,15 @@ function profileAngle(color, angle) {
   document.getElementById(color + '-angle').textContent = Number(angle).toFixed(2) + '°';
 }
 
+function validPose(position, rotation) {
+  const finiteNumber = value => typeof value === 'number' && Number.isFinite(value);
+  return Array.isArray(position) && position.length === 3 &&
+    position.every(finiteNumber) &&
+    Array.isArray(rotation) && rotation.length === 3 &&
+    rotation.every(row => Array.isArray(row) && row.length === 3 &&
+      row.every(finiteNumber));
+}
+
 function render(state) {
   latestState = state;
   lastFrameArrival = performance.now();
@@ -178,24 +187,17 @@ function render(state) {
 
   const position = state.position_m;
   const rotation = state.rotation_camera_to_field;
-  if (Array.isArray(position) && position.length >= 3 &&
-      Array.isArray(rotation) && rotation.length === 9) {
+  if (validPose(position, rotation)) {
     const xIn = position[0] / 0.0254;
     const yIn = position[1] / 0.0254;
     const px = 360 + xIn * 4.75;
     const py = 360 - yIn * 4.75;
-    marker.setAttribute('transform', 'translate(' + px.toFixed(2) + ' ' + py.toFixed(2) + ')');
-    marker.setAttribute('visibility', 'visible');
-
-    let fx = rotation[6];
-    let fy = rotation[7];
-    if (Math.hypot(fx, fy) < 0.05) {
-      fx = rotation[0];
-      fy = rotation[1];
-    }
-    const screenDegrees = -Math.atan2(fy, fx) * 180 / Math.PI;
+    const imageXFieldX = rotation[0][0];
+    const imageXFieldY = rotation[1][0];
+    const screenDegrees = -Math.atan2(imageXFieldY, imageXFieldX) * 180 / Math.PI;
     marker.setAttribute('transform', 'translate(' + px.toFixed(2) + ' ' + py.toFixed(2) +
       ') rotate(' + screenDegrees.toFixed(2) + ')');
+    marker.setAttribute('visibility', 'visible');
     document.getElementById('camera-height').textContent =
       (position[2] / 0.0254).toFixed(1) + ' in';
   }

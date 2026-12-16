@@ -1,5 +1,9 @@
 import http.client
 import json
+from pathlib import Path
+import re
+import shutil
+import subprocess
 import threading
 import time
 import unittest
@@ -8,6 +12,42 @@ from urllib.parse import urlsplit
 import websocket
 
 from dashboard import DashboardFeed, DashboardService, validate_camera_host
+
+
+def render_dashboard_fixture(*states):
+    html = (Path(__file__).with_name('dashboard.html')).read_text(encoding='utf-8')
+    script = re.search(r'<script>(.*?)</script>', html, re.DOTALL).group(1)
+    harness = r"""
+const elements = new Map();
+function element(id) {
+  if (!elements.has(id)) elements.set(id, {
+    attributes: {}, textContent: '', className: '',
+    classList: {add() {}, remove() {}},
+    setAttribute(name, value) { this.attributes[name] = value; },
+    addEventListener() {},
+  });
+  return elements.get(id);
+}
+global.document = {getElementById: element};
+global.EventSource = class { constructor() {} };
+global.performance = {now: () => 100};
+global.setInterval = () => 0;
+""" + script + ''.join(
+        '\nrender(' + json.dumps(state) + ');' for state in states
+    ) + r"""
+console.log(JSON.stringify({
+  markerVisibility: element('camera-marker').attributes.visibility,
+  markerTransform: element('camera-marker').attributes.transform,
+  cameraHeight: element('camera-height').textContent,
+}));
+"""
+    result = subprocess.run(
+        ['node', '-e', harness],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    return json.loads(result.stdout)
 
 
 def packet(flags=7, timestamp=1):
@@ -221,6 +261,44 @@ class DashboardHttpTests(unittest.TestCase):
         self.assertIn("await fetch('/camera-host'", document)
         self.assertNotIn('<script src=', document)
         self.assertNotIn('<link ', document)
+
+    @unittest.skipUnless(shutil.which('node'), 'node is needed to exercise dashboard JavaScript')
+    def test_map_arrow_uses_image_x_for_known_field_yaw(self):
+        state = {
+            'status': 'tracking',
+            'position_m': [0, 0, 1],
+            'rotation_camera_to_field': [
+                [0, -1, 0],
+                [1, 0, 0],
+                [0, 0, 1],
+            ],
+        }
+
+        rendered = render_dashboard_fixture(state)
+
+        self.assertEqual(rendered['markerVisibility'], 'visible')
+        self.assertIn('rotate(-90.00)', rendered['markerTransform'])
+
+    @unittest.skipUnless(shutil.which('node'), 'node is needed to exercise dashboard JavaScript')
+    def test_null_position_component_suppresses_marker_and_camera_height(self):
+        valid = {
+            'status': 'tracking',
+            'position_m': [0, 0, 1],
+            'rotation_camera_to_field': [
+                [1, 0, 0],
+                [0, 1, 0],
+                [0, 0, 1],
+            ],
+        }
+        malformed = {
+            'status': 'tracking',
+            'position_m': [1, None, 3],
+            'rotation_camera_to_field': [1, 0, 0, 0, 1, 0, 0, 0, 1],
+        }
+        rendered = render_dashboard_fixture(valid, malformed)
+
+        self.assertEqual(rendered['markerVisibility'], 'hidden')
+        self.assertEqual(rendered['cameraHeight'], '—')
 
     def test_events_stream_serializes_snapshot_as_json_sse(self):
         state = {'status': 'tracking', 'pipeline_index': 9}
