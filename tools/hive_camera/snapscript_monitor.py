@@ -9,7 +9,7 @@ import sys
 import socket
 import numpy as np
 import websocket
-from hive_snapscript import ClockAlignment, UP_CAMERA, rz
+from hive_snapscript import ClockAlignment, ROBOT_CAMERA, rz
 from localize import TerminalDisplay
 
 
@@ -27,7 +27,7 @@ def decode_output(packet,clock,now_robot_ms):
                   if body.get('ta',0)>0 else 'No usable tag observations, or requested gyro input is stale'),
         'callback_camera_ms':out[7], 'solve_ms':body.get('tl',0)}
     angle=math.radians(out[4])
-    r=rz(angle-math.atan2(UP_CAMERA[1,0],UP_CAMERA[0,0]))@UP_CAMERA
+    r=rz(angle-math.atan2(ROBOT_CAMERA[1,0],ROBOT_CAMERA[0,0]))@ROBOT_CAMERA
     result=dict(position_m=out[1:4],hive_delta_deg={},tip={},frame_timestamp=body.get('ts'),
                 callback_camera_ms=out[7],solve_ms=body.get('tl',0))
     if not flags&8:result['rotation_camera_to_field']=r.tolist()

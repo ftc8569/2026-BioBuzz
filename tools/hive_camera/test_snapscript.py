@@ -7,6 +7,12 @@ from localize import tag_pose, camera_rotation, decode
 import hive_snapscript as snap
 
 class SnapTests(unittest.TestCase):
+    def test_upward_profile_points_optical_axis_at_field_up(self):
+        np.testing.assert_allclose(snap.UP_CAMERA, camera_rotation(0, 90, 0), atol=1e-12)
+
+    def test_robot_profile_preserves_documented_mount(self):
+        np.testing.assert_allclose(snap.ROBOT_CAMERA, camera_rotation(0, 50, 180), atol=1e-12)
+
     def test_upward_solver_matches_synthetic(self):
         camera=np.eye(4);camera[:3,:3]=camera_rotation(.6);camera[:3,3]=[.2,-.3,.4]
         obs=[(i,np.linalg.inv(camera)@tag_pose(i,.7 if i<38 else -.6)) for i in [30,32,38,41]]
@@ -19,7 +25,8 @@ class SnapTests(unittest.TestCase):
         expected_rotation=camera_rotation(.6,50,180)
         camera=np.eye(4);camera[:3,:3]=expected_rotation;camera[:3,3]=[.2,-.3,.4]
         obs=[(i,np.linalg.inv(camera)@tag_pose(i,.7 if i<38 else -.6)) for i in [30,32,38,41]]
-        result=snap.solve(obs)
+        with patch.object(snap, 'UP_CAMERA', snap.ROBOT_CAMERA):
+            result=snap.solve(obs)
         self.assertIsNotNone(result)
         np.testing.assert_allclose(result['position'],camera[:3,3],atol=1e-4)
         np.testing.assert_allclose(result['rotation'],expected_rotation,atol=1e-4)
@@ -90,7 +97,8 @@ class SnapTests(unittest.TestCase):
         data=json.loads((Path(__file__).parent/'fixtures/wide_view_python_poses.json').read_text())
         adapter=snap.transform([0,0,0],snap.rz(np.pi))
         obs=[(o['id'],np.array(o['pose'])@adapter) for o in data['observations']]
-        result=snap.solve(obs)
+        with patch.object(snap, 'UP_CAMERA', snap.ROBOT_CAMERA):
+            result=snap.solve(obs)
         self.assertIsNotNone(result)
         self.assertLess(result['error'],.10)
         self.assertGreater(result['position'][2],0)
@@ -112,7 +120,8 @@ class SnapTests(unittest.TestCase):
         data=json.loads((Path(__file__).parent/'fixtures/bundled_wide_view_poses.json').read_text())
         obs=[(o['id'],np.array(o['pose'])) for o in data['observations']]
         with patch.object(snap.cv2, 'Rodrigues', wraps=snap.cv2.Rodrigues) as rodrigues:
-            result=snap.solve(obs)
+            with patch.object(snap, 'UP_CAMERA', snap.ROBOT_CAMERA):
+                result=snap.solve(obs)
         self.assertIsNotNone(result)
         self.assertLess(result['error'],.03)
         self.assertIn('red',result['angles'])

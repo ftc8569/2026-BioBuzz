@@ -28,21 +28,21 @@ def rz(a):
     c,s=math.cos(a),math.sin(a)
     return np.array([[c,-s,0],[s,c,0],[0,0,1.]])
 
-CAMERA_TILT_FROM_VERTICAL_DEG = 40.0
-CAMERA_ROLL_DEG = 180.0
-
 LEVEL_CAMERA = np.array([
     [0.,  0., 1.],
     [-1., 0., 0.],
     [0., -1., 0.]
 ])
 
-# Known camera mounting rotation; retained name is used by the pose solver.
-UP_CAMERA = (
-    ry(-math.radians(90.0 - CAMERA_TILT_FROM_VERTICAL_DEG))
-    @ LEVEL_CAMERA
-    @ rz(math.radians(CAMERA_ROLL_DEG))
-)
+def camera_mount(tilt_from_vertical_deg, roll_deg):
+    return (ry(-math.radians(90.0 - tilt_from_vertical_deg))
+            @ LEVEL_CAMERA
+            @ rz(math.radians(roll_deg)))
+
+CAMERA_TILT_FROM_VERTICAL_DEG = 0.0
+CAMERA_ROLL_DEG = 0.0
+UP_CAMERA = camera_mount(CAMERA_TILT_FROM_VERTICAL_DEG, CAMERA_ROLL_DEG)
+ROBOT_CAMERA = camera_mount(40.0, 180.0)
 # Assumes the lens tilts toward robot +X; verify the mounting before gyro use.
 CAMERA_TO_ROBOT = UP_CAMERA.copy()
 

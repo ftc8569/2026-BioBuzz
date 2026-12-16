@@ -1,11 +1,18 @@
 import unittest
 from unittest.mock import patch
 from contextlib import redirect_stdout
-import io,json
+import io,json,math
+import numpy as np
 import snapscript_monitor as monitor
-from hive_snapscript import ClockAlignment
+from hive_snapscript import ClockAlignment, ROBOT_CAMERA, rz
 
 class MonitorTests(unittest.TestCase):
+    def test_valid_pose_uses_robot_mount_for_heading(self):
+        packet = {'pID': 8, 'PythonOut': [1, 0.1, 0.2, 0.3, 0, 0, 0, 200]}
+        result = monitor.decode_output(packet, ClockAlignment(), 210)
+        expected = rz(-math.atan2(ROBOT_CAMERA[1, 0], ROBOT_CAMERA[0, 0])) @ ROBOT_CAMERA
+        np.testing.assert_allclose(result['rotation_camera_to_field'], expected, atol=1e-12)
+
     def test_sync_frames_show_status(self):
         r=monitor.decode_output({'PythonOut':[-1,7,100,200,201,1,200,1]},ClockAlignment(),110)
         self.assertIsNotNone(r)
