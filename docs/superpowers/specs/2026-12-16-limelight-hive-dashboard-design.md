@@ -58,8 +58,11 @@ measurements.
 
 Use a local browser page with a compact status area and an SVG visualization.
 The field view uses the repository's center-origin field axes, inches, and
-documented directions. It shows the camera at the reported X/Y with a heading
-arrow and reports height numerically; this is a camera pose, not a robot pose.
+documented directions. It shows the camera at the reported X/Y with an arrow
+for the camera image +X axis projected into the field plane, derived from the
+first column of the camera-to-field rotation matrix. Do not use optical +Z as a
+top-down arrow: for the upward-facing test mount, it has no meaningful X/Y
+projection. Report height numerically; this is a camera pose, not a robot pose.
 Side-profile insets show red and blue HIVE assemblies rotated by their live
 CAD-relative angles, plus angle and lower-side/transition labels.
 
