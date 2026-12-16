@@ -180,6 +180,8 @@ class DashboardService:
     def _publish_packet(self, packet, host, now, last_timestamp):
         result = decode_snap_result(packet, UP_CAMERA)
         timestamp = self._frame_timestamp(packet)
+        if timestamp is not None:
+            result['frame_timestamp'] = timestamp
         unique_frame = timestamp is not None and timestamp != last_timestamp
         if result.get('status') == 'tracking' and not unique_frame:
             return last_timestamp, None

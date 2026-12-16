@@ -14,11 +14,37 @@ import websocket
 from dashboard import DashboardFeed, DashboardService, validate_camera_host
 
 
-def render_dashboard_fixture(*states):
+def render_dashboard_fixture(*states, event_times=None, tick_times=(), actions=None):
     html = (Path(__file__).with_name('dashboard.html')).read_text(encoding='utf-8')
     script = re.search(r'<script>(.*?)</script>', html, re.DOTALL).group(1)
+    if event_times is None:
+        event_times = [100] * len(states)
+    event_script = ''.join(
+        f'\nfakeNow = {timestamp}; render({json.dumps(state)});'
+        for state, timestamp in zip(states, event_times)
+    )
+    tick_script = ''.join(
+        f'\nfakeNow = {timestamp}; timerCallback(); tickSnapshots.push(snapshot());'
+        for timestamp in tick_times
+    )
+    timeline_script = ''
+    if actions is not None:
+        event_script = ''
+        tick_script = ''
+        for action in actions:
+            if action[0] == 'render':
+                _, state, timestamp = action
+                timeline_script += f'\nfakeNow = {timestamp}; render({json.dumps(state)});'
+            else:
+                _, timestamp = action
+                timeline_script += (
+                    f'\nfakeNow = {timestamp}; timerCallback(); '
+                    'tickSnapshots.push(snapshot());'
+                )
     harness = r"""
 const elements = new Map();
+let fakeNow = 100;
+let timerCallback;
 function element(id) {
   if (!elements.has(id)) elements.set(id, {
     attributes: {}, textContent: '', className: '',
@@ -30,20 +56,25 @@ function element(id) {
 }
 global.document = {getElementById: element};
 global.EventSource = class { constructor() {} };
-global.performance = {now: () => 100};
-global.setInterval = () => 0;
-""" + script + ''.join(
-        '\nrender(' + json.dumps(state) + ');' for state in states
-    ) + r"""
-console.log(JSON.stringify({
-  markerVisibility: element('camera-marker').attributes.visibility,
-  markerTransform: element('camera-marker').attributes.transform,
-  cameraHeight: element('camera-height').textContent,
-  redAngle: element('red-angle').textContent,
-  redTip: element('red-tip').textContent,
-  blueAngle: element('blue-angle').textContent,
-  blueTip: element('blue-tip').textContent,
-}));
+global.performance = {now: () => fakeNow};
+global.setInterval = callback => { timerCallback = callback; return 0; };
+function snapshot() {
+  return {
+    markerVisibility: element('camera-marker').attributes.visibility,
+    markerTransform: element('camera-marker').attributes.transform,
+    cameraHeight: element('camera-height').textContent,
+    redAngle: element('red-angle').textContent,
+    redTip: element('red-tip').textContent,
+    blueAngle: element('blue-angle').textContent,
+    blueTip: element('blue-tip').textContent,
+    frameAge: element('frame-age').textContent,
+    status: element('status').textContent,
+    reason: element('reason').textContent,
+  };
+}
+const tickSnapshots = [];
+""" + script + event_script + tick_script + timeline_script + r"""
+console.log(JSON.stringify({...snapshot(), tickSnapshots}));
 """
     result = subprocess.run(
         ['node', '-e', harness],
@@ -150,6 +181,20 @@ class DashboardWorkerTests(unittest.TestCase):
             self.assertNotIn('position_m', invalid)
             self.assertNotIn('hive_delta_deg', invalid)
             self.assertNotIn('rotation_camera_to_field', invalid)
+            self.assertEqual(invalid['frame_timestamp'], 10)
+        finally:
+            service.stop()
+
+    def test_invalid_packet_uses_python_output_timestamp_fallback(self):
+        invalid_packet = packet(flags=0, timestamp=11)
+        del invalid_packet['Results']['ts']
+        stream = FakeStream([invalid_packet])
+        service = DashboardService(connector=FakeConnector([stream]))
+        service.start_reader()
+        try:
+            invalid = self.wait_for(
+                service, lambda state: state.get('status') == 'no usable pose')
+            self.assertEqual(invalid['frame_timestamp'], 11)
         finally:
             service.stop()
 
@@ -312,6 +357,54 @@ class DashboardHttpTests(unittest.TestCase):
         self.assertEqual(rendered['redTip'], 'Tip not visible')
         self.assertEqual(rendered['blueAngle'], 'Angle —')
         self.assertEqual(rendered['blueTip'], 'Tip not visible')
+
+    @unittest.skipUnless(shutil.which('node'), 'node is needed to exercise dashboard JavaScript')
+    def test_frame_age_only_advances_for_new_frame_timestamp(self):
+        frame = {
+            'status': 'tracking',
+            'frame_timestamp': 40,
+            'position_m': [0, 0, 1],
+            'rotation_camera_to_field': [
+                [1, 0, 0],
+                [0, 1, 0],
+                [0, 0, 1],
+            ],
+        }
+        rendered = render_dashboard_fixture(
+            actions=[
+                ('render', frame, 100),
+                ('render', {
+                    'status': 'connected',
+                    'connection_status': 'connected',
+                    'frame_timestamp': 40,
+                }, 200),
+                ('render', {'status': 'tracking', 'frame_timestamp': 40}, 250),
+                ('tick', 400),
+                ('render', {**frame, 'frame_timestamp': 41}, 450),
+                ('tick', 500),
+            ],
+        )
+
+        self.assertEqual(rendered['tickSnapshots'][0]['frameAge'], '300 ms')
+        self.assertEqual(rendered['tickSnapshots'][0]['status'], 'stale')
+        self.assertEqual(rendered['tickSnapshots'][1]['frameAge'], '50 ms')
+        self.assertEqual(rendered['tickSnapshots'][1]['status'], 'tracking')
+
+    @unittest.skipUnless(shutil.which('node'), 'node is needed to exercise dashboard JavaScript')
+    def test_frame_age_preserves_backend_reason_after_stale_timeout(self):
+        reason = 'No usable tag observations, or requested gyro input is stale'
+        rendered = render_dashboard_fixture(
+            {
+                'status': 'unavailable',
+                'reason': reason,
+                'frame_timestamp': 17,
+            },
+            event_times=[100],
+            tick_times=[400],
+        )
+
+        self.assertEqual(rendered['tickSnapshots'][0]['status'], 'stale')
+        self.assertEqual(rendered['tickSnapshots'][0]['reason'], reason)
 
     @unittest.skipUnless(shutil.which('node'), 'node is needed to exercise dashboard JavaScript')
     def test_stale_and_invalid_frames_clear_hives_to_not_visible(self):

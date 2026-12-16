@@ -129,6 +129,7 @@
 </main>
 <script>
 let lastFrameArrival = null;
+let lastFrameTimestamp = null;
 let latestState = null;
 
 const connection = document.getElementById('connection');
@@ -162,7 +163,11 @@ function validPose(position, rotation) {
 
 function render(state) {
   latestState = state;
-  lastFrameArrival = performance.now();
+  if (state.frame_timestamp != null &&
+      state.frame_timestamp !== lastFrameTimestamp) {
+    lastFrameTimestamp = state.frame_timestamp;
+    lastFrameArrival = performance.now();
+  }
   const status = state.status || 'unknown';
   document.getElementById('status').textContent = status;
   document.getElementById('pipeline').textContent =
@@ -235,6 +240,8 @@ setInterval(() => {
       clearPose();
       if (!latestState || latestState.status !== 'stale') {
         document.getElementById('status').textContent = 'stale';
+      }
+      if (!latestState || !latestState.reason) {
         reasonPanel.textContent = 'No unique camera frame received for 250 ms';
         reasonPanel.classList.add('visible');
       }
