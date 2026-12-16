@@ -163,8 +163,9 @@ function validPose(position, rotation) {
 
 function render(state) {
   latestState = state;
-  if (state.frame_timestamp != null &&
-      state.frame_timestamp !== lastFrameTimestamp) {
+  const newFrame = state.frame_timestamp != null &&
+    state.frame_timestamp !== lastFrameTimestamp;
+  if (newFrame) {
     lastFrameTimestamp = state.frame_timestamp;
     lastFrameArrival = performance.now();
   }
@@ -179,10 +180,14 @@ function render(state) {
   connection.textContent = connected ? 'Camera connected' : (state.connection_status || 'Connecting');
   connection.className = connected ? 'connected' : 'warning';
 
-  if (state.reason) {
-    reasonPanel.textContent = state.reason;
-    reasonPanel.classList.add('visible');
-  } else {
+  if (Object.prototype.hasOwnProperty.call(state, 'reason')) {
+    reasonPanel.textContent = state.reason == null ? '' : String(state.reason);
+    if (reasonPanel.textContent) {
+      reasonPanel.classList.add('visible');
+    } else {
+      reasonPanel.classList.remove('visible');
+    }
+  } else if (newFrame) {
     reasonPanel.textContent = '';
     reasonPanel.classList.remove('visible');
   }
@@ -241,7 +246,7 @@ setInterval(() => {
       if (!latestState || latestState.status !== 'stale') {
         document.getElementById('status').textContent = 'stale';
       }
-      if (!latestState || !latestState.reason) {
+      if (!reasonPanel.textContent) {
         reasonPanel.textContent = 'No unique camera frame received for 250 ms';
         reasonPanel.classList.add('visible');
       }

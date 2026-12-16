@@ -20,7 +20,8 @@ def render_dashboard_fixture(*states, event_times=None, tick_times=(), actions=N
     if event_times is None:
         event_times = [100] * len(states)
     event_script = ''.join(
-        f'\nfakeNow = {timestamp}; render({json.dumps(state)});'
+        f'\nfakeNow = {timestamp}; render({json.dumps(state)}); '
+        'renderSnapshots.push(snapshot());'
         for state, timestamp in zip(states, event_times)
     )
     tick_script = ''.join(
@@ -34,7 +35,10 @@ def render_dashboard_fixture(*states, event_times=None, tick_times=(), actions=N
         for action in actions:
             if action[0] == 'render':
                 _, state, timestamp = action
-                timeline_script += f'\nfakeNow = {timestamp}; render({json.dumps(state)});'
+                timeline_script += (
+                    f'\nfakeNow = {timestamp}; render({json.dumps(state)}); '
+                    'renderSnapshots.push(snapshot());'
+                )
             else:
                 _, timestamp = action
                 timeline_script += (
@@ -73,8 +77,9 @@ function snapshot() {
   };
 }
 const tickSnapshots = [];
+const renderSnapshots = [];
 """ + script + event_script + tick_script + timeline_script + r"""
-console.log(JSON.stringify({...snapshot(), tickSnapshots}));
+console.log(JSON.stringify({...snapshot(), renderSnapshots, tickSnapshots}));
 """
     result = subprocess.run(
         ['node', '-e', harness],
@@ -430,6 +435,72 @@ class DashboardHttpTests(unittest.TestCase):
 
         self.assertEqual(rendered['tickSnapshots'][0]['status'], 'stale')
         self.assertEqual(rendered['tickSnapshots'][0]['reason'], reason)
+
+    @unittest.skipUnless(shutil.which('node'), 'node is needed to exercise dashboard JavaScript')
+    def test_reasonless_non_frame_status_preserves_diagnostic(self):
+        reason = 'No usable tags; gyro input is stale'
+        rendered = render_dashboard_fixture(
+            actions=[
+                ('render', {
+                    'status': 'unavailable',
+                    'reason': reason,
+                    'frame_timestamp': 17,
+                }, 100),
+                ('render', {
+                    'status': 'connected',
+                    'connection_status': 'connected',
+                    'frame_timestamp': 17,
+                }, 200),
+                ('tick', 400),
+            ],
+        )
+
+        self.assertEqual(rendered['renderSnapshots'][0]['reason'], reason)
+        self.assertEqual(rendered['renderSnapshots'][1]['reason'], reason)
+        self.assertEqual(rendered['tickSnapshots'][0]['reason'], reason)
+
+    @unittest.skipUnless(shutil.which('node'), 'node is needed to exercise dashboard JavaScript')
+    def test_new_successful_frame_without_reason_clears_diagnostic(self):
+        reason = 'No usable tags; gyro input is stale'
+        rendered = render_dashboard_fixture(
+            {
+                'status': 'unavailable',
+                'reason': reason,
+                'frame_timestamp': 17,
+            },
+            {
+                'status': 'tracking',
+                'frame_timestamp': 18,
+                'position_m': [0, 0, 1],
+                'rotation_camera_to_field': [
+                    [1, 0, 0],
+                    [0, 1, 0],
+                    [0, 0, 1],
+                ],
+            },
+            event_times=[100, 200],
+        )
+
+        self.assertEqual(rendered['renderSnapshots'][0]['reason'], reason)
+        self.assertEqual(rendered['renderSnapshots'][1]['reason'], '')
+
+    @unittest.skipUnless(shutil.which('node'), 'node is needed to exercise dashboard JavaScript')
+    def test_explicit_empty_reason_clears_diagnostic_on_same_frame(self):
+        rendered = render_dashboard_fixture(
+            {
+                'status': 'unavailable',
+                'reason': 'previous diagnostic',
+                'frame_timestamp': 17,
+            },
+            {
+                'status': 'connected',
+                'reason': '',
+                'frame_timestamp': 17,
+            },
+            event_times=[100, 200],
+        )
+
+        self.assertEqual(rendered['renderSnapshots'][1]['reason'], '')
 
     @unittest.skipUnless(shutil.which('node'), 'node is needed to exercise dashboard JavaScript')
     def test_stale_and_invalid_frames_clear_hives_to_not_visible(self):
