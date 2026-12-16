@@ -1,0 +1,256 @@
+import http.client
+import json
+import threading
+import time
+import unittest
+from urllib.parse import urlsplit
+
+import websocket
+
+from dashboard import DashboardFeed, DashboardService, validate_camera_host
+
+
+def packet(flags=7, timestamp=1):
+    return {
+        'Results': {
+            'pID': 9,
+            'ts': timestamp,
+            'PythonOut': [flags, 0.1, -0.2, 0.8, 15, 23, -31, timestamp],
+        }
+    }
+
+
+class FakeStream:
+    def __init__(self, packets=(), error=None):
+        self.packets = list(packets)
+        self.error = error
+        self.closed = False
+        self.timeout = None
+
+    def settimeout(self, timeout):
+        self.timeout = timeout
+
+    def recv(self):
+        if self.packets:
+            return json.dumps(self.packets.pop(0))
+        if self.error:
+            error, self.error = self.error, None
+            raise error
+        time.sleep(0.01)
+        raise websocket.WebSocketTimeoutException('read timeout')
+
+    def close(self):
+        self.closed = True
+
+
+class FakeConnector:
+    def __init__(self, streams):
+        self.streams = list(streams)
+        self.calls = []
+        self.lock = threading.Lock()
+
+    def __call__(self, url, **kwargs):
+        with self.lock:
+            self.calls.append((url, kwargs))
+            if not self.streams:
+                raise OSError('no scripted stream')
+            stream = self.streams.pop(0)
+        if isinstance(stream, Exception):
+            raise stream
+        return stream
+
+
+class DashboardFeedTests(unittest.TestCase):
+    def test_publish_atomically_replaces_state_and_advances_revision(self):
+        feed = DashboardFeed()
+        state = {'status': 'tracking', 'position_m': [1, 2, 3]}
+
+        self.assertEqual(feed.snapshot(), ({'status': 'starting'}, 0))
+        self.assertEqual(feed.publish(state), 1)
+        state['position_m'][0] = 99
+        snapshot, revision = feed.snapshot()
+
+        self.assertEqual(revision, 1)
+        self.assertEqual(snapshot['position_m'], [1, 2, 3])
+        self.assertEqual(feed.publish({'status': 'stale'}), 2)
+        self.assertEqual(feed.snapshot(), ({'status': 'stale'}, 2))
+
+
+class DashboardHostTests(unittest.TestCase):
+    def test_camera_host_validation_rejects_blank_and_accepts_dns_and_ip(self):
+        for value in ('', '   ', 'http://limelight.local', 'host/path', 'bad host'):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                validate_camera_host(value)
+
+        self.assertEqual(validate_camera_host('  limelight.local '), 'limelight.local')
+        self.assertEqual(validate_camera_host('192.168.1.12'), '192.168.1.12')
+
+
+class DashboardWorkerTests(unittest.TestCase):
+    def wait_for(self, service, predicate, timeout=1.5):
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            state, _ = service.feed.snapshot()
+            if predicate(state):
+                return state
+            time.sleep(0.01)
+        self.fail(f'timed out waiting for feed state; last state was {state!r}')
+
+    def test_invalid_packet_clears_pose_immediately(self):
+        stream = FakeStream([packet(flags=0, timestamp=10)])
+        service = DashboardService(connector=FakeConnector([stream]))
+        service.start_reader()
+        try:
+            invalid = self.wait_for(
+                service, lambda state: state.get('status') == 'no usable pose')
+            self.assertNotIn('position_m', invalid)
+            self.assertNotIn('hive_delta_deg', invalid)
+            self.assertNotIn('rotation_camera_to_field', invalid)
+        finally:
+            service.stop()
+
+    def test_valid_hive_packet_tracks_angles_from_read_only_stream(self):
+        stream = FakeStream([packet(flags=7, timestamp=11)])
+        connector = FakeConnector([stream])
+        service = DashboardService(connector=connector)
+        service.start_reader()
+        try:
+            tracking = self.wait_for(service, lambda state: state.get('status') == 'tracking')
+            self.assertEqual(tracking['hive_delta_deg'], {'red': 23.0, 'blue': -31.0})
+            self.assertEqual(tracking['pipeline_index'], 9)
+            self.assertEqual(connector.calls[0][0], 'ws://limelight.local:5806')
+            self.assertEqual(connector.calls[0][1]['timeout'], 3)
+            self.assertEqual(connector.calls[0][1]['http_no_proxy'], ['*'])
+            self.assertEqual(stream.timeout, 0.1)
+        finally:
+            service.stop()
+
+    def test_duplicate_frames_do_not_refresh_and_stale_state_clears_pose(self):
+        stream = FakeStream([packet(timestamp=22), packet(timestamp=22)])
+        service = DashboardService(connector=FakeConnector([stream]))
+        service.start_reader()
+        try:
+            self.wait_for(service, lambda state: state.get('status') == 'tracking')
+            stale = self.wait_for(service, lambda state: state.get('status') == 'stale', timeout=1)
+            for key in ('position_m', 'rotation_camera_to_field', 'hive_delta_deg'):
+                self.assertNotIn(key, stale)
+        finally:
+            service.stop()
+
+    def test_stream_failure_publishes_unreachable_and_reconnects(self):
+        first = FakeStream(error=OSError('stream lost'))
+        second = FakeStream([packet(timestamp=31)])
+        connector = FakeConnector([first, second])
+        service = DashboardService(connector=connector, retry_delay=0.1)
+        service.start_reader()
+        try:
+            self.wait_for(service, lambda value: value.get('status') == 'unreachable')
+            state = self.wait_for(service, lambda value: value.get('status') == 'tracking')
+            self.assertEqual(state['pipeline_index'], 9)
+            self.assertGreaterEqual(len(connector.calls), 2)
+            self.assertTrue(first.closed)
+        finally:
+            service.stop()
+
+    def test_host_override_reconnects_to_new_host_only(self):
+        first = FakeStream()
+        second = FakeStream([packet(timestamp=41)])
+        connector = FakeConnector([first, second])
+        service = DashboardService(connector=connector, retry_delay=0.1)
+        service.start_reader()
+        try:
+            self.wait_for(service, lambda state: state.get('connection_status') == 'connected')
+            service.set_camera_host('192.168.1.12')
+            self.wait_for(
+                service,
+                lambda state: state.get('status') == 'tracking'
+                and state.get('frame_timestamp') == 41,
+            )
+            urls = [url for url, _ in connector.calls]
+            self.assertEqual(urls, [
+                'ws://limelight.local:5806',
+                'ws://192.168.1.12:5806',
+            ])
+        finally:
+            service.stop()
+
+
+class DashboardHttpTests(unittest.TestCase):
+    def setUp(self):
+        self.connector = FakeConnector([FakeStream(), FakeStream()])
+        self.service = DashboardService(connector=self.connector)
+        self.service.start_reader()
+        self.service.start_http(port=0)
+        self.host, self.port = self.service.http_address
+        deadline = time.monotonic() + 1
+        while time.monotonic() < deadline:
+            state, _ = self.service.feed.snapshot()
+            if state.get('connection_status') == 'connected':
+                break
+            time.sleep(0.01)
+
+    def tearDown(self):
+        self.service.stop()
+
+    def request(self, method, path, body=None):
+        connection = http.client.HTTPConnection(self.host, self.port, timeout=1)
+        headers = {'Content-Type': 'application/json'} if body is not None else {}
+        encoded = json.dumps(body) if body is not None else None
+        connection.request(method, path, body=encoded, headers=headers)
+        response = connection.getresponse()
+        payload = response.read()
+        connection.close()
+        return response.status, response.getheader('Content-Type'), payload
+
+    def test_http_server_binds_loopback_and_serves_dashboard(self):
+        self.assertEqual(self.host, '127.0.0.1')
+        status, content_type, body = self.request('GET', '/dashboard.html')
+        self.assertEqual(status, 200)
+        self.assertIn('text/html', content_type)
+        self.assertIn(b'EventSource', body)
+
+    def test_events_stream_serializes_snapshot_as_json_sse(self):
+        state = {'status': 'tracking', 'pipeline_index': 9}
+        self.service.feed.publish(state)
+        _, revision = self.service.feed.snapshot()
+        connection = http.client.HTTPConnection(self.host, self.port, timeout=1)
+        connection.request('GET', '/events')
+        response = connection.getresponse()
+        self.assertEqual(response.status, 200)
+        self.assertIn('text/event-stream', response.getheader('Content-Type'))
+        lines = []
+        while True:
+            line = response.fp.readline()
+            if line in (b'\r\n', b'\n'):
+                break
+            lines.append(line.decode().strip())
+        payload = json.loads(next(line[6:] for line in lines if line.startswith('data: ')))
+        self.assertEqual(payload, {'revision': revision, 'state': state})
+        connection.close()
+
+    def test_camera_host_post_validates_updates_local_host_and_rejects_other_routes(self):
+        status, _, body = self.request('POST', '/camera-host', {'host': '   '})
+        self.assertEqual(status, 400)
+        self.assertIn(b'host', body)
+
+        status, _, body = self.request(
+            'POST', '/camera-host', {'host': 'limelight-2.local'})
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body), {'host': 'limelight-2.local'})
+        self.assertEqual(self.service.camera_host, 'limelight-2.local')
+        deadline = time.monotonic() + 1
+        while time.monotonic() < deadline and len(self.connector.calls) < 2:
+            time.sleep(0.01)
+        self.assertEqual(
+            [url for url, _ in self.connector.calls],
+            ['ws://limelight.local:5806', 'ws://limelight-2.local:5806'],
+        )
+
+        self.assertEqual(self.request('GET', '/missing')[0], 404)
+        self.assertEqual(self.request('GET', '/camera-host')[0], 405)
+        self.assertEqual(self.request('PUT', '/events')[0], 405)
+        self.assertTrue(all(urlsplit(url).port == 5806 for url, _ in self.connector.calls))
+
+
+if __name__ == '__main__':
+    unittest.main()
