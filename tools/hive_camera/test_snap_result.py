@@ -8,6 +8,15 @@ from snap_result import decode_snap_result
 
 
 class SnapResultTests(unittest.TestCase):
+    def test_missing_python_output_does_not_assume_pipeline_slot(self):
+        result = decode_snap_result({'Results': {'pID': 9}})
+        self.assertEqual(result['status'], 'unavailable')
+        self.assertEqual(result['pipeline_index'], 9)
+        self.assertEqual(
+            result['reason'],
+            'No HIVE Python output; verify the configured SnapScript pipeline is active',
+        )
+
     def test_flags_zero_never_becomes_a_zero_angle_pose(self):
         result = decode_snap_result({
             'Results': {

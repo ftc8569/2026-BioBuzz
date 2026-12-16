@@ -17,7 +17,7 @@ def decode_snap_result(packet, camera_mount=UP_CAMERA):
     if len(values) != 8 or not all(math.isfinite(value) for value in values):
         return {
             'status': 'unavailable',
-            'reason': 'No HIVE Python output; select the configured SnapScript slot (currently 8)',
+            'reason': 'No HIVE Python output; verify the configured SnapScript pipeline is active',
             'pipeline_index': pipeline_index,
         }
 
