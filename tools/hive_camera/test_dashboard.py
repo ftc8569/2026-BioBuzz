@@ -248,6 +248,63 @@ class DashboardWorkerTests(unittest.TestCase):
         self.assertNotIn('position_m', after)
         self.assertNotIn('hive_delta_deg', after)
 
+    def test_invalid_packet_reusing_tracking_timestamp_is_ignored_entirely(self):
+        service = DashboardService(connector=FakeConnector([]))
+        timestamp, received_at = service._publish_packet(
+            packet(flags=7, timestamp=54),
+            service.camera_host,
+            now=1,
+            last_timestamp=None,
+        )
+        self.assertEqual(received_at, 1)
+        before, revision = service.feed.snapshot()
+
+        repeated_timestamp, repeated_received_at = service._publish_packet(
+            packet(flags=0, timestamp=54),
+            service.camera_host,
+            now=2,
+            last_timestamp=timestamp,
+        )
+        after, repeated_revision = service.feed.snapshot()
+
+        self.assertEqual(repeated_timestamp, timestamp)
+        self.assertIsNone(repeated_received_at)
+        self.assertEqual(repeated_revision, revision)
+        self.assertEqual(after, before)
+        self.assertEqual(after['status'], 'tracking')
+        self.assertIn('position_m', after)
+        self.assertIn('hive_delta_deg', after)
+
+    def test_packet_without_timestamp_does_not_replace_frame_or_connection_state(self):
+        service = DashboardService(connector=FakeConnector([]))
+        service._publish_connection('connected', service.camera_host)
+        timestamp, received_at = service._publish_packet(
+            packet(flags=7, timestamp=55),
+            service.camera_host,
+            now=1,
+            last_timestamp=None,
+        )
+        self.assertEqual(received_at, 1)
+        before, revision = service.feed.snapshot()
+        missing_timestamp = {'Results': {'PythonOut': []}}
+
+        repeated_timestamp, repeated_received_at = service._publish_packet(
+            missing_timestamp,
+            service.camera_host,
+            now=2,
+            last_timestamp=timestamp,
+        )
+        after, repeated_revision = service.feed.snapshot()
+
+        self.assertEqual(repeated_timestamp, timestamp)
+        self.assertIsNone(repeated_received_at)
+        self.assertEqual(repeated_revision, revision)
+        self.assertEqual(after, before)
+        self.assertEqual(after['status'], 'tracking')
+        self.assertEqual(after['connection_status'], 'connected')
+        self.assertEqual(after['camera_host'], service.camera_host)
+        self.assertIn('position_m', after)
+
     def test_invalid_packet_clears_pose_immediately(self):
         stream = FakeStream([packet(flags=0, timestamp=10)])
         service = DashboardService(connector=FakeConnector([stream]))

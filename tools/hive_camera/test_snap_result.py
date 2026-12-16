@@ -28,6 +28,53 @@ class SnapResultTests(unittest.TestCase):
         self.assertNotIn('position_m', result)
         self.assertNotIn('hive_delta_deg', result)
 
+    def test_malformed_flag_values_are_unavailable_without_pose(self):
+        for flags in (3.5, -2, 16):
+            with self.subTest(flags=flags):
+                result = decode_snap_result({
+                    'Results': {
+                        'pID': 8,
+                        'PythonOut': [flags, 0.1, -0.2, 0.8, 15, 23, -31, 100],
+                    }
+                })
+                self.assertEqual(result['status'], 'unavailable')
+                self.assertEqual(
+                    result['reason'],
+                    'No HIVE Python output; verify the configured SnapScript pipeline is active',
+                )
+                self.assertNotIn('position_m', result)
+                self.assertNotIn('hive_delta_deg', result)
+                self.assertNotIn('rotation_camera_to_field', result)
+
+    def test_exact_negative_one_remains_clock_synchronization(self):
+        result = decode_snap_result({
+            'PythonOut': [-1, 0.1, -0.2, 0.8, 15, 23, -31, 100],
+        })
+        self.assertEqual(result['status'], 'synchronizing clocks')
+        self.assertNotIn('position_m', result)
+        self.assertNotIn('hive_delta_deg', result)
+
+    def test_nontracking_result_preserves_solver_latency(self):
+        result = decode_snap_result({
+            'Results': {
+                'tl': 12.5,
+                'PythonOut': [0, 0, 0, 0, 0, 0, 0, 100],
+            }
+        })
+        self.assertEqual(result['status'], 'no usable pose')
+        self.assertEqual(result.get('solve_ms'), 12.5)
+        self.assertNotIn('position_m', result)
+        self.assertNotIn('hive_delta_deg', result)
+
+    def test_nontracking_result_omits_absent_or_malformed_solver_latency(self):
+        for latency in ('missing', None, 'invalid', float('nan')):
+            with self.subTest(latency=latency):
+                results = {'PythonOut': [0, 0, 0, 0, 0, 0, 0, 100]}
+                if latency != 'missing':
+                    results['tl'] = latency
+                result = decode_snap_result({'Results': results})
+                self.assertNotIn('solve_ms', result)
+
     def test_visible_hives_keep_their_angles_and_pipeline(self):
         result = decode_snap_result({
             'Results': {

@@ -14,19 +14,32 @@ def decode_snap_result(packet, camera_mount=UP_CAMERA):
     except (TypeError, ValueError):
         values = []
     pipeline_index = body.get('pID')
+    metadata = {'pipeline_index': pipeline_index}
+    latency = body.get('tl')
+    if (isinstance(latency, (int, float))
+            and not isinstance(latency, bool)
+            and math.isfinite(latency)):
+        metadata['solve_ms'] = latency
     if len(values) != 8 or not all(math.isfinite(value) for value in values):
         return {
             'status': 'unavailable',
             'reason': 'No HIVE Python output; verify the configured SnapScript pipeline is active',
-            'pipeline_index': pipeline_index,
+            **metadata,
+        }
+
+    if not values[0].is_integer() or values[0] < -1 or values[0] > 15:
+        return {
+            'status': 'unavailable',
+            'reason': 'No HIVE Python output; verify the configured SnapScript pipeline is active',
+            **metadata,
         }
 
     flags = int(values[0])
-    if flags < 0:
+    if flags == -1:
         return {
             'status': 'synchronizing clocks',
             'reason': 'Waiting for clock acknowledgement; localization resumes afterward',
-            'pipeline_index': pipeline_index,
+            **metadata,
         }
     if not flags & 1:
         return {
@@ -36,12 +49,12 @@ def decode_snap_result(packet, camera_mount=UP_CAMERA):
                 if body.get('ta', 0) > 0 else
                 'No usable tag observations, or requested gyro input is stale'
             ),
-            'pipeline_index': pipeline_index,
+            **metadata,
         }
 
     result = {
         'status': 'tracking',
-        'pipeline_index': pipeline_index,
+        **metadata,
         'position_m': values[1:4],
         'hive_delta_deg': {},
         'tip': {},

@@ -184,7 +184,7 @@ class DashboardService:
         if timestamp is not None:
             result['frame_timestamp'] = timestamp
         unique_frame = timestamp is not None and timestamp != last_timestamp
-        if result.get('status') == 'tracking' and not unique_frame:
+        if not unique_frame:
             return last_timestamp, None
 
         state, _ = self.feed.snapshot()
