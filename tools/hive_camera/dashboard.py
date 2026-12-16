@@ -5,6 +5,7 @@ import copy
 import http.server
 import ipaddress
 import json
+from pathlib import Path
 import re
 import threading
 import time
@@ -16,18 +17,7 @@ from snap_result import decode_snap_result
 
 _STALE_AFTER = 0.250
 _POSE_FIELDS = ('position_m', 'rotation_camera_to_field', 'hive_delta_deg', 'tip')
-_DASHBOARD_HTML = b"""<!doctype html>
-<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
-<title>HIVE camera feed</title>
-<h1>HIVE camera feed</h1><pre id="state">Connecting...</pre>
-<script>
-const output = document.querySelector('#state');
-new EventSource('/events').onmessage = event => {
-  const {state} = JSON.parse(event.data);
-  output.textContent = JSON.stringify(state, null, 2);
-};
-</script></html>
-"""
+_DASHBOARD_HTML = (Path(__file__).resolve().parent / 'dashboard.html').read_bytes()
 
 
 def validate_camera_host(host):

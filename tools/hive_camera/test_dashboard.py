@@ -209,6 +209,19 @@ class DashboardHttpTests(unittest.TestCase):
         self.assertIn('text/html', content_type)
         self.assertIn(b'EventSource', body)
 
+    def test_root_serves_self_contained_dashboard_contract(self):
+        status, content_type, body = self.request('GET', '/')
+        self.assertEqual(status, 200)
+        self.assertIn('text/html', content_type)
+        document = body.decode('utf-8')
+        self.assertIn("new EventSource('/events')", document)
+        self.assertIn('id="field-map"', document)
+        self.assertIn('id="red-hive"', document)
+        self.assertIn('id="blue-hive"', document)
+        self.assertIn("await fetch('/camera-host'", document)
+        self.assertNotIn('<script src=', document)
+        self.assertNotIn('<link ', document)
+
     def test_events_stream_serializes_snapshot_as_json_sse(self):
         state = {'status': 'tracking', 'pipeline_index': 9}
         self.service.feed.publish(state)
