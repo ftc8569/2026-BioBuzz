@@ -39,6 +39,10 @@ console.log(JSON.stringify({
   markerVisibility: element('camera-marker').attributes.visibility,
   markerTransform: element('camera-marker').attributes.transform,
   cameraHeight: element('camera-height').textContent,
+  redAngle: element('red-angle').textContent,
+  redTip: element('red-tip').textContent,
+  blueAngle: element('blue-angle').textContent,
+  blueTip: element('blue-tip').textContent,
 }));
 """
     result = subprocess.run(
@@ -262,6 +266,19 @@ class DashboardHttpTests(unittest.TestCase):
         self.assertNotIn('<script src=', document)
         self.assertNotIn('<link ', document)
 
+    def test_initial_hive_profiles_say_not_visible(self):
+        document = (Path(__file__).with_name('dashboard.html')).read_text(encoding='utf-8')
+        for color in ('red', 'blue'):
+            with self.subTest(color=color):
+                self.assertTrue(
+                    f'id="{color}-angle">Angle —</span>' in document,
+                    f'{color} initial angle is not blank',
+                )
+                self.assertTrue(
+                    f'id="{color}-tip">Tip not visible</span>' in document,
+                    f'{color} initial tip is not labeled not visible',
+                )
+
     @unittest.skipUnless(shutil.which('node'), 'node is needed to exercise dashboard JavaScript')
     def test_map_arrow_uses_image_x_for_known_field_yaw(self):
         state = {
@@ -278,6 +295,45 @@ class DashboardHttpTests(unittest.TestCase):
 
         self.assertEqual(rendered['markerVisibility'], 'visible')
         self.assertIn('rotate(-90.00)', rendered['markerTransform'])
+
+    @unittest.skipUnless(shutil.which('node'), 'node is needed to exercise dashboard JavaScript')
+    def test_tracking_without_hive_visibility_shows_unknown_not_zero(self):
+        rendered = render_dashboard_fixture({
+            'status': 'tracking',
+            'position_m': [0, 0, 1],
+            'rotation_camera_to_field': [
+                [1, 0, 0],
+                [0, 1, 0],
+                [0, 0, 1],
+            ],
+        })
+
+        self.assertEqual(rendered['redAngle'], 'Angle —')
+        self.assertEqual(rendered['redTip'], 'Tip not visible')
+        self.assertEqual(rendered['blueAngle'], 'Angle —')
+        self.assertEqual(rendered['blueTip'], 'Tip not visible')
+
+    @unittest.skipUnless(shutil.which('node'), 'node is needed to exercise dashboard JavaScript')
+    def test_stale_and_invalid_frames_clear_hives_to_not_visible(self):
+        visible = {
+            'status': 'tracking',
+            'position_m': [0, 0, 1],
+            'rotation_camera_to_field': [
+                [1, 0, 0],
+                [0, 1, 0],
+                [0, 0, 1],
+            ],
+            'hive_delta_deg': {'red': 0, 'blue': -8},
+            'tip': {'red': 'audience side down', 'blue': 'opposite side down'},
+        }
+        for status in ('stale', 'no usable pose'):
+            with self.subTest(status=status):
+                rendered = render_dashboard_fixture(visible, {'status': status})
+
+                self.assertEqual(rendered['redAngle'], 'Angle —')
+                self.assertEqual(rendered['redTip'], 'Tip not visible')
+                self.assertEqual(rendered['blueAngle'], 'Angle —')
+                self.assertEqual(rendered['blueTip'], 'Tip not visible')
 
     @unittest.skipUnless(shutil.which('node'), 'node is needed to exercise dashboard JavaScript')
     def test_null_position_component_suppresses_marker_and_camera_height(self):

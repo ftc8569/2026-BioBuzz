@@ -94,7 +94,7 @@
       <section class="profile">
         <div class="profile-head">
           <strong style="color:#ff9696">RED HIVE</strong>
-          <span><span class="angle" id="red-angle">Angle —</span><span class="tip" id="red-tip">Tip —</span></span>
+          <span><span class="angle" id="red-angle">Angle —</span><span class="tip" id="red-tip">Tip not visible</span></span>
         </div>
         <svg viewBox="0 0 300 180" role="img" aria-label="Red HIVE side profile">
           <g id="red-profile">
@@ -108,7 +108,7 @@
       <section class="profile">
         <div class="profile-head">
           <strong style="color:#86c2ff">BLUE HIVE</strong>
-          <span><span class="angle" id="blue-angle">Angle —</span><span class="tip" id="blue-tip">Tip —</span></span>
+          <span><span class="angle" id="blue-angle">Angle —</span><span class="tip" id="blue-tip">Tip not visible</span></span>
         </div>
         <svg viewBox="0 0 300 180" role="img" aria-label="Blue HIVE side profile">
           <g id="blue-profile">
@@ -139,7 +139,7 @@ function clearPose() {
   marker.setAttribute('visibility', 'hidden');
   ['red', 'blue'].forEach(color => {
     document.getElementById(color + '-angle').textContent = 'Angle —';
-    document.getElementById(color + '-tip').textContent = 'Tip —';
+    document.getElementById(color + '-tip').textContent = 'Tip not visible';
     document.getElementById(color + '-bar').setAttribute('transform', '');
   });
   document.getElementById('camera-height').textContent = '—';
