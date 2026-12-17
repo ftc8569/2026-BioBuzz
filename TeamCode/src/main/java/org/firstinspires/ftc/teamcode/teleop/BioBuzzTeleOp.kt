@@ -38,9 +38,11 @@ import org.firstinspires.ftc.teamcode.teleop.vision.TeleOpVision
 @TeleOp(name = "BioBuzz NextFTC Kotlin TeleOp")
 class BioBuzzTeleOp internal constructor(
     private val profiler: LoopProfiler,
-    private val telemetryRefresh: TelemetryRefresh
+    private val telemetryRefresh: TelemetryRefresh,
+    detailedLoggingAtStart: Boolean
 ) : NextFTCOpMode() {
-    constructor() : this(LoopProfiler(), TelemetryRefresh())
+    // Matches start in light logging; press gamepad1 right stick to turn detailed logging on.
+    constructor() : this(LoopProfiler(), TelemetryRefresh(), detailedLoggingAtStart = false)
 
     private lateinit var drive: DriveSubsystem
     private lateinit var intake: IntakeSubsystem
@@ -62,7 +64,10 @@ class BioBuzzTeleOp internal constructor(
     private var g1 = ControlSnapshot()
     private var g2 = ControlSnapshot()
     private var publishTelemetry = false
-    private var detailedLogging = true
+    private var detailedLogging = detailedLoggingAtStart
+    // Driver Station only, or Driver Station + Panels. Set in onInit; tests inject telemetry directly.
+    private var driverStationTelemetry: Telemetry? = null
+    private var fullTelemetry: Telemetry? = null
     private var previousLoggingButton = false
 
     init {
@@ -100,12 +105,16 @@ class BioBuzzTeleOp internal constructor(
     }
 
     override fun onInit() {
-        telemetry = JoinedTelemetry(
-            timedTelemetry(telemetry, LoopStage.DS_TELEMETRY_UPDATE),
+        val driverStation = timedTelemetry(telemetry, LoopStage.DS_TELEMETRY_UPDATE)
+        driverStationTelemetry = driverStation
+        fullTelemetry = JoinedTelemetry(
+            driverStation,
             timedTelemetry(PanelsTelemetry.ftcTelemetry, LoopStage.PANELS_TELEMETRY_UPDATE)
         )
-        // Give both delegates headroom for time between 50 ms frame selection and transmission.
-        telemetry.setMsTransmissionInterval(25)
+        // Frames are selected by telemetryRefresh (every 50 or 100 ms). A shorter transmission
+        // interval makes sure each selected frame is sent instead of dropped by timing jitter.
+        fullTelemetry?.setMsTransmissionInterval(25)
+        applyLoggingMode()
         configureRobot(
             createPinpoint = { Constants.createPinpointLocalizer(hardwareMap) },
             findCamera = { hardwareMap.tryGet(Limelight3A::class.java, "limelight")?.let(::SnapScriptVision) }
@@ -228,10 +237,21 @@ class BioBuzzTeleOp internal constructor(
             // Resume deltas from a fresh baseline after diagnostic reads were skipped.
             previousDriveEncoderPositions = null
             diagnostics.clearFieldPlot()
-            telemetryRefresh.reset()
             telemetry.clearAll()
+            val previous = telemetry
+            applyLoggingMode()
+            telemetryRefresh.reset()
+            if (telemetry !== previous) telemetry.clearAll()
         }
         previousLoggingButton = pressed
+    }
+
+    /** Light mode: Driver Station only at 10 Hz. Detailed mode: Driver Station + Panels at 20 Hz. */
+    private fun applyLoggingMode() {
+        telemetryRefresh.periodNanos =
+            if (detailedLogging) TelemetryRefresh.DETAILED_PERIOD_NANOS else TelemetryRefresh.MATCH_PERIOD_NANOS
+        val target = if (detailedLogging) fullTelemetry else driverStationTelemetry
+        if (target != null) telemetry = target
     }
 
     private fun timedTelemetry(delegate: Telemetry, stage: LoopStage): Telemetry =

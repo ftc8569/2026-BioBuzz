@@ -14,7 +14,7 @@ class TelemetryToggleTest {
     @Test fun `right stick click hides non-timing telemetry and holding does not toggle repeatedly`() {
         val r = TeleOpTestRig().apply { start() }
         r.op.gamepad1.right_stick_button = true
-        repeat(3) { r.frame(); r.displayNanos += 50_000_000 }
+        repeat(3) { r.frame(); r.displayNanos += 100_000_000 }
         r.op.gamepad1.right_stick_button = false
         r.frame()
         verify(r.telemetry).clearAll()
@@ -66,7 +66,7 @@ class TelemetryToggleTest {
         r.op.gamepad1.right_stick_button = true
         r.frame()
         r.profiler.record(LoopStage.PANELS_TELEMETRY_UPDATE, 3_000_000)
-        r.displayNanos += 50_000_000
+        r.displayNanos += 100_000_000
         now = 1_000_000_000
         mockStatic(RobotLog::class.java).use { logs ->
             r.frame()

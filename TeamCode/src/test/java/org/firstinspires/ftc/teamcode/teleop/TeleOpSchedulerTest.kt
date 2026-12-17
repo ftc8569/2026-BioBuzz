@@ -25,8 +25,8 @@ class TeleOpSchedulerTest {
         try {
             r.runLoops(
                 { r.op.gamepad1.left_stick_y = -.25f },
-                { r.op.gamepad1.left_stick_y = -.5f; r.displayNanos += 50_000_000 },
-                { r.op.gamepad1.left_stick_y = -.75f; r.displayNanos += 50_000_000 }
+                { r.op.gamepad1.left_stick_y = -.5f; r.displayNanos += 100_000_000 },
+                { r.op.gamepad1.left_stick_y = -.75f; r.displayNanos += 100_000_000 }
             )
             now += 1_000_000_000
             val samples = r.profiler.snapshotIfDue()!!.associateBy { it.stage }

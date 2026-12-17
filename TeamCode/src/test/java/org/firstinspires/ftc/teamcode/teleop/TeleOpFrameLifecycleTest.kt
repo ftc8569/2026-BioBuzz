@@ -22,7 +22,7 @@ class TeleOpFrameLifecycleTest {
         try {
             r.runLoops(
                 { r.op.gamepad1.left_stick_y = -.25f },
-                { r.op.gamepad1.left_stick_y = -.5f; r.displayNanos += 50_000_000 }
+                { r.op.gamepad1.left_stick_y = -.5f; r.displayNanos += 100_000_000 }
             )
             assertEquals(listOf("read", "write", "telemetry", "read", "write", "telemetry"), events)
             now += 1_000_000_000

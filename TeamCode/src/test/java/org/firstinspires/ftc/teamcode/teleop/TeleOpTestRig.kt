@@ -30,9 +30,9 @@ internal class TeleOpTestRig(
     var displayNanos = 0L
     private val refresh = TelemetryRefresh { displayNanos }
     val op = if (runFrameworkLoop) {
-        mock(BioBuzzTeleOp::class.java, withSettings().useConstructor(profiler, refresh).defaultAnswer(CALLS_REAL_METHODS))
+        mock(BioBuzzTeleOp::class.java, withSettings().useConstructor(profiler, refresh, true).defaultAnswer(CALLS_REAL_METHODS))
     } else {
-        BioBuzzTeleOp(profiler, refresh)
+        BioBuzzTeleOp(profiler, refresh, true)
     }
     val hardware = mock(HardwareMap::class.java)
     val telemetry = mock(Telemetry::class.java)
