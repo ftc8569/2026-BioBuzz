@@ -51,6 +51,39 @@ object AutoDogTuning {
     /** False keeps balls outside the 12 ft field, for a floor where the start pose is not known. */
     @JvmField var gateField = true
 
+    // What to chase. Gamepad 1 dpad left and right step through the modes while the OpMode runs.
+    /** ball, pollen, nectar, group, pollen_group or nectar_group. Read when START is pressed. */
+    @JvmField var chaseMode = "ball"
+    /** NECTAR to chase in the nectar modes: "RB" both, "R" or "B" one alliance's. */
+    @JvmField var nectarColors = "RB"
+    /** Keep a ball that is outside the camera's view this long (s). */
+    @JvmField var ballMemoryS = 4.0
+    /** Forget a ball that should be in view and is not seen for this long (s). */
+    @JvmField var ballGoneS = 1.5
+    /** A new track this close to a remembered ball is that ball (m). */
+    @JvmField var relinkRadiusM = 0.25
+    /** Balls with centers closer than this are in one group (m). */
+    @JvmField var groupLinkM = 0.30
+    /** Beyond this a group is chased at its center; closer, ball by ball (m). */
+    @JvmField var groupRangeM = 1.0
+    /** Change the aim only for something closer by this (m). */
+    @JvmField var switchMarginM = 0.25
+    /** A remembered ball counts as in view only within this distance of the robot (m). */
+    @JvmField var viewRangeM = 2.5
+
+    // Test stream to a laptop (BioBuzzAutoDog: python autodog_run.py watch). Read at init.
+    @JvmField var streamEnabled = true
+    @JvmField var streamPort = AutoDogStream.DEFAULT_PORT
+    /** Camera frames per second sent as JPEG. Ticks are sent for every frame. */
+    @JvmField var streamFps = 4.0
+    @JvmField var streamJpegQuality = 80
+
+    fun targeting() = TargetingConfig(
+        memoryS = ballMemoryS, goneS = ballGoneS, relinkRadius = relinkRadiusM, groupLink = groupLinkM,
+        groupRange = groupRangeM, switchMargin = switchMarginM,
+        nectarColors = nectarColors.uppercase().toSet().ifEmpty { setOf('R', 'B') },
+    )
+
     /** Laptop tracker OpMode only: the Limelight pipeline whose stream the laptop reads. */
     @JvmField var limelightPipeline = 0
 
@@ -66,24 +99,29 @@ object AutoDogTuning {
 
 /**
  * Ball detector thresholds, live-tunable from Panels. HSV on the OpenCV scale
- * (H 0 to 180, S and V 0 to 255). These are starting points: tune them on the
- * Driver Station camera stream under the real lights.
+ * (H 0 to 180, S and V 0 to 255). The values are from recordings of real balls with the
+ * global shutter camera in indoor evening light (2026-12-02). Record a run with the test
+ * stream under the real lights and run autodog.autotune on it to retune them.
  */
 @Configurable
 object AutoDogVision {
-    @JvmField var yellowHMin = 18
-    @JvmField var yellowHMax = 38
-    @JvmField var yellowSMin = 100
+    @JvmField var yellowHMin = 24
+    @JvmField var yellowHMax = 36
+    @JvmField var yellowSMin = 78
     @JvmField var yellowVMin = 90
+    /** The brightest part of a blob (90th percentile of V) must reach this; 0 turns the check off. */
+    @JvmField var yellowPeakVMin = 205
     /** Red wraps around H = 0: it is 0..redHLowMax plus redHHighMin..180. */
     @JvmField var redHLowMax = 8
     @JvmField var redHHighMin = 170
-    @JvmField var redSMin = 120
+    @JvmField var redSMin = 140
     @JvmField var redVMin = 70
-    @JvmField var blueHMin = 100
+    @JvmField var redPeakVMin = 135
+    @JvmField var blueHMin = 107
     @JvmField var blueHMax = 125
-    @JvmField var blueSMin = 120
-    @JvmField var blueVMin = 50
+    @JvmField var blueSMin = 140
+    @JvmField var blueVMin = 40
+    @JvmField var bluePeakVMin = 115
 
     /**
      * Smallest blob, in full-resolution pixels. The wide lens makes far balls small:
@@ -93,6 +131,14 @@ object AutoDogVision {
     @JvmField var maxAreaFraction = 0.25
     /** Blob area / enclosing circle area. A full disc is 1, a strip of tape about 0.1. */
     @JvmField var minFill = 0.55
+    /** Colors for which a pile of touching balls is kept as one detection (a clump); "" turns it off. */
+    @JvmField var clumpColors = "Y"
+    /** Smallest clump, in full-resolution pixels. */
+    @JvmField var clumpMinAreaPx = 150.0
+    /** Clump area / area of its convex hull. */
+    @JvmField var clumpMinSolidity = 0.75
+    /** Long side / short side of the tightest box around a clump: a longer blob is tape, not balls. */
+    @JvmField var clumpMaxAspect = 3.0
     /** Morphological opening kernel (px) that removes specks; 0 turns it off. */
     @JvmField var openPx = 3
     /** Detect on an image shrunk by this factor (1 = full resolution). 2 is faster but halves the range. */

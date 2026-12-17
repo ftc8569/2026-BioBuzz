@@ -16,8 +16,12 @@ import org.firstinspires.ftc.vision.VisionPortal
 /**
  * Auto dog chase, running entirely on the robot. The global shutter webcam on the
  * Control Hub finds POLLEN and NECTAR (BallVisionProcessor), BallTracker follows each
- * ball in field coordinates using Pinpoint odometry, and ChaseDriver drives onto the
- * nearest one while a driver holds A. See docs/autodog.md.
+ * ball in field coordinates using Pinpoint odometry, BallMap remembers the balls, Selector
+ * picks one ball or one group of them for the chase mode, and ChaseDriver drives onto it
+ * while a driver holds A. Dpad left and right change the chase mode. See docs/autodog.md.
+ *
+ * Test stream: while a laptop is connected (python autodog_run.py watch), every tick and a
+ * few camera frames per second go to it, so a run can be reviewed and tuned from there.
  *
  * The robot must be still during init: RobotLocationSubsystem resets the Pinpoint IMU.
  */
@@ -52,6 +56,33 @@ class AutoDogChaseTeleOp : LinearOpMode() {
             null
         }
 
+        val intrinsics = tune.intrinsics()
+        val mount = tune.mount()
+        val stream: AutoDogStream? = if (!tune.streamEnabled) null else try {
+            AutoDogStream(tune.streamPort) { StreamJson.meta(intrinsics, mount, tune.camUpsideDown, AutoDogVision, tune) }
+        } catch (e: Exception) {
+            Log.e(TAG, "test stream could not listen on port ${tune.streamPort}", e)
+            null
+        }
+        var lastStreamedFrame = 0L
+        // Camera frames go out during init too, so the mount and the colors can be checked before START.
+        fun streamFrame() {
+            if (stream == null) return
+            processor.jpegQuality = tune.streamJpegQuality
+            processor.jpegEveryS = if (stream.connected && tune.streamFps > 0) 1.0 / tune.streamFps else 0.0
+            val frame = processor.latest ?: return
+            val jpeg = frame.jpeg ?: return
+            if (frame.seq != lastStreamedFrame) {
+                lastStreamedFrame = frame.seq
+                stream.sendFrame(frame.seq, jpeg)
+            }
+        }
+        fun streamState() = when {
+            stream == null -> "off"
+            stream.connected -> "laptop connected, port ${stream.port}, dropped ${stream.dropped}"
+            else -> "waiting for a laptop on port ${stream.port}"
+        }
+
         // Show the camera and what it detects during init, so the mount and the color
         // thresholds can be checked on the Driver Station camera stream before driving.
         while (opModeInInit()) {
@@ -62,21 +93,31 @@ class AutoDogChaseTeleOp : LinearOpMode() {
                 out.addData("Camera", "%s %.0f fps".format(portal.cameraState, portal.fps))
                 processor.latest?.let { out.addData("Sees", describe(it)) }
             }
+            out.addData("Test stream", streamState())
             out.update()
+            streamFrame()
             sleep(50)
         }
         if (isStopRequested) {
             portal?.close()
+            stream?.close()
             return
         }
 
         val cfg = TrackerConfig.biobuzz().apply { gateField = tune.gateField }
-        val tracker = BallTracker(tune.intrinsics(), tune.mount(), cfg)
+        val tracker = BallTracker(intrinsics, mount, cfg)
+        val ballMap = BallMap(tune.targeting())
+        val selector = Selector(ballMap.cfg, ChaseMode.of(tune.chaseMode))
+        val view = CameraView(intrinsics, mount, cfg.ballRadius, cfg.maxRange)
+        var balls: List<MapBall> = emptyList()
+        var dpadWasDown = false
+        var fps = 0.0
         var lastSeq = processor.latest?.seq ?: 0L
         var lastTickAt = Double.NEGATIVE_INFINITY
         var lastTick: TickResult? = null
         var lastFrame: FrameBalls? = null
         var lastLog = 0.0
+        var lastSent = 0L
         try {
             while (opModeIsActive()) {
                 val loc = location.getLocation()
@@ -88,25 +129,66 @@ class AutoDogChaseTeleOp : LinearOpMode() {
                 val frame = processor.latest
                 if (frame != null && frame.seq != lastSeq) {
                     lastSeq = frame.seq
+                    val before = lastFrame
+                    if (before != null && frame.t > before.t) fps = 0.9 * fps + 0.1 / (frame.t - before.t)
                     lastFrame = frame
-                    lastTick = tracker.tick(frame.t, frame.detections)
+                    val tick = tracker.tick(frame.t, frame.detections)
+                    lastTick = tick
                     // A frame the pose buffer cannot place is not evidence of where balls are.
-                    if (lastTick.pose != null) lastTickAt = now
+                    val seenFrom = tick.pose
+                    if (seenFrom != null) {
+                        lastTickAt = now
+                        val footprint = Gating.robotFootprint(cfg, seenFrom)
+                        balls = ballMap.update(
+                            frame.t,
+                            tracker.confirmedTracks().map {
+                                TrackState(it.id, it.x[0], it.x[1], it.x[2], it.x[3], tracker.colorOf(it.id))
+                            },
+                            { x, y -> view.sees(seenFrom, x, y, tune.viewRangeM) },
+                            { x, y -> Gating.pointInPolygon(x, y, footprint) },
+                        )
+                    }
                 }
-                // Camera stalled or unplugged: stop rather than chase a stale track.
-                val visionFresh = now - lastTickAt < tune.maxTargetAgeS
-                val target = if (visionFresh) tracker.target(now, TrackerPose(rx, ry, theta)) else null
 
-                driver.step(gamepad1, rx, ry, theta, target?.let { it.x to it.y })
+                // Dpad left and right step through the chase modes.
+                val dpad = gamepad1.dpad_left || gamepad1.dpad_right
+                if (dpad && !dpadWasDown) {
+                    val modes = ChaseMode.values()
+                    val step = if (gamepad1.dpad_right) 1 else modes.size - 1
+                    selector.mode = modes[(selector.mode.ordinal + step) % modes.size]
+                }
+                dpadWasDown = dpad
+
+                // Camera stalled or unplugged: stop rather than chase a stale map.
+                val visionFresh = now - lastTickAt < tune.maxTargetAgeS
+                val aim = if (visionFresh) selector.select(balls, rx, ry) else null
+
+                driver.step(gamepad1, rx, ry, theta, aim?.let { it.x to it.y })
+
+                val newFrame = frame != null && frame.seq != lastSent
+                if (stream != null && newFrame) {
+                    lastSent = frame!!.seq
+                    if (stream.connected) {
+                        stream.sendTick(StreamJson.tick(
+                            frame, TrackerPose(rx, ry, theta), lastTick, tracker, balls, aim, selector.mode,
+                            driver.mode, driver.power, fps))
+                    }
+                }
+                streamFrame()
 
                 val targetText = when {
                     portal == null -> "no camera"
                     !visionFresh -> "no fresh camera frame"
-                    target == null -> "no ball"
-                    else -> "#%d %s at %.2f, %.2f (%.2f m away)".format(
-                        target.trackId, target.color ?: '?', target.x, target.y, target.distance)
+                    aim == null -> "nothing to chase"
+                    aim.kind == "group" -> "group of %d at %.2f, %.2f (%.2f m away)".format(
+                        aim.count, aim.x, aim.y, aim.distance)
+                    else -> "ball #%d %s at %.2f, %.2f (%.2f m away)".format(
+                        aim.ballId, aim.color ?: '?', aim.x, aim.y, aim.distance)
                 }
                 out.addData("Mode", driver.mode)
+                out.addData("Chasing (dpad left/right)", selector.mode.label)
+                out.addData("Balls on the map", "%d (%d seen now)".format(balls.size, balls.count { it.live }))
+                out.addData("Test stream", streamState())
                 out.addData("Target", targetText)
                 out.addData("Tracks", "%d confirmed of %d".format(tracker.confirmedTracks().size, tracker.tracks.size))
                 if (portal == null) {
@@ -131,6 +213,7 @@ class AutoDogChaseTeleOp : LinearOpMode() {
         } finally {
             driver.stop()
             portal?.close()
+            stream?.close()
         }
     }
 

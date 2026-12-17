@@ -69,7 +69,44 @@ The speed caps start low (forward 0.35, turn 0.40).
 3. Init "Auto Dog Chase". During init the telemetry shows the camera state and how many
    yellow, red and blue balls it sees, and the Driver Station camera stream circles each
    detection. Check both before pressing START.
-4. Press START, then hold A.
+4. Press START, then hold A. Dpad left and right change what it chases (telemetry line
+   "Chasing"): `ball` (closest of any kind), `pollen`, `nectar`, `group` (closest group of
+   any balls), `pollen_group`, `nectar_group`. `AutoDogTuning.chaseMode` sets the mode at
+   START, and `nectarColors` ("RB", "R" or "B") limits NECTAR to one alliance.
+
+## What it chases (`Targeting.kt`)
+
+- **Ball map.** The tracker drops a ball a few frames after the camera loses it. `BallMap`
+  keeps each ball under its own id: hidden for a moment, it keeps its place, and it is the
+  same ball again when the tracker finds it. A ball outside the camera's view is kept for
+  `ballMemoryS` (4 s). A ball that should be in view and is not seen for `ballGoneS`
+  (1.5 s) is forgotten.
+- **Groups.** Balls within `groupLinkM` (0.30 m) of each other are a group. Beyond
+  `groupRangeM` (1.0 m) a group is chased at its center. Closer, the aim is the one ball of
+  the group nearest the robot.
+- **No jumping.** The aim changes only for something closer by `switchMarginM` (0.25 m).
+- **Piles.** Touching balls merge into one blob that is not round. For `AutoDogVision.clumpColors`
+  ("Y") the detector keeps such a blob as one detection at its center.
+
+`Targeting.kt` is a port of `python/autodog/targeting.py`. `TargetingGoldenTest` replays
+`src/test/resources/autodog/targeting_golden.txt` from the Python side.
+
+## Test stream to a laptop
+
+While "Auto Dog Chase" runs (init included), it listens on TCP port `AutoDogTuning.streamPort`
+(8569). With a laptop on the robot's Wi-Fi, in BioBuzzAutoDog `python/`:
+
+```
+python autodog_run.py watch              # shows the camera and the 2D field map, records runs/<time>-robot
+python -m autodog.review runs            # where the aim jumps, where the robot does not close on a ball
+python -m autodog.autotune runs          # color thresholds and camera mount from the recorded frames
+```
+
+Every tick is sent (pose, detections, tracks, balls on the map, aim, drive command), and
+`streamFps` (4) camera frames per second as JPEG. Sending never blocks the loop: messages
+are dropped when the Wi-Fi cannot keep up ("dropped" on the "Test stream" telemetry line).
+Set `streamEnabled` to false to turn it off. The format is in `AutoDogStream.kt` and must
+match `python/autodog/debugstream.py`.
 
 Telemetry goes to the Driver Station, to Panels at `http://192.168.43.1:8001`, and to logcat
 (`adb connect 192.168.43.1:5555; adb logcat -s AutoDog`).
@@ -82,8 +119,11 @@ frames, not the real camera.
 - **Mount.** Range comes from the camera's height and pitch, so a few degrees of pitch
   error moves a far ball a long way. Check it by placing a ball at a measured spot and
   comparing the "Target" telemetry with the tape measure.
-- **Color thresholds.** The HSV ranges in `AutoDogVision` are starting points. Tune them
-  live from Panels while watching the Driver Station camera stream, under the real lights.
+- **Color thresholds.** The values in `AutoDogVision` come from recordings of real balls
+  with this camera in indoor evening light (2026-12-02), plugged into a laptop. Under other
+  lights, record a run with the test stream and run `autodog.autotune` on it. The
+  `PeakVMin` values require a blob to have a bright side, which drops wood, floor tiles
+  and dark cloth of a ball's hue.
 - **Small balls.** The lens is wide, so a POLLEN 3 m away is only about 9 px across.
   `AutoDogVision.minAreaPx` (40) sets the smallest blob accepted. Raise it if specks get
   through; lower range is the cost.

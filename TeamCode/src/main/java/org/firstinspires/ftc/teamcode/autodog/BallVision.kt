@@ -7,15 +7,27 @@ import org.firstinspires.ftc.robotcore.internal.camera.calibration.CameraCalibra
 import org.firstinspires.ftc.vision.VisionProcessor
 import org.opencv.core.Core
 import org.opencv.core.Mat
+import org.opencv.core.MatOfByte
+import org.opencv.core.MatOfInt
 import org.opencv.core.MatOfPoint
 import org.opencv.core.MatOfPoint2f
 import org.opencv.core.Point
 import org.opencv.core.Scalar
 import org.opencv.core.Size
+import org.opencv.imgcodecs.Imgcodecs
 import org.opencv.imgproc.Imgproc
 
 /** A round colored blob in the camera image. u, v and radius are full-resolution pixels as the camera delivers them. */
-class Blob(val u: Double, val v: Double, val radius: Double, val color: Char, val fill: Double, val area: Double)
+class Blob(
+    val u: Double,
+    val v: Double,
+    val radius: Double,
+    val color: Char,
+    val fill: Double,
+    val area: Double,
+    /** Several touching balls seen as one blob. u, v is its center of area. */
+    val clump: Boolean = false,
+)
 
 /**
  * Finds POLLEN (yellow) and NECTAR (red, blue) as round HSV blobs. Port of
@@ -23,7 +35,9 @@ class Blob(val u: Double, val v: Double, val radius: Double, val color: Char, va
  * they can be tuned live from Panels.
  *
  * Field tape and walls are also red and blue, so a blob must be round: its area
- * against its minimum enclosing circle rejects long strips.
+ * against its minimum enclosing circle rejects long strips. A blob must also have a
+ * bright side (the PeakVMin values): a ball has a lit side even when half of it is in
+ * shadow, and wood, floor tiles and dark cloth of the same hue do not.
  */
 class BallDetector {
     private val small = Mat()
@@ -58,7 +72,7 @@ class BallDetector {
         fun range(hLo: Int, hHi: Int, sMin: Int, vMin: Int, out: Mat) = Core.inRange(
             hsv, Scalar(hLo.toDouble(), sMin.toDouble(), vMin.toDouble()), Scalar(hHi.toDouble(), 255.0, 255.0), out)
 
-        fun collect(color: Char) {
+        fun collect(color: Char, peakVMin: Int) {
             kernel?.let { Imgproc.morphologyEx(mask, mask, Imgproc.MORPH_OPEN, it) }
             val contours = ArrayList<MatOfPoint>()
             Imgproc.findContours(mask, contours, hierarchy, Imgproc.RETR_EXTERNAL, Imgproc.CHAIN_APPROX_SIMPLE)
@@ -69,13 +83,39 @@ class BallDetector {
                 if (area > minArea && area < maxArea) {
                     val points = MatOfPoint2f(*contour.toArray())
                     Imgproc.minEnclosingCircle(points, center, radius)
-                    points.release()
-                    val r = radius[0].toDouble()
+                    var u = center.x
+                    var w = center.y
+                    var r = radius[0].toDouble()
                     val fill = if (r > 0) area / (Math.PI * r * r) else 0.0
-                    if (fill >= v.minFill) {
+                    // Balls that touch merge into one blob that is not round. It is kept as one
+                    // detection at its center if it is big, solid and not a long strip (tape).
+                    val clump = fill < v.minFill
+                    var keep = !clump
+                    if (clump && v.clumpColors.contains(color) && area >= v.clumpMinAreaPx / (shrink * shrink)) {
+                        val box = Imgproc.minAreaRect(points).size
+                        val short = minOf(box.width, box.height)
+                        val long = maxOf(box.width, box.height)
+                        val hullIndex = MatOfInt()
+                        Imgproc.convexHull(contour, hullIndex)
+                        val all = contour.toArray()
+                        val hull = MatOfPoint(*hullIndex.toArray().map { all[it] }.toTypedArray())
+                        val hullArea = Imgproc.contourArea(hull)
+                        hullIndex.release()
+                        hull.release()
+                        if (short > 0 && long / short <= v.clumpMaxAspect && hullArea > 0 &&
+                            area / hullArea >= v.clumpMinSolidity) {
+                            val m = Imgproc.moments(contour)
+                            u = m.m10 / m.m00
+                            w = m.m01 / m.m00
+                            r = Math.sqrt(area / Math.PI)
+                            keep = true
+                        }
+                    }
+                    points.release()
+                    if (keep && (peakVMin <= 0 || peakV(contour) >= peakVMin)) {
                         found.add(Blob(
-                            FrameMath.fullResolution(center.x, shrink), FrameMath.fullResolution(center.y, shrink),
-                            r * shrink, color, fill, area * shrink * shrink))
+                            FrameMath.fullResolution(u, shrink), FrameMath.fullResolution(w, shrink),
+                            r * shrink, color, fill, area * shrink * shrink, clump))
                     }
                 }
                 contour.release()
@@ -83,15 +123,59 @@ class BallDetector {
         }
 
         range(v.yellowHMin, v.yellowHMax, v.yellowSMin, v.yellowVMin, mask)
-        collect(TrackerConfig.POLLEN)
+        collect(TrackerConfig.POLLEN, v.yellowPeakVMin)
         // red wraps around H = 0
         range(0, v.redHLowMax, v.redSMin, v.redVMin, mask)
         range(v.redHHighMin, 180, v.redSMin, v.redVMin, mask2)
         Core.bitwise_or(mask, mask2, mask)
-        collect(TrackerConfig.RED_NECTAR)
+        collect(TrackerConfig.RED_NECTAR, v.redPeakVMin)
         range(v.blueHMin, v.blueHMax, v.blueSMin, v.blueVMin, mask)
-        collect(TrackerConfig.BLUE_NECTAR)
+        collect(TrackerConfig.BLUE_NECTAR, v.bluePeakVMin)
         return found
+    }
+
+    private var hsvBytes = ByteArray(0)
+    private var maskBytes = ByteArray(0)
+    private val histogram = IntArray(256)
+
+    /**
+     * The 90th percentile of V over the mask pixels in the contour's bounding box, with
+     * the linear interpolation of numpy.percentile, as detect.py computes it.
+     */
+    private fun peakV(contour: MatOfPoint): Double {
+        val box = Imgproc.boundingRect(contour)
+        val n = box.width * box.height
+        if (hsvBytes.size < 3 * n) hsvBytes = ByteArray(3 * n)
+        if (maskBytes.size < n) maskBytes = ByteArray(n)
+        val hsvBox = hsv.submat(box)
+        val maskBox = mask.submat(box)
+        hsvBox.get(0, 0, hsvBytes)
+        maskBox.get(0, 0, maskBytes)
+        hsvBox.release()
+        maskBox.release()
+        histogram.fill(0)
+        var count = 0
+        for (i in 0 until n) {
+            if (maskBytes[i].toInt() != 0) {
+                histogram[hsvBytes[3 * i + 2].toInt() and 0xFF]++
+                count++
+            }
+        }
+        if (count == 0) return 0.0
+        val rank = 0.9 * (count - 1)
+        val lowIndex = rank.toInt()
+        var low = -1
+        var high = -1
+        var seen = 0
+        for (value in 0..255) {
+            seen += histogram[value]
+            if (low < 0 && seen > lowIndex) low = value
+            if (seen > lowIndex + 1 || (seen > lowIndex && lowIndex + 1 >= count)) {
+                high = value
+                break
+            }
+        }
+        return low + (rank - lowIndex) * (high - low)
     }
 }
 
@@ -107,6 +191,8 @@ class FrameBalls(
     /** Ball centers in the upright image, which is what the intrinsics describe. */
     val detections: List<PixelDetection>,
     val blobs: List<Blob>,
+    /** The camera frame as a JPEG, on the frames picked for the test stream; null on the others. */
+    val jpeg: ByteArray? = null,
 )
 
 /**
@@ -117,13 +203,32 @@ class FrameBalls(
 class BallVisionProcessor : VisionProcessor {
     private val detector = BallDetector()
     private var seq = 0L
-    private val paint = Paint().apply {
-        style = Paint.Style.STROKE
-        isAntiAlias = true
+    // Made on first use: only the Driver Station preview draws, and unit tests have no Paint.
+    private val paint by lazy {
+        Paint().apply {
+            style = Paint.Style.STROKE
+            isAntiAlias = true
+        }
     }
 
     @Volatile var latest: FrameBalls? = null
         private set
+
+    /** Seconds between the frames encoded as JPEG for the test stream; 0 encodes none. */
+    @Volatile var jpegEveryS = 0.0
+    @Volatile var jpegQuality = 80
+    private var lastJpegAt = 0L
+    private val bgr = Mat()
+    private val encoded = MatOfByte()
+
+    private fun jpegOf(frame: Mat, now: Long): ByteArray? {
+        val every = jpegEveryS
+        if (every <= 0.0 || (now - lastJpegAt) / 1e9 < every) return null
+        lastJpegAt = now
+        Imgproc.cvtColor(frame, bgr, if (frame.channels() == 4) Imgproc.COLOR_RGBA2BGR else Imgproc.COLOR_RGB2BGR)
+        Imgcodecs.imencode(".jpg", bgr, encoded, MatOfInt(Imgcodecs.IMWRITE_JPEG_QUALITY, jpegQuality.coerceIn(10, 100)))
+        return encoded.toArray()
+    }
     @Volatile var width = 0
         private set
     @Volatile var height = 0
@@ -150,8 +255,10 @@ class BallVisionProcessor : VisionProcessor {
             }
         }
         val end = System.nanoTime()
+        // Encoded after the timing, so that the stream does not change the latency it reports.
         val balls = FrameBalls(
-            ++seq, time.t, time.stampUsed, end / 1e9 - time.t, (end - start) / 1e6, detections, blobs)
+            ++seq, time.t, time.stampUsed, end / 1e9 - time.t, (end - start) / 1e6, detections, blobs,
+            jpegOf(frame, end))
         latest = balls
         return balls
     }
