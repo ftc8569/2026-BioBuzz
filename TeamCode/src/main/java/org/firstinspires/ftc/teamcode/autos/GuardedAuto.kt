@@ -36,6 +36,9 @@ abstract class GuardedAuto : OpMode() {
     protected abstract fun startAuto()
     protected abstract fun updateAuto()
 
+    /** Closes what a subclass opened besides the follower, intake and shooter. Runs after the motors are stopped. */
+    protected open fun releaseAuto() {}
+
     protected val routineRunning: Boolean get() = routine != null
 
     // Each iterative auto owns a single root. Keep callbacks inside the guarded OpMode phases.
@@ -145,6 +148,7 @@ abstract class GuardedAuto : OpMode() {
         cleanup = stopMotors(cleanup, *driveMotorNames)
         if (intakeSetupAttempted && intake == null) cleanup = stopMotors(cleanup, "intake1", "intake2")
         if (shooterSetupAttempted && shooter == null) cleanup = stopMotors(cleanup, "shooter1", "shooter2")
+        cleanup = attemptCleanup(cleanup, ::releaseAuto)
         cleanup = attemptCleanup(cleanup, hubs::restore)
         released = cleanup == null
         return when {

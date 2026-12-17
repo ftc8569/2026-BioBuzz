@@ -1,12 +1,10 @@
 package org.firstinspires.ftc.teamcode.autodog
 
 import android.util.Log
-import android.util.Size
 import com.bylazar.telemetry.JoinedTelemetry
 import com.bylazar.telemetry.PanelsTelemetry
 import com.qualcomm.robotcore.eventloop.opmode.LinearOpMode
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp
-import org.firstinspires.ftc.robotcore.external.hardware.camera.WebcamName
 import org.firstinspires.ftc.teamcode.subsystems.DriveSubsystem
 import org.firstinspires.ftc.teamcode.subsystems.IntakeSubsystem
 import org.firstinspires.ftc.robotcore.external.hardware.camera.controls.ExposureControl
@@ -38,22 +36,9 @@ class AutoDogChaseTeleOp : LinearOpMode() {
         val tune = AutoDogTuning
         odometry.setStart(tune.startXInches, tune.startYInches, Math.toRadians(tune.startHeadingDeg))
 
-        val processor = BallVisionProcessor()
-        var cameraError: String? = null
-        val portal: VisionPortal? = try {
-            VisionPortal.Builder()
-                .setCamera(hardwareMap.get(WebcamName::class.java, CAMERA_NAME))
-                .setCameraResolution(Size(tune.camWidthPx, tune.camHeightPx))
-                // MJPEG: uncompressed YUY2 cannot carry 1280x720 at a useful frame rate over USB 2.
-                .setStreamFormat(VisionPortal.StreamFormat.MJPEG)
-                .enableLiveView(false)
-                .addProcessor(processor)
-                .build()
-        } catch (e: Exception) {
-            cameraError = e.message ?: e.javaClass.simpleName
-            Log.e(TAG, "camera '$CAMERA_NAME' failed to open", e)
-            null
-        }
+        val camera = AutoDogCamera(hardwareMap)
+        val processor = camera.processor
+        val portal = camera.portal
 
         val intrinsics = tune.intrinsics()
         val mount = tune.mount()
@@ -84,40 +69,28 @@ class AutoDogChaseTeleOp : LinearOpMode() {
 
         // Show the camera and what it detects during init, so the mount and the color
         // thresholds can be checked on the Driver Station camera stream before driving.
-        val cameraLock = cameraLockFor(portal)
+        val cameraLock = camera.lock
         while (opModeInInit()) {
             cameraLock.update(System.nanoTime() / 1e9)
             out.addLine("Auto Dog (on-robot tracker)")
             out.addData("Camera lock", cameraLock.status)
-            if (portal == null) {
-                out.addData("Camera", "'$CAMERA_NAME' NOT OPENED: $cameraError")
-            } else {
-                out.addData("Camera", "%s %.0f fps".format(portal.cameraState, portal.fps))
-                processor.latest?.let { out.addData("Sees", describe(it)) }
-            }
+            out.addData("Camera", camera.status)
+            if (portal != null) processor.latest?.let { out.addData("Sees", describe(it)) }
             out.addData("Test stream", streamState())
             out.update()
             streamFrame()
             sleep(50)
         }
         if (isStopRequested) {
-            portal?.close()
+            camera.close()
             stream?.close()
             return
         }
 
-        val cfg = TrackerConfig.biobuzz().apply { gateField = tune.gateField }
-        val tracker = BallTracker(intrinsics, mount, cfg)
-        val ballMap = BallMap(tune.targeting(cfg.fieldWidth))
-        val selector = Selector(ballMap.cfg, ChaseMode.of(tune.chaseMode))
-        val view = CameraView(intrinsics, mount, cfg.ballRadius, cfg.maxRange)
-        var balls: List<MapBall> = emptyList()
-        var dpadWasDown = false
-        var fps = 0.0
-        var lastSeq = processor.latest?.seq ?: 0L
-        var lastTickAt = Double.NEGATIVE_INFINITY
-        var lastTick: TickResult? = null
-        var lastFrame: FrameBalls? = null
+        // The mount, the field gate and the chase mode are read here, when START is pressed.
+        val dog = AutoDogPipeline.fromTuning({ processor.latest }, startAfterSeq = processor.latest?.seq ?: 0L)
+        val tracker = dog.tracker
+        val selector = dog.selector
         var lastLog = 0.0
         var lastSent = 0L
         try {
@@ -127,44 +100,15 @@ class AutoDogChaseTeleOp : LinearOpMode() {
                 cameraLock.update(now) // in case START came before the camera had settled
                 val (rx, ry) = FieldFrame.inchesToTracker(loc.x(), loc.y())
                 val theta = loc.heading()
-                tracker.poses.add(now, rx, ry, theta)
 
+                dog.stepMode(gamepad1.dpad_left || gamepad1.dpad_right, gamepad1.dpad_right)
+                val aim = dog.update(now, rx, ry, theta)
                 val frame = processor.latest
-                if (frame != null && frame.seq != lastSeq) {
-                    lastSeq = frame.seq
-                    val before = lastFrame
-                    if (before != null && frame.t > before.t) fps = 0.9 * fps + 0.1 / (frame.t - before.t)
-                    lastFrame = frame
-                    val tick = tracker.tick(frame.t, frame.detections)
-                    lastTick = tick
-                    // A frame the pose buffer cannot place is not evidence of where balls are.
-                    val seenFrom = tick.pose
-                    if (seenFrom != null) {
-                        lastTickAt = now
-                        val footprint = Gating.robotFootprint(cfg, seenFrom)
-                        balls = ballMap.update(
-                            frame.t,
-                            tracker.confirmedTracks().map {
-                                TrackState(it.id, it.x[0], it.x[1], it.x[2], it.x[3], tracker.colorOf(it.id))
-                            },
-                            { x, y -> view.sees(seenFrom, x, y, tune.viewRangeM) },
-                            { x, y -> Gating.pointInPolygon(x, y, footprint) },
-                        )
-                    }
-                }
-
-                // Dpad left and right step through the chase modes.
-                val dpad = gamepad1.dpad_left || gamepad1.dpad_right
-                if (dpad && !dpadWasDown) {
-                    val modes = ChaseMode.values()
-                    val step = if (gamepad1.dpad_right) 1 else modes.size - 1
-                    selector.mode = modes[(selector.mode.ordinal + step) % modes.size]
-                }
-                dpadWasDown = dpad
-
-                // Camera stalled or unplugged: stop rather than chase a stale map.
-                val visionFresh = now - lastTickAt < tune.maxTargetAgeS
-                val aim = if (visionFresh) selector.select(balls, rx, ry) else null
+                val balls = dog.balls
+                val lastTick = dog.lastTick
+                val lastFrame = dog.lastFrame
+                val fps = dog.fps
+                val visionFresh = dog.visionFresh
 
                 driver.step(gamepad1, rx, ry, theta, aim?.let { it.x to it.y })
 
@@ -194,11 +138,7 @@ class AutoDogChaseTeleOp : LinearOpMode() {
                 out.addData("Test stream", streamState())
                 out.addData("Target", targetText)
                 out.addData("Tracks", "%d confirmed of %d".format(tracker.confirmedTracks().size, tracker.tracks.size))
-                if (portal == null) {
-                    out.addData("Camera", "'$CAMERA_NAME' NOT OPENED: $cameraError")
-                } else {
-                    out.addData("Camera", "%s %.0f fps".format(portal.cameraState, portal.fps))
-                }
+                out.addData("Camera", camera.status)
                 lastFrame?.let { out.addData("Frame", describe(it)) }
                 out.addData("Pose (tracker m)", "%.2f, %.2f, %.0f deg".format(rx, ry, Math.toDegrees(theta)))
                 val p = driver.power
@@ -219,7 +159,7 @@ class AutoDogChaseTeleOp : LinearOpMode() {
                 driver.stop()
             } finally {
                 try {
-                    portal?.close()
+                    camera.close()
                 } finally {
                     stream?.close()
                 }
