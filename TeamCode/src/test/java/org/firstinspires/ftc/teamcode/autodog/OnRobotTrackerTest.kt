@@ -35,6 +35,27 @@ class OnRobotTrackerTest {
     }
 
     @Test
+    fun `a close ball stays one track when its radius is known`() {
+        // The center of a blob 66 px in radius moves about 2.5 px between frames (laptop run
+        // 20261217-122056). With the 1.5 px meant for small blobs, its sightings fail the gate.
+        val cfg = TrackerConfig.biobuzz().apply { gateField = false }
+        val level = CameraMount(x = 0.15, y = 0.0, z = 0.28, pitchRad = Math.toRadians(28.0))
+        fun tracks(radius: Double): Int {
+            val rng = java.util.Random(3)
+            val tracker = BallTracker(intrinsics, level, cfg)
+            val ids = HashSet<Int>()
+            for (i in 0 until 900) {
+                val det = PixelDetection(470.0 + 2.5 * rng.nextGaussian(), 273.0 + 2.5 * rng.nextGaussian(), 'Y', radius)
+                tracker.tick(i / 88.0, listOf(det), TrackerPose(0.3, 1.83, 0.0))
+                tracker.confirmedTracks().forEach { ids.add(it.id) }
+            }
+            return ids.size
+        }
+        assertEquals(1, tracks(66.0))
+        assertTrue("without the radius the gate is too tight for this ball", tracks(0.0) > 1)
+    }
+
+    @Test
     fun `a ball straight ahead on the floor lands below the image center`() {
         // Camera pitched down 28 degrees at 0.28 m: the optical axis meets the floor about
         // 0.53 m ahead, so a ball 1.5 m ahead is above center and one 0.3 m ahead below.

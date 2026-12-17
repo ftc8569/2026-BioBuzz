@@ -76,6 +76,12 @@ class TrackerConfig {
     // Projection and measurement noise
     var maxRange = 4.0
     var pixelSigma = 1.5
+    /**
+     * The pixel sigma is at least this share of the blob's radius in pixels: the center of a
+     * close ball (40 to 100 px in radius) moves 1.8 to 2.5 px from frame to frame, and with
+     * 1.5 px one still ball became several tracks. Nothing changes under 37 px of radius.
+     */
+    var pixelSigmaPerRadius = 0.04
     var jacobianStepPx = 0.5
     var poseSigmaXy = 0.005
     var poseSigmaTheta = Math.toRadians(0.3)

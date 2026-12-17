@@ -8,7 +8,8 @@ import kotlin.math.min
 import kotlin.math.sin
 
 /** One ball seen in a frame: its pixel center and color ('Y', 'R', 'B', or null). */
-data class PixelDetection(val u: Double, val v: Double, val color: Char? = null)
+/** [radius] is the blob's, in pixels; 0 when the detector does not say. */
+data class PixelDetection(val u: Double, val v: Double, val color: Char? = null, val radius: Double = 0.0)
 
 /** Robot pose in the tracker field frame. */
 data class TrackerPose(val x: Double, val y: Double, val theta: Double)
@@ -213,8 +214,10 @@ class BallTracker(
         for (det in detections) {
             val projector = projectorFor(det.color)
             projector.setPose(pose.x, pose.y, pose.theta)
+            // The center of a big blob moves more from frame to frame than that of a small one.
+            val sigma = maxOf(cfg.pixelSigma, cfg.pixelSigmaPerRadius * det.radius)
             val proj = projector.project(
-                det.u, det.v, cfg.pixelSigma, cfg.jacobianStepPx, cfg.poseSigmaXy, cfg.poseSigmaTheta)
+                det.u, det.v, sigma, cfg.jacobianStepPx, cfg.poseSigmaXy, cfg.poseSigmaTheta)
             if (proj == null) {
                 result.rejected[Rejection.PROJECTION.ordinal]++
                 continue

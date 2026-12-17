@@ -254,9 +254,9 @@ class BallVisionProcessor : VisionProcessor {
         val detections = blobs.map {
             if (upsideDown) {
                 val (u, v) = FrameMath.rotated180(it.u, it.v, w, h)
-                PixelDetection(u, v, it.color)
+                PixelDetection(u, v, it.color, it.radius)
             } else {
-                PixelDetection(it.u, it.v, it.color)
+                PixelDetection(it.u, it.v, it.color, it.radius)
             }
         }
         val end = System.nanoTime()
