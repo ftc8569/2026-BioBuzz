@@ -1,0 +1,26 @@
+{
+  "cameraQuat": {
+    "w": 0.0,
+    "x": 0.0,
+    "y": 0.0,
+    "z": 0.0
+  },
+  "cid": 5647,
+  "cpu": 35.733158111572266,
+  "finalYaw": 0.0,
+  "finalimu": [],
+  "fps": 8.425179481506348,
+  "hailoCount": 1,
+  "hailoPower": 3.75,
+  "hailoTemp": 74.0,
+  "hwType": 7,
+  "ignoreNT": 1,
+  "interfaceNeedsRefresh": 0,
+  "name": "limelight",
+  "pipeImgCount": 1,
+  "pipelineIndex": 8,
+  "pipelineType": "pipe_python",
+  "ram": 84.22759246826172,
+  "snapshotMode": 0,
+  "temp": 42.84199905395508
+}

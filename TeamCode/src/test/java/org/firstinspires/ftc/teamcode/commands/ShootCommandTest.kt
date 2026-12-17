@@ -1,11 +1,10 @@
 package org.firstinspires.ftc.teamcode.commands
 
-import com.pedropathing.ivy.behaviors.EndCondition
 import com.pedropathing.follower.Follower
 import com.pedropathing.math.Pose
-import org.firstinspires.ftc.teamcode.Subsytem.IntakeSubsystem
-import org.firstinspires.ftc.teamcode.Subsytem.ShooterSubsystem
-import org.firstinspires.ftc.teamcode.Subsytem.ShooterSubsystem.ControlMode
+import org.firstinspires.ftc.teamcode.subsystems.IntakeSubsystem
+import org.firstinspires.ftc.teamcode.subsystems.ShooterSubsystem
+import org.firstinspires.ftc.teamcode.subsystems.ShooterSubsystem.ControlMode
 import org.junit.Assert.*
 import org.junit.Test
 import org.mockito.ArgumentMatchers.anyDouble
@@ -25,9 +24,10 @@ class ShootCommandTest {
             `when`(shooter.feedReady).thenAnswer { ready }
             `when`(shooter.blockerOpen).thenAnswer { ready }
             doAnswer { power = it.getArgument(0); null }.`when`(intake).setPower(anyDouble())
+            doAnswer { power = 0.0; null }.`when`(intake).forceStop()
             command.start()
         }
-        fun step(ms: Long) { now = ms * 1_000_000; command.execute() }
+        fun step(ms: Long) { now = ms * 1_000_000; command.update() }
     }
 
     @Test fun `waits for speed and blocker then transfers for exactly one second`() {
@@ -35,7 +35,7 @@ class ShootCommandTest {
         verify(rig.follower).hold(rig.follower.pose())
         rig.step(5000)
         assertEquals(0.0, rig.power, 0.0)
-        assertFalse(rig.command.done())
+        assertFalse(rig.command.isDone)
         verify(rig.shooter).updateShot(0.72, ControlMode.VELOCITY_LQR)
         rig.ready = true
         rig.step(6000)
@@ -45,13 +45,13 @@ class ShootCommandTest {
         assertEquals(1.0, rig.power, 0.0)
         rig.step(7199)
         assertEquals(1.0, rig.power, 0.0)
-        assertFalse(rig.command.done())
+        assertFalse(rig.command.isDone)
         rig.step(7200)
-        assertTrue(rig.command.done())
-        rig.command.end(EndCondition.NATURALLY)
+        assertTrue(rig.command.isDone)
         assertEquals(0.0, rig.power, 0.0)
-        verify(rig.shooter, atLeastOnce()).setFlywheelPower(0.0)
-        verify(rig.shooter, atLeastOnce()).setManualBlockerOpen(false)
+        rig.command.stop(interrupted = false)
+        assertEquals(0.0, rig.power, 0.0)
+        verify(rig.shooter, times(2)).forceStop()
     }
 
     @Test fun `cancel stops transfer and command can be reused with fresh timers`() {
@@ -60,16 +60,26 @@ class ShootCommandTest {
         rig.step(0)
         rig.step(200)
         assertEquals(1.0, rig.power, 0.0)
-        rig.command.end(EndCondition.INTERRUPTED)
+        rig.command.stop(interrupted = true)
         assertEquals(0.0, rig.power, 0.0)
-        verify(rig.shooter, atLeastOnce()).setFlywheelPower(0.0)
+        verify(rig.shooter, times(2)).forceStop()
         rig.command.start()
         rig.step(200)
         assertEquals(0.0, rig.power, 0.0)
-        assertFalse(rig.command.done())
+        assertFalse(rig.command.isDone)
         rig.step(400)
         assertEquals(1.0, rig.power, 0.0)
-        assertFalse(rig.command.done())
+        assertFalse(rig.command.isDone)
+    }
+
+    @Test fun `a failed spin-up ends the command without transferring`() {
+        val rig = Rig()
+        rig.step(6999)
+        assertFalse(rig.command.isDone)
+        rig.step(7000)
+        assertTrue(rig.command.isDone)
+        verify(rig.intake, never()).setPower(1.0)
+        assertEquals(0.0, rig.power, 0.0)
     }
     @Test fun `readiness loss stops transfer and restarts its timing after recovery`() {
         val rig = Rig()
@@ -77,7 +87,7 @@ class ShootCommandTest {
         rig.step(0)
         rig.step(200)
         rig.step(800)
-        assertFalse(rig.command.done())
+        assertFalse(rig.command.isDone)
         rig.ready = false
         rig.step(900)
         assertEquals(0.0, rig.power, 0.0)
@@ -85,8 +95,8 @@ class ShootCommandTest {
         rig.step(1000)
         rig.step(1200)
         rig.step(2199)
-        assertFalse(rig.command.done())
+        assertFalse(rig.command.isDone)
         rig.step(2200)
-        assertTrue(rig.command.done())
+        assertTrue(rig.command.isDone)
     }
 }

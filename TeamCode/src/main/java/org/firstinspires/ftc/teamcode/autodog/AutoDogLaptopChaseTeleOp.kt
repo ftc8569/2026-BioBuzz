@@ -6,10 +6,8 @@ import com.bylazar.telemetry.PanelsTelemetry
 import com.qualcomm.hardware.limelightvision.Limelight3A
 import com.qualcomm.robotcore.eventloop.opmode.LinearOpMode
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp
-import org.firstinspires.ftc.teamcode.Subsytem.DriveSubsystem
-import org.firstinspires.ftc.teamcode.Subsytem.FieldLocation
-import org.firstinspires.ftc.teamcode.Subsytem.IntakeSubsystem
-import org.firstinspires.ftc.teamcode.Subsytem.RobotLocationSubsystem
+import org.firstinspires.ftc.teamcode.subsystems.DriveSubsystem
+import org.firstinspires.ftc.teamcode.subsystems.IntakeSubsystem
 
 /**
  * Auto dog chase with the tracker on a laptop: a debugging setup, not for matches.
@@ -18,7 +16,7 @@ import org.firstinspires.ftc.teamcode.Subsytem.RobotLocationSubsystem
  * drives onto the target it sends back. "Auto Dog Chase" is the on-robot version.
  *
  * Controls are ChaseDriver's. The robot must be still during init:
- * RobotLocationSubsystem resets the Pinpoint IMU.
+ * the Pinpoint localizer is set up then.
  */
 @TeleOp(name = "Auto Dog Chase (laptop tracker)", group = "Test")
 class AutoDogLaptopChaseTeleOp : LinearOpMode() {
@@ -27,7 +25,7 @@ class AutoDogLaptopChaseTeleOp : LinearOpMode() {
         val out = JoinedTelemetry(telemetry, PanelsTelemetry.ftcTelemetry)
         val drive = DriveSubsystem(hardwareMap)
         val intake = IntakeSubsystem(hardwareMap)
-        val location = RobotLocationSubsystem(hardwareMap)
+        val odometry = ChaseOdometry(hardwareMap)
         val driver = ChaseDriver(drive, intake)
         val limelight = try {
             hardwareMap.get(Limelight3A::class.java, "limelight")
@@ -35,9 +33,7 @@ class AutoDogLaptopChaseTeleOp : LinearOpMode() {
             null
         }
         val tune = AutoDogTuning
-        location.setStartingLocation(
-            FieldLocation(tune.startXInches, tune.startYInches, Math.toRadians(tune.startHeadingDeg))
-        )
+        odometry.setStart(tune.startXInches, tune.startYInches, Math.toRadians(tune.startHeadingDeg))
         // null host: learn the laptop's address from its first clock-sync ping
         val link = AutoDogLink(piHost = null)
 
@@ -57,10 +53,10 @@ class AutoDogLaptopChaseTeleOp : LinearOpMode() {
         var lastLog = 0.0
         try {
             while (opModeIsActive()) {
-                val loc = location.getLocation()
+                val loc = odometry.read()
                 val now = link.clock()
-                val (rx, ry) = FieldFrame.inchesToTracker(loc.xInches, loc.yInches)
-                val theta = loc.headingRadians
+                val (rx, ry) = FieldFrame.inchesToTracker(loc.x(), loc.y())
+                val theta = loc.heading()
                 link.sendPose(rx, ry, theta, now)
 
                 val target = link.latestTarget
@@ -93,9 +89,15 @@ class AutoDogLaptopChaseTeleOp : LinearOpMode() {
                 }
             }
         } finally {
-            driver.stop()
-            limelight?.stop()
-            link.close()
+            try {
+                driver.stop()
+            } finally {
+                try {
+                    limelight?.stop()
+                } finally {
+                    link.close()
+                }
+            }
         }
     }
 

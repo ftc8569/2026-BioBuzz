@@ -37,8 +37,8 @@ public class PinpointTuner extends Procedure {
             customPodScalar = OptionalDouble.of(runOpMode(new PinpointCustomPodScalar(distance.get(), pinpointName.get())));
         }
 
-        boolean forwardPodReversed = runOpMode(new PinpointForwardDirection(pinpointName.get(), podType.get(), customPodScalar));
-        boolean strafePodReversed = runOpMode(new PinpointStrafeDirection(pinpointName.get(), podType.get(), customPodScalar));
+        boolean forwardPodReversed = runOpMode(new PinpointDirection(PinpointDirection.Axis.FORWARD, pinpointName.get(), podType.get(), customPodScalar));
+        boolean strafePodReversed = runOpMode(new PinpointDirection(PinpointDirection.Axis.STRAFE, pinpointName.get(), podType.get(), customPodScalar));
 
         List<Double> offsets = runOpMode(new PinpointOffsets(pinpointName.get(), podType.get(), customPodScalar, forwardPodReversed, strafePodReversed));
 
@@ -106,16 +106,31 @@ class PinpointCustomPodScalar extends TuningOpMode<Double> {
     }
 }
 
-class PinpointForwardDirection extends TuningOpMode<Boolean> {
-    String name;
-    PinpointTuner.PodType podType;
-    OptionalDouble customPodScalar;
+class PinpointDirection extends TuningOpMode<Boolean> {
+    enum Axis {
+        FORWARD("Forward", "forward"),
+        STRAFE("Strafe", "to the left");
 
-    public PinpointForwardDirection(String name, PinpointTuner.PodType podType, OptionalDouble customPodScalar) {
-        super("Forward Direction Identification",
-                "Determines if your forward pod needs to be reversed. \n"
-                        + "Push your robot forward and then stop the Opmode",
+        private final String label;
+        private final String pushDirection;
+
+        Axis(String label, String pushDirection) {
+            this.label = label;
+            this.pushDirection = pushDirection;
+        }
+    }
+
+    private final Axis axis;
+    private final String name;
+    private final PinpointTuner.PodType podType;
+    private final OptionalDouble customPodScalar;
+
+    PinpointDirection(Axis axis, String name, PinpointTuner.PodType podType, OptionalDouble customPodScalar) {
+        super(axis.label + " Direction Identification",
+                "Determines if your " + axis.label.toLowerCase(java.util.Locale.ROOT) + " pod needs to be reversed. \n"
+                        + "Push your robot " + axis.pushDirection + " and then stop the Opmode",
                 true);
+        this.axis = axis;
         this.name = name;
         this.podType = podType;
         this.customPodScalar = customPodScalar;
@@ -143,67 +158,17 @@ class PinpointForwardDirection extends TuningOpMode<Boolean> {
         localizer.setPose(Pose.zero());
         localizer.update();
 
-        // Keep the last reading taken before Stop. After Stop the Pinpoint reports a reset
-        // pose (x = 0), so reading it afterwards always returns false (not reversed).
-        double x = 0;
+        // Keep the last reading taken before Stop. The Pinpoint can report a reset pose after Stop.
+        double displacement = 0;
         while (!isStopRequested()) {
             localizer.update();
             if (!isStopRequested()) {
-                x = localizer.pose().x();
+                Pose pose = localizer.pose();
+                displacement = axis == Axis.FORWARD ? pose.x() : pose.y();
             }
         }
 
-        return x < 0;
-    }
-}
-
-class PinpointStrafeDirection extends TuningOpMode<Boolean> {
-    String name;
-    PinpointTuner.PodType podType;
-    OptionalDouble customPodScalar;
-
-    public PinpointStrafeDirection(String name, PinpointTuner.PodType podType, OptionalDouble customPodScalar) {
-        super("Strafe Direction Identification",
-                "Determines if your strafe pod needs to be reversed. \n"
-                        + "Push your robot to the left and then stop the Opmode",
-                true);
-        this.name = name;
-        this.podType = podType;
-        this.customPodScalar = customPodScalar;
-    }
-
-    @Override
-    protected Boolean runTuningOpMode() throws InterruptedException {
-        PinpointConfig config = new PinpointConfig(c -> {
-            c.name.set(name);
-            c.xPodDirection.set(GoBildaPinpointDriver.EncoderDirection.FORWARD);
-            c.yPodDirection.set(GoBildaPinpointDriver.EncoderDirection.FORWARD);
-            c.xPodOffset.set(0.0);
-            c.yPodOffset.set(0.0);
-            if (customPodScalar.isPresent()) {
-                c.encoderResolutionUnit.set(DistanceUnit.INCH);
-                c.ticksPerUnit.set(OptionalDouble.of(customPodScalar.getAsDouble()));
-            } else {
-                c.podType.set(podType == PinpointTuner.PodType.SWING_ARM ? GoBildaPinpointDriver.GoBildaOdometryPods.goBILDA_SWINGARM_POD : GoBildaPinpointDriver.GoBildaOdometryPods.goBILDA_4_BAR_POD);
-            }
-        });
-        PinpointLocalizer localizer = new PinpointLocalizer(hardwareMap, config);
-        localizer.setPose(new Pose(0, 0));
-        Thread.sleep(1000);
-        waitForStart();
-        localizer.setPose(Pose.zero());
-        localizer.update();
-        // Keep the last reading taken before Stop. After Stop the Pinpoint reports a reset
-        // pose (y = 0), so reading it afterwards always returns false (not reversed).
-        double y = 0;
-        while (!isStopRequested()) {
-            localizer.update();
-            if (!isStopRequested()) {
-                y = localizer.pose().y();
-            }
-        }
-
-        return y < 0;
+        return displacement < 0;
     }
 }
 

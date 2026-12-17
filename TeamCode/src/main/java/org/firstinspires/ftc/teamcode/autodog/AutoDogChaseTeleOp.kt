@@ -7,10 +7,8 @@ import com.bylazar.telemetry.PanelsTelemetry
 import com.qualcomm.robotcore.eventloop.opmode.LinearOpMode
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp
 import org.firstinspires.ftc.robotcore.external.hardware.camera.WebcamName
-import org.firstinspires.ftc.teamcode.Subsytem.DriveSubsystem
-import org.firstinspires.ftc.teamcode.Subsytem.FieldLocation
-import org.firstinspires.ftc.teamcode.Subsytem.IntakeSubsystem
-import org.firstinspires.ftc.teamcode.Subsytem.RobotLocationSubsystem
+import org.firstinspires.ftc.teamcode.subsystems.DriveSubsystem
+import org.firstinspires.ftc.teamcode.subsystems.IntakeSubsystem
 import org.firstinspires.ftc.vision.VisionPortal
 
 /**
@@ -23,7 +21,7 @@ import org.firstinspires.ftc.vision.VisionPortal
  * Test stream: while a laptop is connected (python autodog_run.py watch), every tick and a
  * few camera frames per second go to it, so a run can be reviewed and tuned from there.
  *
- * The robot must be still during init: RobotLocationSubsystem resets the Pinpoint IMU.
+ * The robot must be still during init: the Pinpoint localizer is set up then.
  */
 @TeleOp(name = "Auto Dog Chase", group = "Test")
 class AutoDogChaseTeleOp : LinearOpMode() {
@@ -32,12 +30,10 @@ class AutoDogChaseTeleOp : LinearOpMode() {
         val out = JoinedTelemetry(telemetry, PanelsTelemetry.ftcTelemetry)
         val drive = DriveSubsystem(hardwareMap)
         val intake = IntakeSubsystem(hardwareMap)
-        val location = RobotLocationSubsystem(hardwareMap)
+        val odometry = ChaseOdometry(hardwareMap)
         val driver = ChaseDriver(drive, intake)
         val tune = AutoDogTuning
-        location.setStartingLocation(
-            FieldLocation(tune.startXInches, tune.startYInches, Math.toRadians(tune.startHeadingDeg))
-        )
+        odometry.setStart(tune.startXInches, tune.startYInches, Math.toRadians(tune.startHeadingDeg))
 
         val processor = BallVisionProcessor()
         var cameraError: String? = null
@@ -120,10 +116,10 @@ class AutoDogChaseTeleOp : LinearOpMode() {
         var lastSent = 0L
         try {
             while (opModeIsActive()) {
-                val loc = location.getLocation()
+                val loc = odometry.read()
                 val now = System.nanoTime() / 1e9
-                val (rx, ry) = FieldFrame.inchesToTracker(loc.xInches, loc.yInches)
-                val theta = loc.headingRadians
+                val (rx, ry) = FieldFrame.inchesToTracker(loc.x(), loc.y())
+                val theta = loc.heading()
                 tracker.poses.add(now, rx, ry, theta)
 
                 val frame = processor.latest
@@ -211,9 +207,16 @@ class AutoDogChaseTeleOp : LinearOpMode() {
                 }
             }
         } finally {
-            driver.stop()
-            portal?.close()
-            stream?.close()
+            // The motors stop first, and a camera or socket that fails to close cannot skip that.
+            try {
+                driver.stop()
+            } finally {
+                try {
+                    portal?.close()
+                } finally {
+                    stream?.close()
+                }
+            }
         }
     }
 

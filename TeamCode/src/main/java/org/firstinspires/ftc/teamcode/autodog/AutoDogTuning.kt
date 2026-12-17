@@ -2,8 +2,9 @@ package org.firstinspires.ftc.teamcode.autodog
 
 import com.bylazar.configurables.annotations.Configurable
 import com.qualcomm.robotcore.hardware.Gamepad
-import org.firstinspires.ftc.teamcode.Subsytem.DriveSubsystem
-import org.firstinspires.ftc.teamcode.Subsytem.IntakeSubsystem
+import org.firstinspires.ftc.teamcode.hardware.attemptCleanup
+import org.firstinspires.ftc.teamcode.subsystems.DriveSubsystem
+import org.firstinspires.ftc.teamcode.subsystems.IntakeSubsystem
 
 /** ChaseController uses +left and +CCW; DriveSubsystem.drive uses +strafe right and +turn CW. */
 fun DriveSubsystem.driveChase(p: DrivePower) = drive(p.forward, -p.left, -p.turn)
@@ -197,8 +198,9 @@ class ChaseDriver(private val drive: DriveSubsystem, private val intake: IntakeS
         }
     }
 
+    /** Writes zero to every motor even if one write throws, like the team TeleOp's safe stop. */
     fun stop() {
-        drive.stop()
-        intake.setPower(0.0)
+        val failure = attemptCleanup(attemptCleanup(null) { drive.forceStop() }) { intake.forceStop() }
+        failure?.let { throw it }
     }
 }

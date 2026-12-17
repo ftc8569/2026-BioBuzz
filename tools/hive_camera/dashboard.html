@@ -1,0 +1,278 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Limelight HIVE Dashboard</title>
+  <style>
+    :root { color-scheme: dark; --bg:#10151d; --panel:#19212d; --line:#3c4b60; --text:#eef4ff; --muted:#aab7cb; --blue:#55aaff; --red:#ff6969; --green:#75d69b; --amber:#ffc85a; }
+    * { box-sizing:border-box; }
+    body { margin:0; min-height:100vh; background:var(--bg); color:var(--text); font-family:system-ui,-apple-system,"Segoe UI",sans-serif; }
+    main { max-width:1180px; margin:auto; padding:18px; }
+    header { display:flex; align-items:center; justify-content:space-between; gap:16px; margin-bottom:14px; }
+    h1 { margin:0; font-size:22px; }
+    #connection { border:1px solid var(--line); border-radius:999px; padding:6px 10px; color:var(--muted); }
+    #connection.connected { color:var(--green); border-color:#4f9970; }
+    #connection.warning { color:var(--amber); border-color:#9d7a35; }
+    #status-panel { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:8px; margin-bottom:12px; }
+    .metric { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:9px 11px; min-height:58px; }
+    .metric span { display:block; color:var(--muted); font-size:12px; text-transform:uppercase; letter-spacing:.05em; }
+    .metric strong { display:block; margin-top:4px; font-size:17px; overflow-wrap:anywhere; }
+    #reason { grid-column:1/-1; display:none; background:#3b2b18; border:1px solid #9d7a35; border-radius:8px; padding:9px 11px; color:#ffe0a1; }
+    #reason.visible { display:block; }
+    #visuals { display:grid; grid-template-columns:minmax(420px,1.45fr) minmax(280px,.85fr); gap:12px; }
+    .panel { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:10px; }
+    .panel h2 { margin:2px 4px 8px; font-size:14px; color:var(--muted); text-transform:uppercase; letter-spacing:.08em; }
+    svg { display:block; width:100%; height:auto; }
+    #field-map { max-height:620px; background:#111823; border-radius:7px; }
+    .axis-label { fill:#9fb0c9; font-size:18px; }
+    #profiles { display:grid; gap:10px; }
+    .profile { border:1px solid var(--line); border-radius:8px; padding:6px; }
+    .profile-head { display:flex; justify-content:space-between; align-items:center; margin:0 6px 2px; }
+    .profile-head strong { font-size:15px; }
+    .profile-head .angle { color:var(--text); font-variant-numeric:tabular-nums; }
+    .profile-head .tip { display:block; color:var(--muted); font-size:12px; text-align:right; }
+    #host-form { display:flex; gap:8px; margin-top:12px; }
+    #host-form input { flex:1; min-width:0; border:1px solid var(--line); border-radius:7px; background:#0f151e; color:var(--text); padding:9px 10px; }
+    #host-form button { border:1px solid #58708f; border-radius:7px; background:#26384f; color:var(--text); padding:9px 12px; cursor:pointer; }
+    #host-error { min-height:18px; margin-top:6px; color:#ffaaa6; font-size:13px; }
+    @media (max-width:780px) {
+      #status-panel { grid-template-columns:repeat(2,minmax(0,1fr)); }
+      #visuals { grid-template-columns:1fr; }
+    }
+  </style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Limelight HIVE Dashboard</h1>
+    <div id="connection">Connecting</div>
+  </header>
+
+  <section id="status-panel">
+    <div class="metric"><span>Status</span><strong id="status">Starting</strong></div>
+    <div class="metric"><span>Pipeline</span><strong id="pipeline">—</strong></div>
+    <div class="metric"><span>Frame age</span><strong id="frame-age">—</strong></div>
+    <div class="metric"><span>Camera height</span><strong id="camera-height">—</strong></div>
+    <div class="metric"><span>Solve time</span><strong id="solve-time">—</strong></div>
+  </section>
+  <div id="reason"></div>
+
+  <section id="visuals">
+    <div class="panel">
+      <h2>Field — center origin · arrow = image +X</h2>
+      <svg id="field-map" viewBox="0 0 720 720" role="img" aria-label="Top-down field with camera position">
+        <rect x="18" y="18" width="684" height="684" rx="8" fill="#172333" stroke="#4d6079" stroke-width="3"/>
+        <g stroke="#2d3c50" stroke-width="1">
+          <line x1="360" y1="18" x2="360" y2="702"/>
+          <line x1="18" y1="360" x2="702" y2="360"/>
+        </g>
+        <g fill="#aebddb" font-size="14">
+          <text x="340" y="346">0</text>
+          <text x="666" y="346">+X / BLUE</text>
+          <text x="30" y="346">RED / −X</text>
+          <text x="372" y="54">+Y / AWAY</text>
+          <text x="372" y="690">−Y / AUDIENCE</text>
+        </g>
+        <g id="red-hive" transform="translate(95 360)">
+          <rect x="-30" y="-55" width="60" height="110" rx="8" fill="#552a32" stroke="#ff6969" stroke-width="4"/>
+          <text x="0" y="78" text-anchor="middle" fill="#ff9696" font-weight="700">RED HIVE</text>
+        </g>
+        <g id="blue-hive" transform="translate(625 360)">
+          <rect x="-30" y="-55" width="60" height="110" rx="8" fill="#263d58" stroke="#55aaff" stroke-width="4"/>
+          <text x="0" y="78" text-anchor="middle" fill="#86c2ff" font-weight="700">BLUE HIVE</text>
+        </g>
+        <g id="camera-marker" visibility="hidden">
+          <circle r="10" fill="#f3f6ff" stroke="#10151d" stroke-width="3"/>
+          <path d="M 0 -10 L 23 0 L 0 10 Z" fill="#f3f6ff"/>
+        </g>
+      </svg>
+    </div>
+
+    <div id="profiles" class="panel">
+      <h2>HIVE side profiles</h2>
+      <section class="profile">
+        <div class="profile-head">
+          <strong style="color:#ff9696">RED HIVE</strong>
+          <span><span class="angle" id="red-angle">Angle —</span><span class="tip" id="red-tip">Tip not visible</span></span>
+        </div>
+        <svg viewBox="0 0 300 180" role="img" aria-label="Red HIVE side profile">
+          <g id="red-profile">
+            <line x1="150" y1="38" x2="150" y2="150" stroke="#46566a" stroke-width="2" stroke-dasharray="5 5"/>
+            <line id="red-bar" x1="150" y1="118" x2="150" y2="54" stroke="#ff6969" stroke-width="16" stroke-linecap="round"/>
+            <circle cx="150" cy="118" r="8" fill="#f3f6ff" stroke="#10151d" stroke-width="3"/>
+            <text x="150" y="166" text-anchor="middle" fill="#aab7cb" font-size="12">fixed pivot</text>
+          </g>
+        </svg>
+      </section>
+      <section class="profile">
+        <div class="profile-head">
+          <strong style="color:#86c2ff">BLUE HIVE</strong>
+          <span><span class="angle" id="blue-angle">Angle —</span><span class="tip" id="blue-tip">Tip not visible</span></span>
+        </div>
+        <svg viewBox="0 0 300 180" role="img" aria-label="Blue HIVE side profile">
+          <g id="blue-profile">
+            <line x1="150" y1="38" x2="150" y2="150" stroke="#46566a" stroke-width="2" stroke-dasharray="5 5"/>
+            <line id="blue-bar" x1="150" y1="118" x2="150" y2="54" stroke="#55aaff" stroke-width="16" stroke-linecap="round"/>
+            <circle cx="150" cy="118" r="8" fill="#f3f6ff" stroke="#10151d" stroke-width="3"/>
+            <text x="150" y="166" text-anchor="middle" fill="#aab7cb" font-size="12">fixed pivot</text>
+          </g>
+        </svg>
+      </section>
+      <form id="host-form">
+        <input id="host-input" name="host" aria-label="Camera hostname or IP" placeholder="limelight.local" autocomplete="off">
+        <button type="submit">Set host</button>
+      </form>
+      <div id="host-error" role="alert"></div>
+    </div>
+  </section>
+</main>
+<script>
+let lastFrameArrival = null;
+let lastFrameTimestamp = null;
+let latestState = null;
+
+const connection = document.getElementById('connection');
+const reasonPanel = document.getElementById('reason');
+const marker = document.getElementById('camera-marker');
+
+function clearPose() {
+  marker.setAttribute('visibility', 'hidden');
+  ['red', 'blue'].forEach(color => {
+    document.getElementById(color + '-angle').textContent = 'Angle —';
+    document.getElementById(color + '-tip').textContent = 'Tip not visible';
+    document.getElementById(color + '-bar').setAttribute('transform', '');
+  });
+  document.getElementById('camera-height').textContent = '—';
+}
+
+function profileAngle(color, angle) {
+  const bar = document.getElementById(color + '-bar');
+  bar.setAttribute('transform', 'rotate(' + Number(angle).toFixed(2) + ' 150 118)');
+  document.getElementById(color + '-angle').textContent = Number(angle).toFixed(2) + '°';
+}
+
+function validPose(position, rotation) {
+  const finiteNumber = value => typeof value === 'number' && Number.isFinite(value);
+  return Array.isArray(position) && position.length === 3 &&
+    position.every(finiteNumber) &&
+    Array.isArray(rotation) && rotation.length === 3 &&
+    rotation.every(row => Array.isArray(row) && row.length === 3 &&
+      row.every(finiteNumber));
+}
+
+function render(state) {
+  latestState = state;
+  const newFrame = state.frame_timestamp != null &&
+    state.frame_timestamp !== lastFrameTimestamp;
+  if (newFrame) {
+    lastFrameTimestamp = state.frame_timestamp;
+    lastFrameArrival = performance.now();
+  }
+  const status = state.status || 'unknown';
+  document.getElementById('status').textContent = status;
+  document.getElementById('pipeline').textContent =
+    state.pipeline_index == null ? '—' : String(state.pipeline_index);
+  document.getElementById('solve-time').textContent =
+    state.solve_ms == null ? '—' : Number(state.solve_ms).toFixed(1) + ' ms';
+
+  const connected = state.connection_status === 'connected';
+  connection.textContent = connected ? 'Camera connected' : (state.connection_status || 'Connecting');
+  connection.className = connected ? 'connected' : 'warning';
+
+  if (Object.prototype.hasOwnProperty.call(state, 'reason')) {
+    reasonPanel.textContent = state.reason == null ? '' : String(state.reason);
+    if (reasonPanel.textContent) {
+      reasonPanel.classList.add('visible');
+    } else {
+      reasonPanel.classList.remove('visible');
+    }
+  } else if (newFrame) {
+    reasonPanel.textContent = '';
+    reasonPanel.classList.remove('visible');
+  }
+
+  clearPose();
+  if (status !== 'tracking') return;
+
+  const position = state.position_m;
+  const rotation = state.rotation_camera_to_field;
+  if (validPose(position, rotation)) {
+    const xIn = position[0] / 0.0254;
+    const yIn = position[1] / 0.0254;
+    const px = 360 + xIn * 4.75;
+    const py = 360 - yIn * 4.75;
+    const imageXFieldX = rotation[0][0];
+    const imageXFieldY = rotation[1][0];
+    const screenDegrees = -Math.atan2(imageXFieldY, imageXFieldX) * 180 / Math.PI;
+    marker.setAttribute('transform', 'translate(' + px.toFixed(2) + ' ' + py.toFixed(2) +
+      ') rotate(' + screenDegrees.toFixed(2) + ')');
+    marker.setAttribute('visibility', 'visible');
+    document.getElementById('camera-height').textContent =
+      (position[2] / 0.0254).toFixed(1) + ' in';
+  }
+
+  const angles = state.hive_delta_deg;
+  const tips = state.tip;
+  ['red', 'blue'].forEach(color => {
+    if (angles && Object.prototype.hasOwnProperty.call(angles, color) &&
+        typeof angles[color] === 'number') {
+      profileAngle(color, angles[color]);
+    }
+    if (tips && typeof tips[color] === 'string') {
+      document.getElementById(color + '-tip').textContent = tips[color];
+    }
+  });
+}
+
+const events = new EventSource('/events');
+events.onmessage = ({data}) => render(JSON.parse(data).state);
+events.onopen = () => {
+  connection.textContent = 'SSE connected';
+  connection.className = 'connected';
+};
+events.onerror = () => {
+  connection.textContent = 'SSE disconnected';
+  connection.className = 'warning';
+};
+
+setInterval(() => {
+  if (lastFrameArrival !== null) {
+    const elapsed = performance.now() - lastFrameArrival;
+    document.getElementById('frame-age').textContent =
+      elapsed < 1000 ? elapsed.toFixed(0) + ' ms' : (elapsed / 1000).toFixed(2) + ' s';
+    if (elapsed >= 250) {
+      clearPose();
+      if (!latestState || latestState.status !== 'stale') {
+        document.getElementById('status').textContent = 'stale';
+      }
+      if (!reasonPanel.textContent) {
+        reasonPanel.textContent = 'No unique camera frame received for 250 ms';
+        reasonPanel.classList.add('visible');
+      }
+    }
+  }
+}, 50);
+
+document.getElementById('host-form').addEventListener('submit', async event => {
+  event.preventDefault();
+  const hostInput = document.getElementById('host-input');
+  const hostError = document.getElementById('host-error');
+  hostError.textContent = '';
+  try {
+    await fetch('/camera-host', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({host: hostInput.value.trim()})
+    }).then(async response => {
+      const payload = await response.json();
+      if (!response.ok) throw new Error(payload.error || 'Host update failed');
+      hostInput.value = payload.host;
+    });
+  } catch (error) {
+    hostError.textContent = error.message;
+  }
+});
+</script>
+</body>
+</html>

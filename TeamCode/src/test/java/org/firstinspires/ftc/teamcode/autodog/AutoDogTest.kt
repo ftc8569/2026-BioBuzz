@@ -2,7 +2,7 @@ package org.firstinspires.ftc.teamcode.autodog
 
 import com.qualcomm.robotcore.hardware.DcMotor
 import com.qualcomm.robotcore.hardware.HardwareMap
-import org.firstinspires.ftc.teamcode.Subsytem.DriveSubsystem
+import org.firstinspires.ftc.teamcode.subsystems.DriveSubsystem
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue

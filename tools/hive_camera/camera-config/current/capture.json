@@ -1,0 +1,108 @@
+{
+  "captured_at": "2026-11-16T00:28:49.516Z",
+  "firmware": "Limelight 3A 2025.1",
+  "pipeline_index": 8,
+  "ui_inputs": [
+    {
+      "role": "combobox",
+      "value": ""
+    },
+    {
+      "role": null,
+      "value": ""
+    },
+    {
+      "role": null,
+      "value": ""
+    },
+    {
+      "role": "combobox",
+      "value": ""
+    },
+    {
+      "role": "combobox",
+      "value": ""
+    },
+    {
+      "role": null,
+      "value": ""
+    },
+    {
+      "role": "combobox",
+      "value": ""
+    },
+    {
+      "role": "combobox",
+      "value": ""
+    },
+    {
+      "role": "spinbutton",
+      "value": "2454"
+    },
+    {
+      "role": "spinbutton",
+      "value": "0"
+    },
+    {
+      "role": "spinbutton",
+      "value": "19.9"
+    },
+    {
+      "role": "combobox",
+      "value": ""
+    },
+    {
+      "role": "spinbutton",
+      "value": "1280"
+    },
+    {
+      "role": "spinbutton",
+      "value": "1500"
+    },
+    {
+      "role": null,
+      "value": ""
+    },
+    {
+      "role": "combobox",
+      "value": ""
+    },
+    {
+      "role": "spinbutton",
+      "value": "5"
+    },
+    {
+      "role": "combobox",
+      "value": ""
+    },
+    {
+      "role": "combobox",
+      "value": ""
+    },
+    {
+      "role": "combobox",
+      "value": ""
+    },
+    {
+      "role": "spinbutton",
+      "value": "0"
+    },
+    {
+      "role": "spinbutton",
+      "value": "0"
+    },
+    {
+      "role": "spinbutton",
+      "value": "0"
+    },
+    {
+      "role": "spinbutton",
+      "value": "0"
+    },
+    {
+      "role": "combobox",
+      "value": ""
+    }
+  ]
+}
+

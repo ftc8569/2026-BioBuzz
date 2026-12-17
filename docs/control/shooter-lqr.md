@@ -1,5 +1,12 @@
 # Shooter LQR
 
+Flywheel 1 feedback and target ticks/second use the installed 1:1 goBILDA
+encoder's 28 counts/revolution, independently of the selected Hub motor profile.
+A 2786-count geared profile would otherwise display about 50 RPM for a physical
+4975 RPM signal. TeleOp displays both the configured profile counts and the
+effective flywheel 1 conversion counts. Flywheel 2 readings remain diagnostic;
+LQR voltage, at-speed detection, and feed readiness use only flywheel 1.
+
 The velocity shooter uses a one-state discrete LQR instead of FTCLib PIDF. Flywheel 1's measured RPM is the state; both motors receive the same voltage command. Manual shooting, reverse, preset RPM conversion, 1% readiness tolerance and readiness latching are preserved. TeleOp uses its existing once-per-frame cached hardware inputs and final output commit. No additional hardware reads or robot-side characterization routines were added.
 
 ## Model and controller
@@ -18,14 +25,14 @@ Requested voltage is converted using the existing cached battery voltage and cli
 
 ## Estimated initial model
 
-The user approved estimated defaults. These have **not** been identified from robot measurements:
+The checked-in defaults are estimates. The table matches `ShooterLqrTuning.kt`:
 
 | Panels field in ShooterLqrTuning | Initial value | Meaning |
 | --- | --- | --- |
-| kV | 0.002436 V/RPM | Previous normalized kF (0.000203) multiplied by 12 V |
-| kA | 0.000609 V/(RPM/s) | Assumed time constant kA/kV = 0.25 seconds |
-| rpmTolerance | 150 RPM | LQR state-error cost scale; smaller means stronger correction |
-| voltageTolerance | 3 V | LQR control-effort cost scale; larger allows stronger correction |
+| kV | 0.00240 V/RPM | Steady-speed voltage per RPM |
+| kA | 0.00015 V/(RPM/s) | Acceleration coefficient |
+| rpmTolerance | 10 RPM | LQR state-error cost scale, with smaller values applying stronger correction |
+| voltageTolerance | 3 V | LQR control-effort cost scale, with larger values allowing stronger correction |
 
 The cost tolerances do not change the 1% gate-readiness threshold. Live Panels changes take effect on the next velocity-control update; all four parameters must be finite and strictly positive. The old ShooterPidTuning fields have been removed. Canonical mode is VELOCITY_LQR; the deprecated VELOCITY_PID enum name delegates to LQR for older callers.
 

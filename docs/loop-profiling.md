@@ -15,16 +15,20 @@ once per report, and telemetry reuses those strings between reports.
 ## Toggle detailed logging
 
 Click **Gamepad 1's right stick** to toggle detailed diagnostics. Detailed logging
-starts enabled. Holding the stick button does not toggle repeatedly; release
-and click again to switch back.
+starts enabled. Release and click again to switch back.
 
 When disabled, Driver Station and Panels still display `Loop interval (ms)` and
 all `Timing:` rows. Section profiling and `BioBuzzLoop` reports continue without
-resetting the measurement window. Only non-timing telemetry and diagnostic drive
-encoder reads are skipped. A skipped section is shown as `not called in this window`.
-Robot controls, required localization and shooter feedback, and background
-battery-voltage polling continue normally. Turning details back on restarts drive
-encoder deltas from a fresh baseline without clearing timing statistics.
+resetting the measurement window. Quiet mode skips detailed telemetry, the
+Panels field plot, and diagnostics-only motor reads. Turning details back on
+starts fresh drive encoder deltas and field trails.
+
+Detailed telemetry samples drive encoders and diagnostic shooter readings at
+the display cadence (at most 20 frames per second). Drive encoder deltas
+represent travel since the preceding display sample. Active LQR reads shooter
+1 velocity on every control frame. Hub bulk reads run once for each hub needed
+in that frame. Robot controls, Pinpoint localization, and background voltage
+polling run on their normal schedules in both display modes.
 
 ## Scheduler and total-loop measurement
 
@@ -50,22 +54,23 @@ workaround if the NextFTC dependency is upgraded.
 | Loop interval | Time between successive loop starts, including between-loop scheduling delays |
 | Loop work total | Work between the NextFTC pre-update and post-update hooks, including reporting and bulk-cache clearing |
 | Drive total | The entire driver-control callback, including its nested sections |
-| Drive encoder reads | Four encoder reads and their result array; the first read on a hub can fetch its motor bulk data |
+| Hub bulk read transactions | Explicit bulk fetch from each hub needed for control or detailed telemetry |
+| Drive encoder reads | Four cached drive encoder reads and delta calculations on detailed display frames |
 | Pinpoint location read | Normal Pinpoint update and pose conversion |
-| Pinpoint initial pose write | First-loop starting-pose write |
-| Hive save extra Pinpoint read | Extra location read when G1 X saves the hive |
-| Pedro hold update | Shooting hold setup/update or release, including Pedro's second Pinpoint read and drive writes; inactive idle calls excluded |
-| Manual drive motor writes | Normal joystick motor output, plus the stop when entering shooting |
-| Drive telemetry build | Both groups of drive telemetry entries; normally two calls per loop |
+| Pinpoint initial pose write | Starting-pose write when the OpMode starts |
+| Vision and odometry estimates | Cached camera frame, field coordinates, and vision fusion or aim projection |
+| Pedro hold update | Shooting hold setup, calculation, or release from the current Pinpoint snapshot |
+| Drive motor output commit | Changed drive motor commands from the current frame |
+| Drive telemetry build | Drive and aim telemetry entries on detailed display frames |
 | Mechanisms total | The entire shooter/intake callback, including nested sections |
 | Shooter control total | Shooter mode selection and shooting/off/reverse update |
-| Shooter encoder and velocity reads | Both motors' positions and velocities, plus RPM conversion |
-| Shooter PID calculation | FTCLib feedback calculation |
-| Shooter motor mode writes | Both run-mode setter calls; cached SDK calls may perform no hardware transaction |
-| Shooter cached voltage and motor writes | Cached voltage lookup, compensation and motor power writes; includes direct zero-output paths |
-| Blocker update and servo write | Blocker state calculation and servo position setter |
+| Shooter encoder and velocity reads | Primary velocity for LQR, plus both positions and secondary velocity on detailed display frames |
+| Shooter LQR calculation | Voltage feedback from the primary flywheel |
+| Shooter motor output commit | Changed flywheel motor commands from the current frame |
+| Blocker servo output commit | Changed blocker servo commands from the current frame |
 | Intake motor writes | Both intake power setters |
 | Main telemetry build and getters | Main telemetry entries, their getters/formatting, and timing reporting |
+| Field plot build and publish | Panels field trails and position markers on detailed display frames |
 | Telemetry update both outputs | JoinedTelemetry update call |
 | Driver Station telemetry update | Driver Station delegate update call |
 | Panels telemetry update | Panels delegate update call |
@@ -74,8 +79,7 @@ workaround if the NextFTC dependency is upgraded.
 
 Totals include their child measurements: do **not** add every row together.
 Telemetry update measures the API call, not end-to-end radio/network delivery.
-Motor bulk caching means the first encoder read can bear the cost of fetching
-other motors' data; later reads can be cheap cache accesses. Voltage polling runs
+TeleOp measures hub bulk fetches separately from cached encoder reads. Voltage polling runs
 concurrently, so its duration is **not** part of the main loop's measured work,
 although shared hub communication can still delay main-thread hardware calls.
 

@@ -62,7 +62,7 @@ The speed caps start low (forward 0.35, turn 0.40).
    `AutoDogTuning`: `camForwardM`, `camLeftM`, `camHeightM` (lens position from the robot
    center and the floor), `camPitchDownDeg`, and `camUpsideDown` if it is mounted inverted.
    They are read when START is pressed. The defaults are placeholders.
-2. Keep the robot still during init: `RobotLocationSubsystem` resets the Pinpoint IMU. Set
+2. Keep the robot still during init: the Pinpoint localizer (`Constants.createPinpointLocalizer`, the one the team TeleOp uses) is set up then. Set
    `startXInches`, `startYInches` and `startHeadingDeg` to the robot's starting pose in the
    team's center-origin frame. Off a real field, leave them at 0 and set `gateField` to
    false, so balls "outside the field" are kept.
