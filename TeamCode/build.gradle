@@ -46,11 +46,13 @@ repositories {
 
 dependencies {
     implementation project(':FtcRobotController')
+    // NextFTC stays on 1.0.0: on 1.1.0, 8 TeleOp lifecycle/scheduler tests fail (BioBuzzTeleOp's
+    // init block relies on 1.0.0 component ordering). Port and re-test before upgrading.
     implementation 'dev.nextftc:ftc:1.0.0'
-    implementation 'org.jetbrains.kotlin:kotlin-stdlib:2.4.10'
+    implementation 'org.jetbrains.kotlin:kotlin-stdlib:2.4.21'
     implementation 'dev.frozenmilk.sinister:Sloth:0.3.2'
     // Panels with individual plugins so camera support remains disabled.
-    implementation 'com.bylazar:panels:1.0.7'
+    implementation 'com.bylazar:panels:1.0.9'
     implementation 'com.bylazar:opmodecontrol:1.0.5'
     implementation 'com.bylazar:telemetry:1.0.7'
     implementation 'com.bylazar:configurables:1.0.7'
