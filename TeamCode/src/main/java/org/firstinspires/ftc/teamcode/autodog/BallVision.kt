@@ -27,7 +27,42 @@ class Blob(
     val area: Double,
     /** Several touching balls seen as one blob. u, v is its center of area. */
     val clump: Boolean = false,
-)
+) {
+    /** Has a ball of its color right above or below it: in a FLOWER, not on the floor. See [Stacking]. */
+    var stacked = false
+}
+
+/**
+ * Balls in a FLOWER stand on top of each other. Balls on the floor never look like that: one
+ * behind another is only a few pixels higher in the image of a low camera, not a whole ball
+ * higher. Port of `mark_stacked` in python/autodog/detect.py.
+ */
+object Stacking {
+    /** Radius of the other ball over this one's. */
+    const val SIZE_MIN = 0.7
+    const val SIZE_MAX = 1.43
+    /** In radii: how far to the side the other ball's center may be. */
+    const val ASIDE = 0.7
+    /** In radii: how far above or below. Touching balls are 2 apart. */
+    const val APART_MIN = 1.3
+    const val APART_MAX = 2.9
+
+    fun mark(blobs: List<Blob>) {
+        for (a in blobs) {
+            for (b in blobs) {
+                if (a === b || a.color != b.color || a.clump || b.clump) continue
+                val r = maxOf(a.radius, b.radius)
+                val ratio = b.radius / a.radius
+                val dv = Math.abs(a.v - b.v)
+                if (ratio in SIZE_MIN..SIZE_MAX && Math.abs(a.u - b.u) <= ASIDE * r &&
+                    dv >= APART_MIN * r && dv <= APART_MAX * r) {
+                    a.stacked = true
+                    break
+                }
+            }
+        }
+    }
+}
 
 /**
  * Finds POLLEN (yellow) and NECTAR (red, blue) as round HSV blobs. Port of
@@ -152,6 +187,7 @@ class BallDetector {
         collect(TrackerConfig.RED_NECTAR, v.redPeakVMin)
         range(v.blueHMin, v.blueHMax, v.blueSMin, v.blueVMin, mask)
         collect(TrackerConfig.BLUE_NECTAR, v.bluePeakVMin)
+        Stacking.mark(found)
         return found
     }
 
@@ -263,7 +299,8 @@ class BallVisionProcessor : VisionProcessor {
     override fun processFrame(frame: Mat, captureTimeNanos: Long): Any? {
         val start = System.nanoTime()
         val time = FrameMath.frameTime(start, captureTimeNanos, AutoDogTuning.captureLatencyS)
-        val blobs = detector.detect(frame)
+        // Balls stacked in a FLOWER are not handed on: not to the tracker, the stream or the telemetry.
+        val blobs = detector.detect(frame).filter { !(it.stacked && AutoDogVision.dropStacked) }
         val w = frame.cols()
         val h = frame.rows()
         val upsideDown = AutoDogTuning.camUpsideDown

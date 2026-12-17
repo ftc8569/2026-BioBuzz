@@ -27,7 +27,8 @@ class ChaseTarget(
     val distance: Double,
 )
 
-enum class Rejection { PROJECTION, FIELD, RAMP, ROBOT }
+/** RAISED: too big for a ball on the floor at that spot, so it is in the air, on a robot or in the HIVE. */
+enum class Rejection { PROJECTION, FIELD, RAMP, ROBOT, RAISED }
 
 class TickResult(val t: Double, val pose: TrackerPose?) {
     val accepted = ArrayList<Projection>()
@@ -195,6 +196,15 @@ class BallTracker(
 
     fun confirmedTracks(): List<BallTrack> = tracks.filter { it.confirmed(cfg.confirmHits) }
 
+    /** Radius in pixels of a ball of radius [ballR] on the floor that is seen at (u, v), [range] along the ray. */
+    fun expectedRadius(ballR: Double, u: Double, v: Double, range: Double): Double {
+        val f = intrinsics.fx
+        val x = (u - intrinsics.cx) / f
+        val y = (v - intrinsics.cy) / f
+        // A sphere off the lens axis images as an ellipse whose long half-axis is f R / (range cos^2 angle).
+        return f * ballR * (1.0 + x * x + y * y) / range
+    }
+
     /**
      * Processes one frame captured at time t. pose is the robot pose at capture;
      * when omitted it is looked up in the pose buffer.
@@ -220,6 +230,11 @@ class BallTracker(
                 det.u, det.v, sigma, cfg.jacobianStepPx, cfg.poseSigmaXy, cfg.poseSigmaTheta)
             if (proj == null) {
                 result.rejected[Rejection.PROJECTION.ordinal]++
+                continue
+            }
+            if (cfg.maxSizeRatio > 0 &&
+                det.radius > cfg.maxSizeRatio * expectedRadius(projector.planeHeight, det.u, det.v, proj.range)) {
+                result.rejected[Rejection.RAISED.ordinal]++
                 continue
             }
             val why = Gating.gate(proj.x, proj.y, cfg, pose)

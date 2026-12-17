@@ -181,4 +181,17 @@ class BallDetectorTest {
         val line = CutBall.fit(DoubleArray(40) { 100.0 + it }, DoubleArray(40) { 50.0 + (it % 2) }, 400, 100, 20.0)
         assertEquals(null, line)
     }
+
+    @Test
+    fun `balls stacked in a flower are marked and a ball behind another is not`() {
+        val img = Mat(720, 1280, CvType.CV_8UC4, GREY)
+        for (v in listOf(200.0, 264.0, 328.0)) Imgproc.circle(img, Point(300.0, v), 30, YELLOW, -1)
+        Imgproc.rectangle(img, Point(250.0, 230.0), Point(350.0, 233.0), GREY, -1) // the FLOWER's rings
+        Imgproc.rectangle(img, Point(250.0, 294.0), Point(350.0, 297.0), GREY, -1)
+        Imgproc.circle(img, Point(700.0, 400.0), 30, YELLOW, -1)
+        Imgproc.circle(img, Point(772.0, 390.0), 27, YELLOW, -1)
+        val blobs = BallDetector().detect(img).sortedBy { it.u * 1000 + it.v }
+        assertEquals(blobs.joinToString { "${it.u},${it.v}" }, 5, blobs.size)
+        assertEquals(listOf(true, true, true, false, false), blobs.map { it.stacked })
+    }
 }

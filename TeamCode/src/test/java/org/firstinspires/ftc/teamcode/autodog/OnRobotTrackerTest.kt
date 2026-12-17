@@ -38,7 +38,8 @@ class OnRobotTrackerTest {
     fun `a close ball stays one track when its radius is known`() {
         // The center of a blob 66 px in radius moves about 2.5 px between frames (laptop run
         // 20261217-122056). With the 1.5 px meant for small blobs, its sightings fail the gate.
-        val cfg = TrackerConfig.biobuzz().apply { gateField = false }
+        // The bench run's numbers: the camera was not at this mount, so the size check is off here.
+        val cfg = TrackerConfig.biobuzz().apply { gateField = false; maxSizeRatio = 0.0 }
         val level = CameraMount(x = 0.15, y = 0.0, z = 0.28, pitchRad = Math.toRadians(28.0))
         fun tracks(radius: Double): Int {
             val rng = java.util.Random(3)
@@ -53,6 +54,43 @@ class OnRobotTrackerTest {
         }
         assertEquals(1, tracks(66.0))
         assertTrue("without the radius the gate is too tight for this ball", tracks(0.0) > 1)
+    }
+
+    @Test
+    fun `a ball above the floor is rejected by its size`() {
+        val cfg = TrackerConfig.biobuzz().apply { gateField = false }
+        val level = CameraMount(x = 0.0, y = 0.0, z = 0.28, pitchRad = Math.toRadians(28.0))
+        val tracker = BallTracker(intrinsics, level, cfg)
+        val r = 1.4 * FieldFrame.INCH
+        val cam = Projector(intrinsics, level, r, 1e9)
+        cam.setPose(1.0, 1.0, 0.0)
+        fun seen(z: Double): PixelDetection {
+            val px = cam.fieldToPixel(2.0, 1.0, z)!!
+            val dist = Math.sqrt(1.0 + (z - 0.28) * (z - 0.28))
+            return PixelDetection(px[0], px[1], 'Y', intrinsics.fx * r / dist)
+        }
+        val pose = TrackerPose(1.0, 1.0, 0.0)
+        val floor = tracker.tick(0.0, listOf(seen(r)), pose)
+        assertEquals(1, floor.accepted.size)
+        assertEquals(0, floor.rejected[Rejection.RAISED.ordinal])
+        val air = tracker.tick(0.01, listOf(seen(0.20)), pose)
+        assertEquals(0, air.accepted.size)
+        assertEquals(1, air.rejected[Rejection.RAISED.ordinal])
+    }
+
+    @Test
+    fun `balls at a flower and balls in flight are not chased`() {
+        val size = 144 * FieldFrame.INCH
+        val cfg = TargetingConfig(keepOut = FlowerZones.of(size, 0.25), maxChaseSpeed = 2.5)
+        val f = FlowerZones.of(size, 0.25)[0]
+        val atFlower = MapBall(1, 1, f[0] + 0.05, f[1] - 0.10, 0.0, 0.0, 'Y', 0.0)
+        val flying = MapBall(2, 2, 1.0, 1.0, 4.0, 0.0, 'Y', 0.0)
+        val rolling = MapBall(3, 3, 3.0, 0.5, 0.6, 0.0, 'Y', 0.0)
+        val aim = Selector(cfg, ChaseMode.of("ball")).select(listOf(atFlower, flying, rolling), f[0], f[1] - 0.5)
+        assertEquals(3, aim!!.ballId)
+        assertNull(Selector(cfg, ChaseMode.of("ball")).select(listOf(atFlower, flying), f[0], f[1] - 0.5))
+        assertEquals(1, Selector(TargetingConfig(), ChaseMode.of("ball"))
+            .select(listOf(atFlower, flying, rolling), f[0], f[1] - 0.5)!!.ballId)
     }
 
     @Test

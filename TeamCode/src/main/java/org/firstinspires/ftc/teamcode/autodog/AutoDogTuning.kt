@@ -79,10 +79,18 @@ object AutoDogTuning {
     @JvmField var streamFps = 4.0
     @JvmField var streamJpegQuality = 80
 
-    fun targeting() = TargetingConfig(
+    /** Never chase a ball within flowerKeepOutM of a FLOWER's center. */
+    @JvmField var avoidFlowers = true
+    @JvmField var flowerKeepOutM = 0.25
+    /** A ball that moves faster than this is not chased until it slows (a ball in the air). 0: off. */
+    @JvmField var maxChaseSpeedMps = 2.5
+
+    fun targeting(fieldSize: Double = 144 * FieldFrame.INCH) = TargetingConfig(
         memoryS = ballMemoryS, goneS = ballGoneS, relinkRadius = relinkRadiusM, groupLink = groupLinkM,
         groupRange = groupRangeM, switchMargin = switchMarginM,
         nectarColors = nectarColors.uppercase().toSet().ifEmpty { setOf('R', 'B') },
+        keepOut = if (avoidFlowers) FlowerZones.of(fieldSize, flowerKeepOutM) else emptyList(),
+        maxChaseSpeed = maxChaseSpeedMps,
     )
 
     /** Laptop tracker OpMode only: the Limelight pipeline whose stream the laptop reads. */
@@ -116,6 +124,8 @@ object AutoDogVision {
      * enclosing circle of what is left of it (see CutBall). False gives the old behavior.
      */
     @JvmField var fitCutBalls = true
+    /** A ball with a ball of its color right above or below it is in a FLOWER: it is dropped. See Stacking. */
+    @JvmField var dropStacked = true
     /**
      * A second yellow range, yellowSatHMin up to yellowHMin - 1, for saturation from
      * yellowSatSMin: POLLEN in daylight reads hue 21 to 23, where wood is too. Set

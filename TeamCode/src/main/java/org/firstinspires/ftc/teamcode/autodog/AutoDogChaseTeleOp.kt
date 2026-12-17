@@ -102,7 +102,7 @@ class AutoDogChaseTeleOp : LinearOpMode() {
 
         val cfg = TrackerConfig.biobuzz().apply { gateField = tune.gateField }
         val tracker = BallTracker(intrinsics, mount, cfg)
-        val ballMap = BallMap(tune.targeting())
+        val ballMap = BallMap(tune.targeting(cfg.fieldWidth))
         val selector = Selector(ballMap.cfg, ChaseMode.of(tune.chaseMode))
         val view = CameraView(intrinsics, mount, cfg.ballRadius, cfg.maxRange)
         var balls: List<MapBall> = emptyList()

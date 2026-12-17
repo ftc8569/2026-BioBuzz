@@ -44,7 +44,29 @@ class TargetingConfig(
     var switchMargin: Double = 0.25,
     /** The NECTAR colors to chase: both, or one alliance's. */
     var nectarColors: Set<Char> = setOf(TrackerConfig.RED_NECTAR, TrackerConfig.BLUE_NECTAR),
+    /** Circles (x, y, radius) in the tracker frame whose balls are never chased: the FLOWERS. */
+    var keepOut: List<DoubleArray> = emptyList(),
+    /** A ball that moves faster than this is not chased until it slows (m/s). 0 turns it off. */
+    var maxChaseSpeed: Double = 0.0,
 )
+
+/**
+ * Where the FLOWERS stand, from the FIELD CAD: [ALONG] along the wall from the middle of it and
+ * [IN] in from the wall's inner face. The four are the same under a quarter turn of the FIELD,
+ * so these hold for any frame with its origin at a corner and counterclockwise headings.
+ * Port of `flower_zones` in python/autodog/targeting.py.
+ */
+object FlowerZones {
+    const val ALONG = 0.5942
+    const val IN = 0.0647
+
+    fun of(fieldSize: Double, radius: Double): List<DoubleArray> {
+        val half = fieldSize / 2
+        return listOf(
+            doubleArrayOf(half - ALONG, fieldSize - IN, radius), doubleArrayOf(half + ALONG, IN, radius),
+            doubleArrayOf(IN, half - ALONG, radius), doubleArrayOf(fieldSize - IN, half + ALONG, radius))
+    }
+}
 
 /** One confirmed track, as the BallMap takes it. */
 class TrackState(val id: Int, val x: Double, val y: Double, val vx: Double, val vy: Double, val color: Char?)
@@ -184,6 +206,12 @@ class Selector(val cfg: TargetingConfig = TargetingConfig(), var mode: ChaseMode
         else -> null
     }
 
+    /** Not at a FLOWER, and not flying. */
+    private fun chaseable(b: MapBall): Boolean {
+        if (cfg.maxChaseSpeed > 0 && hypot(b.vx, b.vy) > cfg.maxChaseSpeed) return false
+        return cfg.keepOut.all { hypot(b.x - it[0], b.y - it[1]) > it[2] }
+    }
+
     /** The closest ball, unless the ball aimed at now is within the switch margin of it. */
     private fun nearest(balls: List<MapBall>, rx: Double, ry: Double): Pair<MapBall, Double> {
         var best: MapBall? = null
@@ -208,7 +236,7 @@ class Selector(val cfg: TargetingConfig = TargetingConfig(), var mode: ChaseMode
     /** The aim point for a robot at (rx, ry), or null when there is nothing of the mode's kind. */
     fun select(balls: List<MapBall>, rx: Double, ry: Double): Aim? {
         val colors = colors()
-        val pool = balls.filter { colors == null || it.color in colors }
+        val pool = balls.filter { (colors == null || it.color in colors) && chaseable(it) }
         if (pool.isEmpty()) {
             ballId = null
             close = false

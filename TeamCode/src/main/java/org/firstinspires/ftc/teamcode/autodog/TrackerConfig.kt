@@ -82,6 +82,12 @@ class TrackerConfig {
      * 1.5 px one still ball became several tracks. Nothing changes under 37 px of radius.
      */
     var pixelSigmaPerRadius = 0.04
+    /**
+     * A ball above the floor is projected to the floor far behind where it is, so its blob is
+     * too big for a floor ball at that spot. A detection whose radius is more than this many
+     * times the expected one is rejected as RAISED. 0 turns it off.
+     */
+    var maxSizeRatio = 1.7
     var jacobianStepPx = 0.5
     var poseSigmaXy = 0.005
     var poseSigmaTheta = Math.toRadians(0.3)
