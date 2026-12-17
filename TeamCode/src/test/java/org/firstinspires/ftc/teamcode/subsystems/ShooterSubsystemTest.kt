@@ -2,6 +2,7 @@ package org.firstinspires.ftc.teamcode.subsystems
 
 import com.qualcomm.robotcore.hardware.DcMotor
 import com.qualcomm.robotcore.hardware.DcMotorEx
+import com.qualcomm.robotcore.hardware.DcMotorSimple
 import com.qualcomm.robotcore.hardware.HardwareMap
 import com.qualcomm.robotcore.hardware.VoltageSensor
 import com.qualcomm.robotcore.hardware.Servo
@@ -79,6 +80,12 @@ class ShooterSubsystemTest {
             shooter.batteryVoltage.pollOnce()
             shooter.updateShot(power, mode)
         }
+    }
+
+    @Test fun `paired shooter motors use opposite software directions`() {
+        val rig = Rig()
+        verify(rig.motor1).direction = DcMotorSimple.Direction.FORWARD
+        verify(rig.motor2).direction = DcMotorSimple.Direction.REVERSE
     }
 
     @Test fun `constructor and immediate stop leave blocker untouched before Start`() {
