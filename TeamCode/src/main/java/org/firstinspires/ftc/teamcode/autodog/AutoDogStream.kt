@@ -116,7 +116,8 @@ object StreamJson {
             "\"mount\":{\"x\":${mount.x},\"y\":${mount.y},\"z\":${mount.z},\"pitch_rad\":${mount.pitchRad}," +
             "\"yaw_rad\":${mount.yawRad},\"roll_rad\":${mount.rollRad}}," +
             "\"vision\":{\"yellowHMin\":${v.yellowHMin},\"yellowHMax\":${v.yellowHMax},\"yellowSMin\":${v.yellowSMin}," +
-            "\"yellowVMin\":${v.yellowVMin},\"yellowPeakVMin\":${v.yellowPeakVMin},\"redHLowMax\":${v.redHLowMax}," +
+            "\"yellowVMin\":${v.yellowVMin},\"yellowSatHMin\":${v.yellowSatHMin}," +
+            "\"yellowSatSMin\":${v.yellowSatSMin},\"yellowPeakVMin\":${v.yellowPeakVMin},\"redHLowMax\":${v.redHLowMax}," +
             "\"redHHighMin\":${v.redHHighMin},\"redSMin\":${v.redSMin},\"redVMin\":${v.redVMin}," +
             "\"redPeakVMin\":${v.redPeakVMin},\"blueHMin\":${v.blueHMin},\"blueHMax\":${v.blueHMax}," +
             "\"blueSMin\":${v.blueSMin},\"blueVMin\":${v.blueVMin},\"bluePeakVMin\":${v.bluePeakVMin}," +

@@ -123,6 +123,11 @@ class BallDetector {
         }
 
         range(v.yellowHMin, v.yellowHMax, v.yellowSMin, v.yellowVMin, mask)
+        if (v.yellowSatHMin < v.yellowHMin) {
+            // POLLEN in strong light: more orange, and far more saturated than wood of that hue.
+            range(v.yellowSatHMin, v.yellowHMin - 1, v.yellowSatSMin, v.yellowVMin, mask2)
+            Core.bitwise_or(mask, mask2, mask)
+        }
         collect(TrackerConfig.POLLEN, v.yellowPeakVMin)
         // red wraps around H = 0
         range(0, v.redHLowMax, v.redSMin, v.redVMin, mask)

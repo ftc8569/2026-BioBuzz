@@ -98,6 +98,24 @@ class AutoDogStreamTest {
     }
 
     @Test
+    fun `a ball in daylight is found by its saturation, and wood of the same hue is not`() {
+        // RGBA, both hue 22 on the OpenCV scale. The ball: saturation 225. The wood: 120.
+        val img = Mat(720, 1280, CvType.CV_8UC4, Scalar(110.0, 110.0, 110.0, 255.0))
+        Imgproc.circle(img, Point(300.0, 400.0), 30, Scalar(230.0, 176.0, 27.0, 255.0), -1)
+        Imgproc.circle(img, Point(800.0, 400.0), 30, Scalar(230.0, 201.0, 122.0, 255.0), -1)
+        val blobs = BallDetector().detect(img)
+        assertEquals(blobs.joinToString { "${it.color}@${it.u},${it.v}" }, 1, blobs.size)
+        assertEquals(300.0, blobs[0].u, 2.0)
+        val saved = AutoDogVision.yellowSatHMin
+        try {
+            AutoDogVision.yellowSatHMin = AutoDogVision.yellowHMin
+            assertEquals(0, BallDetector().detect(img).size)
+        } finally {
+            AutoDogVision.yellowSatHMin = saved
+        }
+    }
+
+    @Test
     fun `touching balls are one clump and a strip of tape is not`() {
         val yellow = Scalar(240.0, 200.0, 30.0, 255.0)
         val img = Mat(720, 1280, CvType.CV_8UC4, Scalar(70.0, 70.0, 70.0, 255.0))

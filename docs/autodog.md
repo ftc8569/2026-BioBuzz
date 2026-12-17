@@ -99,7 +99,7 @@ While "Auto Dog Chase" runs (init included), it listens on TCP port `AutoDogTuni
 ```
 python autodog_run.py watch              # shows the camera and the 2D field map, records runs/<time>-robot
 python -m autodog.review runs            # where the aim jumps, where the robot does not close on a ball
-python -m autodog.autotune runs          # color thresholds and camera mount from the recorded frames
+python -m autodog.iterate tune           # color thresholds, tested against every saved recording
 ```
 
 Every tick is sent (pose, detections, tracks, balls on the map, aim, drive command), and
@@ -120,8 +120,10 @@ frames, not the real camera.
   error moves a far ball a long way. Check it by placing a ball at a measured spot and
   comparing the "Target" telemetry with the tape measure.
 - **Color thresholds.** The values in `AutoDogVision` come from recordings of real balls
-  with this camera in indoor evening light (2026-12-02), plugged into a laptop. Under other
-  lights, record a run with the test stream and run `autodog.autotune` on it. The
+  with this camera in indoor evening light (2026-12-02) and daylight (2026-12-17), plugged
+  into a laptop. Yellow has a second range (`yellowSatHMin`, `yellowSatSMin`) for daylight,
+  where POLLEN reads more orange and much more saturated. Under other lights, record a run
+  with the test stream and run `autodog.iterate` on it. The
   `PeakVMin` values require a blob to have a bright side, which drops wood, floor tiles
   and dark cloth of a ball's hue.
 - **Small balls.** The lens is wide, so a POLLEN 3 m away is only about 9 px across.

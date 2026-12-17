@@ -101,8 +101,9 @@ object AutoDogTuning {
 /**
  * Ball detector thresholds, live-tunable from Panels. HSV on the OpenCV scale
  * (H 0 to 180, S and V 0 to 255). The values are from recordings of real balls with the
- * global shutter camera in indoor evening light (2026-12-02). Record a run with the test
- * stream under the real lights and run autodog.autotune on it to retune them.
+ * global shutter camera in indoor evening light (2026-12-02) and in daylight (2026-12-17).
+ * Record a run with the test stream under the real lights and run autodog.iterate on it
+ * (BioBuzzAutoDog, python/) to retune them against every saved recording at once.
  */
 @Configurable
 object AutoDogVision {
@@ -110,6 +111,13 @@ object AutoDogVision {
     @JvmField var yellowHMax = 36
     @JvmField var yellowSMin = 78
     @JvmField var yellowVMin = 90
+    /**
+     * A second yellow range, yellowSatHMin up to yellowHMin - 1, for saturation from
+     * yellowSatSMin: POLLEN in daylight reads hue 21 to 23, where wood is too. Set
+     * yellowSatHMin to yellowHMin to turn it off.
+     */
+    @JvmField var yellowSatHMin = 21
+    @JvmField var yellowSatSMin = 190
     /** The brightest part of a blob (90th percentile of V) must reach this; 0 turns the check off. */
     @JvmField var yellowPeakVMin = 205
     /** Red wraps around H = 0: it is 0..redHLowMax plus redHHighMin..180. */
