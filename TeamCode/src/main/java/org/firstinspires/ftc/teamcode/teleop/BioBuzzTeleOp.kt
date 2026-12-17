@@ -34,6 +34,7 @@ import org.firstinspires.ftc.teamcode.teleop.controls.ShootingDriveHold
 import org.firstinspires.ftc.teamcode.teleop.diagnostics.TeleOpDiagnostics
 import org.firstinspires.ftc.teamcode.teleop.vision.PedroHiveHeadingLock
 import org.firstinspires.ftc.teamcode.teleop.vision.TeleOpVision
+import org.firstinspires.ftc.teamcode.teleop.vision.TeleOpAutoDog
 
 @TeleOp(name = "BioBuzz NextFTC Kotlin TeleOp")
 class BioBuzzTeleOp internal constructor(
@@ -49,6 +50,8 @@ class BioBuzzTeleOp internal constructor(
     private lateinit var shooter: ShooterSubsystem
     private lateinit var pinpoint: Localizer
     private lateinit var vision: TeleOpVision
+    // Auto Dog ball chase (hold gamepad 2 A); null when the ball camera is not configured.
+    private var autoDog: TeleOpAutoDog? = null
     private lateinit var shootingHold: ShootingDriveHold
     private lateinit var driver: DriverControlCommand
     private lateinit var mechanisms: ShooterIntakeCommand
@@ -117,14 +120,19 @@ class BioBuzzTeleOp internal constructor(
         applyLoggingMode()
         configureRobot(
             createPinpoint = { Constants.createPinpointLocalizer(hardwareMap) },
-            findCamera = { hardwareMap.tryGet(Limelight3A::class.java, "limelight")?.let(::SnapScriptVision) }
+            findCamera = { hardwareMap.tryGet(Limelight3A::class.java, "limelight")?.let(::SnapScriptVision) },
+            findBallCamera = { TeleOpAutoDog.open(hardwareMap) }
         )
         shooter.startVoltagePolling()
         diagnostics.initFieldPlot()
         vision.start()
     }
 
-    internal fun configureRobot(createPinpoint: () -> Localizer, findCamera: () -> SnapScriptVision?) {
+    internal fun configureRobot(
+        createPinpoint: () -> Localizer,
+        findCamera: () -> SnapScriptVision?,
+        findBallCamera: () -> TeleOpAutoDog? = { null }
+    ) {
         drive = DriveSubsystem(hardwareMap)
         intake = IntakeSubsystem(hardwareMap)
         shooter = ShooterSubsystem(hardwareMap)
@@ -139,12 +147,19 @@ class BioBuzzTeleOp internal constructor(
         bulkCaching.enableManual(hubs)
         bulkInputReader = BulkInputReader(hubs, listOf(shooter.flywheels.first()), drive.motors + shooter.flywheels)
         vision = TeleOpVision(findCamera())
-        driver = DriverControlCommand(drive, snapshotLocalizer, shootingHold, PedroHiveHeadingLock(follower), vision, profiler)
-        mechanisms = ShooterIntakeCommand(shooter, intake, drive, profiler)
+        autoDog = findBallCamera()
+        driver = DriverControlCommand(drive, snapshotLocalizer, shootingHold, PedroHiveHeadingLock(follower), vision, profiler, autoDog)
+        mechanisms = ShooterIntakeCommand(shooter, intake, drive, profiler) { driver.chasingTarget }
         addComponents(SubsystemComponent(drive, intake, shooter))
     }
 
+    // Point the robot at the field during init: the ball camera locks its exposure from that view.
+    override fun onWaitForStart() {
+        autoDog?.updateCameraLock()
+    }
+
     override fun onStartButtonPressed() {
+        autoDog?.reset()
         shooter.startBlockerControl()
         vision.reset()
         diagnostics.clearFieldPlot()
@@ -184,6 +199,7 @@ class BioBuzzTeleOp internal constructor(
         profiler.measure(LoopStage.VISION_ESTIMATES) {
             // Include the toggle's frame so heading lock can engage in the same loop.
             vision.update(snapshotLocalizer.pose(), driver.hiveAutoAim.enabled || g1.dpad_right)
+            autoDog?.update(snapshotLocalizer.pose())
         }
     }
 
@@ -225,6 +241,10 @@ class BioBuzzTeleOp internal constructor(
             } else {
                 diagnostics.addLoopInterval(telemetry, loopTiming)
             }
+            autoDog?.let { dog ->
+                telemetry.addData("Auto dog (hold G2 A)", "%s: %s", if (driver.chasing) "CHASING" else "ready", dog.describeTarget())
+                if (detailedLogging) telemetry.addData("Auto dog camera / mode", "%s / %s", dog.cameraStatus, dog.chaseModeLabel)
+            }
             diagnostics.addTimingRows(telemetry, profiler)
         }
         profiler.measure(LoopStage.TELEMETRY_UPDATE) { telemetry.update() }
@@ -264,6 +284,7 @@ class BioBuzzTeleOp internal constructor(
         val actions = listOf<() -> Unit>(
             { CommandManager.cancelAll() },
             { if (::vision.isInitialized) vision.stop() },
+            { autoDog?.close() },
             { if (::shooter.isInitialized) shooter.stopVoltagePolling() },
             { if (::shootingHold.isInitialized) shootingHold.stop() },
             { if (::drive.isInitialized) drive.forceStop() },

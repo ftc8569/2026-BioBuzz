@@ -12,13 +12,16 @@ import org.firstinspires.ftc.teamcode.subsystems.ShooterSubsystem
 import org.firstinspires.ftc.teamcode.subsystems.ShooterSubsystem.ControlMode
 import org.firstinspires.ftc.teamcode.diagnostics.LoopProfiler
 import org.firstinspires.ftc.teamcode.diagnostics.LoopStage
+import org.firstinspires.ftc.teamcode.autodog.AutoDogTuning
 
 /** Applies the driver's shot, blocker and intake requests to the buffered subsystem outputs. */
 internal class ShooterIntakeCommand(
     private val shooter: ShooterSubsystem,
     private val intake: IntakeSubsystem,
     private val drive: DriveSubsystem,
-    private val profiler: LoopProfiler
+    private val profiler: LoopProfiler,
+    /** True while Auto Dog is driving onto a ball; the intake then runs unless the driver says otherwise. */
+    private val autoDogIntake: () -> Boolean = { false }
 ) : Command() {
     private val blockerFeedDelay = BlockerFeedDelay()
     private val driveIntakeControls = DriveIntakeControls()
@@ -77,7 +80,10 @@ internal class ShooterIntakeCommand(
             manualBlockerOpen = manualBlockerOpen,
             minimumPower = driveIntakeControls.minimumPower(drive.commandedPowerMagnitude)
         )
-        intakePower = blockerFeedDelay.apply(requestedIntakePower, shooter.blockerOpen)
+        // G1 A still stops the intake, and any manual or feeding request wins over the chase.
+        val chaseIntake = requestedIntakePower == 0.0 && !g1.a && autoDogIntake()
+        val intakeRequest = if (chaseIntake) AutoDogTuning.intakePower else requestedIntakePower
+        intakePower = blockerFeedDelay.apply(intakeRequest, shooter.blockerOpen)
         intake.setPower(intakePower)
     }
 

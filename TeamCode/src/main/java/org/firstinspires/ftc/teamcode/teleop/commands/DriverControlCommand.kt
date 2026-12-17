@@ -9,6 +9,9 @@ import org.firstinspires.ftc.teamcode.teleop.vision.HiveAimRequest
 import org.firstinspires.ftc.teamcode.teleop.vision.HiveAutoAim
 import org.firstinspires.ftc.teamcode.teleop.vision.PedroHiveHeadingLock
 import org.firstinspires.ftc.teamcode.teleop.vision.TeleOpVision
+import org.firstinspires.ftc.teamcode.teleop.vision.TeleOpAutoDog
+import org.firstinspires.ftc.teamcode.autodog.DrivePower
+import org.firstinspires.ftc.teamcode.autodog.driveChase
 import org.firstinspires.ftc.teamcode.subsystems.DriveSubsystem
 import org.firstinspires.ftc.teamcode.diagnostics.LoopProfiler
 import org.firstinspires.ftc.teamcode.diagnostics.LoopStage
@@ -16,17 +19,22 @@ import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.sign
 
-/** Selects manual drive, a saved bearing, HIVE tracking, or stationary shooting hold. */
+/**
+ * Selects manual drive, a saved bearing, HIVE tracking, stationary shooting hold, or Auto Dog
+ * ball chasing (gamepad 2 A held; any driver stick input or a shot takes control back).
+ */
 internal class DriverControlCommand(
     private val drive: DriveSubsystem,
     private val localizer: SnapshotLocalizer,
     private val shootingHold: ShootingDriveHold,
     private val hiveHeadingLock: PedroHiveHeadingLock,
     private val vision: TeleOpVision,
-    private val profiler: LoopProfiler
+    private val profiler: LoopProfiler,
+    private val autoDog: TeleOpAutoDog? = null
 ) : Command() {
     private var controls = ControlSnapshot()
     private var aimPressed = false
+    private var chaseHeld = false
     private var previousSavePressed = false
     private var previousAimPressed = false
     private var savedHiveLocation: Pose? = null
@@ -42,6 +50,11 @@ internal class DriverControlCommand(
     var headingError: Double? = null
         private set
     val holdingPosition: Boolean get() = shootingHold.active
+    /** True while Auto Dog drives the robot this loop. */
+    var chasing = false
+        private set
+    /** True while Auto Dog drives onto a ball, so the intake should run. */
+    val chasingTarget: Boolean get() = chasing && autoDog?.aim != null
 
     init {
         named("Driver control")
@@ -51,11 +64,13 @@ internal class DriverControlCommand(
     fun sampleControls(g1: ControlSnapshot, g2: ControlSnapshot) {
         controls = g1
         aimPressed = g2.y
+        chaseHeld = g2.a
     }
 
     override val isDone: Boolean get() = false
 
     override fun start() {
+        chasing = false
         manualHiveTakeover = false
         hiveAutoAim.cancel()
     }
@@ -101,6 +116,16 @@ internal class DriverControlCommand(
 
         val shooting = (controls.right_bumper || controls.y) && !controls.left_bumper
         if (!shooting) manualHiveTakeover = false
+        val driverInput = abs(forward) > MANUAL_DRIVE_DEADBAND || abs(strafe) > MANUAL_DRIVE_DEADBAND || turningManually
+        chasing = autoDog != null && chaseHeld && !shooting && !driverInput
+        if (chasing) {
+            // Auto Dog drives; with no target the robot stops, so releasing G2 A is the dead-man switch.
+            rotatingToSavedHive = false
+            if (shootingHold.active) shootingHold.stop()
+            drive.driveChase(checkNotNull(autoDog).chasePower() ?: DrivePower.STOP)
+            headingError = null
+            return@measure
+        }
         val stationaryShooting = shooting && !hiveAutoAim.enabled && !manualHiveTakeover
         if (shooting && !shootingHold.active) rotatingToSavedHive = false
         val holding = (stationaryShooting || shootingHold.active) && profiler.measure(LoopStage.DRIVE_HOLD) {
@@ -127,6 +152,7 @@ internal class DriverControlCommand(
     }
 
     override fun stop(interrupted: Boolean) {
+        chasing = false
         hiveAutoAim.cancel()
         shootingHold.stop()
         drive.stop()
@@ -141,6 +167,7 @@ internal class DriverControlCommand(
 
     private companion object {
         const val MANUAL_TURN_DEADBAND = 0.05
+        const val MANUAL_DRIVE_DEADBAND = 0.05
         const val HEADING_TOLERANCE_RADIANS = 0.035
         const val TURN_GAIN = 0.8
         const val MIN_AUTO_TURN = 0.12

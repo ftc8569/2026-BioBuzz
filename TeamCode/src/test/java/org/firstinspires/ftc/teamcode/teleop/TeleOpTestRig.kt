@@ -18,11 +18,13 @@ import dev.nextftc.core.commands.CommandManager
 import org.firstinspires.ftc.robotcore.external.Telemetry
 import org.firstinspires.ftc.teamcode.diagnostics.LoopProfiler
 import org.firstinspires.ftc.teamcode.vision.SnapScriptVision
+import org.firstinspires.ftc.teamcode.teleop.vision.TeleOpAutoDog
 import org.mockito.Mockito.*
 
 /** Use real subsystems, commands and frame hooks against local hardware doubles. */
 internal class TeleOpTestRig(
     private val camera: SnapScriptVision? = null,
+    private val autoDog: TeleOpAutoDog? = null,
     nanoTime: () -> Long = { 0L },
     private val runFrameworkLoop: Boolean = false
 ) {
@@ -67,7 +69,7 @@ internal class TeleOpTestRig(
     }
 
     fun configure() {
-        op.configureRobot({ physical }, { camera })
+        op.configureRobot({ physical }, { camera }, { autoDog })
     }
 
     fun start() {

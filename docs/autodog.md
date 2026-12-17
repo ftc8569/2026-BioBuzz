@@ -203,3 +203,17 @@ python autodog_run.py robot --rc 192.168.43.1 --source limelight \
 ```
 
 `AutoDogLink.kt` must match `python/autodog/link.py` byte for byte.
+
+## In the main TeleOp
+
+`BioBuzz NextFTC Kotlin TeleOp` (`teleop/BioBuzzTeleOp.kt`) runs the same chase through
+`teleop/vision/TeleOpAutoDog.kt` when the `globalShutter` webcam is in the robot configuration.
+Without that camera the TeleOp behaves exactly as before.
+
+- **Hold gamepad 2 A** to chase the selected ball with the intake on. With nothing to chase the robot stops.
+- Any gamepad 1 stick input, or a shot (G1 Y / right bumper), takes control back immediately.
+- G1 A still stops the intake, and any manual or feeding intake request wins over the chase.
+- Point the robot at the field during init: the camera locks its exposure from that view.
+- The TeleOp's pose starts at zero; it is placed on the field at `AutoDogTuning.startXInches`,
+  `startYInches` and `startHeadingDeg`, like the standalone chase.
+- The laptop test stream and the chase-mode d-pad are only in the standalone Auto Dog OpModes.
