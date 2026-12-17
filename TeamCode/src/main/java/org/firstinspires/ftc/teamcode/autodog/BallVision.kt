@@ -32,6 +32,9 @@ class Blob(
     var stacked = false
 }
 
+/** An upright blob: balls on top of each other that merged. x, y is its top left corner. */
+class Stack(val x: Double, val y: Double, val w: Double, val h: Double, val color: Char)
+
 /**
  * Balls in a FLOWER stand on top of each other. Balls on the floor never look like that: one
  * behind another is only a few pixels higher in the image of a low camera, not a whole ball
@@ -46,8 +49,33 @@ object Stacking {
     /** In radii: how far above or below. Touching balls are 2 apart. */
     const val APART_MIN = 1.3
     const val APART_MAX = 2.9
+    /** A blob that is not round and this many times taller than wide is a stack of balls. */
+    const val TALL = 1.6
+    /** Radius of a ball over half the width of the stack it sits under or on. */
+    const val STRIP_SIZE_MIN = 0.6
+    const val STRIP_SIZE_MAX = 1.6
+    /** In radii: from the end of the stack to the ball's center. */
+    const val STRIP_GAP_MIN = -0.6
+    const val STRIP_GAP_MAX = 2.0
 
-    fun mark(blobs: List<Blob>) {
+    /**
+     * [stacks] are upright blobs: the upper balls of a FLOWER often merge into one tall blob,
+     * which is not a detection. The ball right under or on top of one is part of that stack.
+     */
+    fun mark(blobs: List<Blob>, stacks: List<Stack> = emptyList()) {
+        for (a in blobs) {
+            for (s in stacks) {
+                val half = s.w / 2.0
+                if (a.clump || a.color != s.color) continue
+                val ratio = a.radius / half
+                if (ratio < STRIP_SIZE_MIN || ratio > STRIP_SIZE_MAX) continue
+                val gap = maxOf(a.v - (s.y + s.h), s.y - a.v) // past the lower end, or past the upper end
+                if (Math.abs(a.u - (s.x + half)) <= ASIDE * maxOf(a.radius, half) &&
+                    gap >= STRIP_GAP_MIN * a.radius && gap <= STRIP_GAP_MAX * a.radius) {
+                    a.stacked = true
+                }
+            }
+        }
         for (a in blobs) {
             for (b in blobs) {
                 if (a === b || a.color != b.color || a.clump || b.clump) continue
@@ -75,6 +103,8 @@ object Stacking {
  * shadow, and wood, floor tiles and dark cloth of the same hue do not.
  */
 class BallDetector {
+    /** The upright blobs of the last frame: stacks of balls, in full-resolution pixels. */
+    val stacks = ArrayList<Stack>()
     private val small = Mat()
     private val hsv = Mat()
     private val mask = Mat()
@@ -103,6 +133,7 @@ class BallDetector {
         val minArea = v.minAreaPx / (shrink * shrink)
         val maxArea = v.maxAreaFraction * src.rows() * src.cols()
         val found = ArrayList<Blob>()
+        stacks.clear()
 
         fun range(hLo: Int, hHi: Int, sMin: Int, vMin: Int, out: Mat) = Core.inRange(
             hsv, Scalar(hLo.toDouble(), sMin.toDouble(), vMin.toDouble()), Scalar(hHi.toDouble(), 255.0, 255.0), out)
@@ -142,6 +173,16 @@ class BallDetector {
                     // detection at its center if it is big, solid and not a long strip (tape).
                     val clump = fill < v.minFill
                     var keep = !clump
+                    // Taller than wide: balls on top of each other that merged into one blob.
+                    var upright = false
+                    if (clump) {
+                        val box = Imgproc.boundingRect(contour)
+                        upright = box.height >= Stacking.TALL * box.width
+                        if (upright && area >= v.clumpMinAreaPx / (shrink * shrink)) {
+                            val k = shrink.toDouble()
+                            stacks.add(Stack(box.x * k, box.y * k, box.width * k, box.height * k, color))
+                        }
+                    }
                     if (clump && v.clumpColors.contains(color) && area >= v.clumpMinAreaPx / (shrink * shrink)) {
                         val box = Imgproc.minAreaRect(points).size
                         val short = minOf(box.width, box.height)
@@ -166,7 +207,7 @@ class BallDetector {
                     if (keep && (peakVMin <= 0 || peakV(contour) >= peakVMin)) {
                         found.add(Blob(
                             FrameMath.fullResolution(u, shrink), FrameMath.fullResolution(w, shrink),
-                            r * shrink, color, fill, area * shrink * shrink, clump))
+                            r * shrink, color, fill, area * shrink * shrink, clump).also { it.stacked = upright })
                     }
                 }
                 contour.release()
@@ -187,7 +228,7 @@ class BallDetector {
         collect(TrackerConfig.RED_NECTAR, v.redPeakVMin)
         range(v.blueHMin, v.blueHMax, v.blueSMin, v.blueVMin, mask)
         collect(TrackerConfig.BLUE_NECTAR, v.bluePeakVMin)
-        Stacking.mark(found)
+        Stacking.mark(found, stacks)
         return found
     }
 

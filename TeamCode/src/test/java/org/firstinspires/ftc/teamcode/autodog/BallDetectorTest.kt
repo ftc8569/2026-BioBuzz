@@ -194,4 +194,19 @@ class BallDetectorTest {
         assertEquals(blobs.joinToString { "${it.u},${it.v}" }, 5, blobs.size)
         assertEquals(listOf(true, true, true, false, false), blobs.map { it.stacked })
     }
+
+    @Test
+    fun `a ball under a merged stack is part of the stack`() {
+        val img = Mat(720, 1280, CvType.CV_8UC4, GREY)
+        for (v in listOf(100.0, 150.0, 200.0, 250.0)) Imgproc.circle(img, Point(300.0, v), 28, YELLOW, -1)
+        Imgproc.circle(img, Point(304.0, 315.0), 26, YELLOW, -1) // the bottom ball, apart from them
+        Imgproc.rectangle(img, Point(250.0, 282.0), Point(360.0, 286.0), GREY, -1)
+        Imgproc.circle(img, Point(250.0, 450.0), 40, YELLOW, -1) // on the floor in front
+        val detector = BallDetector()
+        val blobs = detector.detect(img).sortedBy { it.v }
+        assertEquals(blobs.joinToString { "${it.u},${it.v}" }, 2, blobs.size)
+        assertEquals(listOf(true, false), blobs.map { it.stacked })
+        assertEquals(1, detector.stacks.size)
+        assertTrue(detector.stacks[0].h > 3 * detector.stacks[0].w)
+    }
 }
