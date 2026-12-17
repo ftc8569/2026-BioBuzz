@@ -148,4 +148,37 @@ class BallDetectorTest {
             assertEquals("$where: nearest ball is the POLLEN", 'Y', target.color)
         }
     }
+
+    @Test
+    fun `a ball cut by the image edge keeps its center and size`() {
+        val img = Mat(720, 1280, CvType.CV_8UC4, GREY)
+        Imgproc.circle(img, Point(600.0, 760.0), 120, YELLOW, -1) // two thirds below the bottom edge
+        Imgproc.circle(img, Point(-50.0, 300.0), 100, YELLOW, -1) // three quarters left of the left edge
+        Imgproc.circle(img, Point(1000.0, 300.0), 60, YELLOW, -1) // all in view
+        val blobs = BallDetector().detect(img).sortedBy { it.u }
+        assertEquals(blobs.joinToString { "${it.color}@${it.u},${it.v} r${it.radius}" }, 3, blobs.size)
+        val (left, bottom, whole) = blobs
+        assertEquals(600.0, bottom.u, 6.0); assertEquals(760.0, bottom.v, 6.0); assertEquals(120.0, bottom.radius, 6.0)
+        assertEquals(-50.0, left.u, 8.0); assertEquals(300.0, left.v, 6.0); assertEquals(100.0, left.radius, 8.0)
+        assertEquals(1000.0, whole.u, 3.0); assertEquals(60.0, whole.radius, 3.0)
+        val saved = AutoDogVision.fitCutBalls
+        try {
+            AutoDogVision.fitCutBalls = false
+            val old = BallDetector().detect(img).minByOrNull { Math.abs(it.u - 600.0) }!!
+            assertTrue("without the fit the center is in the visible cap", Math.abs(old.v - 760.0) > 40)
+        } finally {
+            AutoDogVision.fitCutBalls = saved
+        }
+    }
+
+    @Test
+    fun `the circle fit finds a circle from an arc and refuses a straight edge`() {
+        val xs = DoubleArray(40) { 300 + 80 * Math.cos(Math.PI + it * Math.PI / 39) }
+        val ys = DoubleArray(40) { 100 + 80 * Math.sin(Math.PI + it * Math.PI / 39) } // v = 20..100
+        // Shift it so that the arc's ends are at the bottom edge of a 400 x 100 image.
+        val c = CutBall.fit(xs, DoubleArray(40) { ys[it] - 1.0 }, 400, 100, 80.0)!!
+        assertEquals(300.0, c[0], 1.0); assertEquals(99.0, c[1], 1.0); assertEquals(80.0, c[2], 1.0)
+        val line = CutBall.fit(DoubleArray(40) { 100.0 + it }, DoubleArray(40) { 50.0 + (it % 2) }, 400, 100, 20.0)
+        assertEquals(null, line)
+    }
 }

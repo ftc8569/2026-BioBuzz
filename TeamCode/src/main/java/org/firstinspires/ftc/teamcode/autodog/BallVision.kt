@@ -86,7 +86,23 @@ class BallDetector {
                     var u = center.x
                     var w = center.y
                     var r = radius[0].toDouble()
-                    val fill = if (r > 0) area / (Math.PI * r * r) else 0.0
+                    var fill = if (r > 0) area / (Math.PI * r * r) else 0.0
+                    if (v.fitCutBalls) {
+                        // Cut off by the image edge: the circle of its outline, judged against the part in view.
+                        val all = contour.toArray()
+                        val whole = CutBall.fit(
+                            DoubleArray(all.size) { all[it].x }, DoubleArray(all.size) { all[it].y },
+                            mask.cols(), mask.rows(), r)
+                        if (whole != null) {
+                            val seen = CutBall.areaInView(whole[0], whole[1], whole[2], mask.cols(), mask.rows())
+                            if (seen > 0 && area / seen >= v.minFill) {
+                                u = whole[0]
+                                w = whole[1]
+                                r = whole[2]
+                                fill = minOf(1.0, area / seen)
+                            }
+                        }
+                    }
                     // Balls that touch merge into one blob that is not round. It is kept as one
                     // detection at its center if it is big, solid and not a long strip (tape).
                     val clump = fill < v.minFill

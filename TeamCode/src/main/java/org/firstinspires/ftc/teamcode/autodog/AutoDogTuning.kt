@@ -112,6 +112,11 @@ object AutoDogVision {
     @JvmField var yellowSMin = 78
     @JvmField var yellowVMin = 90
     /**
+     * A round blob that touches the image edge gets the circle of its visible outline, not the
+     * enclosing circle of what is left of it (see CutBall). False gives the old behavior.
+     */
+    @JvmField var fitCutBalls = true
+    /**
      * A second yellow range, yellowSatHMin up to yellowHMin - 1, for saturation from
      * yellowSatSMin: POLLEN in daylight reads hue 21 to 23, where wood is too. Set
      * yellowSatHMin to yellowHMin to turn it off.
