@@ -61,6 +61,34 @@ object Stacking {
     const val STRIP_GAP_MIN = -0.6
     const val STRIP_GAP_MAX = 2.0
 
+    /** In radii to each side of the ball's center. */
+    const val COLUMN_WIDTH = 0.8
+    /** In radii above the center: the next ball up, and the one after. */
+    val COLUMN_BANDS = arrayOf(doubleArrayOf(1.2, 3.0), doubleArrayOf(3.0, 5.0))
+    /** Of each band that has the ball's color. */
+    const val COLUMN_SHARE = 0.4
+
+    /**
+     * True if the ball's color fills a column two balls tall right above it: the foot of a stack.
+     * The balls of a FLOWER are often hidden in part by its ribs, so they are neither round blobs
+     * nor one tall blob, but their color is still there above the ball at the foot. [mask] is the
+     * color's mask and u, v, r are in its pixels. Port of `column_above` in python/autodog/detect.py.
+     */
+    fun columnAbove(mask: Mat, u: Double, v: Double, r: Double): Boolean {
+        val x0 = maxOf(0, (u - COLUMN_WIDTH * r).toInt())
+        val x1 = minOf(mask.cols(), (u + COLUMN_WIDTH * r).toInt())
+        for (band in COLUMN_BANDS) {
+            val y0 = maxOf(0, (v - band[1] * r).toInt())
+            val y1 = maxOf(0, (v - band[0] * r).toInt())
+            if (y1 - y0 < 3 || x1 - x0 < 3) return false
+            val window = mask.submat(y0, y1, x0, x1)
+            val filled = Core.countNonZero(window)
+            window.release()
+            if (filled < COLUMN_SHARE * (y1 - y0) * (x1 - x0)) return false
+        }
+        return true
+    }
+
     /**
      * [stacks] are upright blobs: the upper balls of a FLOWER often merge into one tall blob,
      * which is not a detection. The ball right under or on top of one is part of that stack.
@@ -210,7 +238,9 @@ class BallDetector {
                     if (keep && (peakVMin <= 0 || peakV(contour) >= peakVMin)) {
                         found.add(Blob(
                             FrameMath.fullResolution(u, shrink), FrameMath.fullResolution(w, shrink),
-                            r * shrink, color, fill, area * shrink * shrink, clump).also { it.stacked = upright })
+                            r * shrink, color, fill, area * shrink * shrink, clump).also {
+                                it.stacked = upright || (!clump && Stacking.columnAbove(mask, u, w, r))
+                            })
                     }
                 }
                 contour.release()
