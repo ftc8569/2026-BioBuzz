@@ -41,9 +41,12 @@ class Stack(val x: Double, val y: Double, val w: Double, val h: Double, val colo
  * higher. Port of `mark_stacked` in python/autodog/detect.py.
  */
 object Stacking {
-    /** Radius of the other ball over this one's. */
-    const val SIZE_MIN = 0.7
-    const val SIZE_MAX = 1.43
+    /**
+     * Radius of the other ball over this one's. Balls in a stack are the same distance away, so
+     * the same size; of balls in a row on the floor the farther one is smaller.
+     */
+    const val SIZE_MIN = 0.85
+    const val SIZE_MAX = 1.18
     /** In radii: how far to the side the other ball's center may be. */
     const val ASIDE = 0.7
     /** In radii: how far above or below. Touching balls are 2 apart. */
@@ -52,8 +55,8 @@ object Stacking {
     /** A blob that is not round and this many times taller than wide is a stack of balls. */
     const val TALL = 1.6
     /** Radius of a ball over half the width of the stack it sits under or on. */
-    const val STRIP_SIZE_MIN = 0.6
-    const val STRIP_SIZE_MAX = 1.6
+    const val STRIP_SIZE_MIN = 0.8
+    const val STRIP_SIZE_MAX = 1.25
     /** In radii: from the end of the stack to the ball's center. */
     const val STRIP_GAP_MIN = -0.6
     const val STRIP_GAP_MAX = 2.0
