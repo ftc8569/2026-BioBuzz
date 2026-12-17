@@ -79,6 +79,12 @@ object AutoDogTuning {
     @JvmField var streamFps = 4.0
     @JvmField var streamJpegQuality = 80
 
+    // "Auto Dog Diagnostics": the web page on http://<robot>:webPort. Read at init.
+    @JvmField var webPort = AutoDogWeb.DEFAULT_PORT
+    /** Camera frames per second encoded as JPEG for the page. */
+    @JvmField var webFps = 6.0
+    @JvmField var webJpegQuality = 80
+
     /** Never chase a ball within flowerKeepOutM of a FLOWER's center. */
     @JvmField var avoidFlowers = true
     @JvmField var flowerKeepOutM = 0.25

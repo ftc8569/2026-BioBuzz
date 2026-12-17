@@ -91,6 +91,50 @@ The speed caps start low (forward 0.35, turn 0.40).
 `Targeting.kt` is a port of `python/autodog/targeting.py`. `TargetingGoldenTest` replays
 `src/test/resources/autodog/targeting_golden.txt` from the Python side.
 
+## Diagnostics web page ("Auto Dog Diagnostics")
+
+A second OpMode for tuning. It runs the camera, the detector, the tracker and the choice of
+what to chase exactly as "Auto Dog Chase" does, but it never commands a motor: it does not
+open the drive or the intake at all, so the robot can be pushed around the FIELD by hand.
+Everything runs from INIT on.
+
+Open `http://192.168.43.1:8570` in a browser on the robot's Wi-Fi (the Driver Station
+telemetry shows the address; the port is `AutoDogTuning.webPort`). The page is one file
+with nothing loaded from the internet. It shows:
+
+- the camera image as the detector saw it, with every detected ball circled in its color;
+- the field map with the robot, the tracks, the balls on the map, the aim and the four
+  FLOWER zones that are never chased;
+- how many detections the tracker rejected in the newest frame and why (`projection`,
+  `field`, `ramp`, `robot`, `raised`);
+- frame rate, detection time and latency;
+- an input for every threshold of `AutoDogVision`. A change applies at once and lasts
+  until the OpMode stops. Only these detector thresholds can be set from the web: nothing
+  there drives the robot. To keep a value, put it into the defaults of `AutoDogVision`.
+
+| Request | Answer |
+|---|---|
+| `GET /` | the page |
+| `GET /frame.jpg` | the newest camera frame; header `X-Frame-N` is its number |
+| `GET /state.json` | the newest tick (as in the test stream), the meta, the FLOWER zones, the detections of that frame, the thresholds |
+| `GET /params.json` | every `AutoDogVision` threshold |
+| `POST /set` | `name=value&name=value` as a form body or a query. An unknown name or a value that does not parse gives 400 and changes nothing. |
+
+From the laptop (BioBuzzAutoDog, `python/`), a tuning session under the real lights:
+
+```
+python -m autodog.robotweb show              # the robot's thresholds next to the laptop's
+python -m autodog.robotweb pull --frames 80  # save a run into runs/
+python -m autodog.iterate label runs/<run>   # only if the robot and the balls stood still
+python -m autodog.iterate tune --apply       # tune against every saved run
+python -m autodog.robotweb push              # send autodog_tuned.json to the running OpMode
+```
+
+`AutoDogWeb.kt` has no FTC or Android classes. To try the page without a robot:
+`AUTODOG_WEB_HOLD_S=120 ./gradlew :TeamCode:testDebugUnitTest --tests '*AutoDogWebTest*'`
+serves it on `http://127.0.0.1:8570` with a drawn frame run through the real detector and
+tracker.
+
 ## Test stream to a laptop
 
 While "Auto Dog Chase" runs (init included), it listens on TCP port `AutoDogTuning.streamPort`
