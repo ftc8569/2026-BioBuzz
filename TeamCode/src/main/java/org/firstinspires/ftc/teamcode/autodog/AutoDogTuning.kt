@@ -32,6 +32,19 @@ object AutoDogTuning {
 
     // Ball camera (the global shutter webcam). The mount and resolution are read when
     // START is pressed. Measure the mount on the robot; these are placeholders.
+    /**
+     * Hold the camera's exposure, gain and white balance once the stream has run for camSettleS,
+     * so that the picture does not change with what is in view (see CameraLock). Point the robot
+     * at the FIELD in init. A value of 0 below keeps what the camera chose; set one to force it.
+     */
+    @JvmField var camLock = true
+    @JvmField var camSettleS = 1.5
+    @JvmField var camExposureMs = 0.0
+    @JvmField var camGain = 0
+    @JvmField var camWhiteBalanceK = 0
+
+    fun cameraLock() = CameraLockSettings(camLock, camSettleS, camExposureMs, camGain, camWhiteBalanceK)
+
     @JvmField var camWidthPx = 1280
     @JvmField var camHeightPx = 720
     /** Lens ahead of the robot center. */

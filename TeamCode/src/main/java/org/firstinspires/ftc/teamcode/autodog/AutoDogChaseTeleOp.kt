@@ -9,6 +9,9 @@ import com.qualcomm.robotcore.eventloop.opmode.TeleOp
 import org.firstinspires.ftc.robotcore.external.hardware.camera.WebcamName
 import org.firstinspires.ftc.teamcode.subsystems.DriveSubsystem
 import org.firstinspires.ftc.teamcode.subsystems.IntakeSubsystem
+import org.firstinspires.ftc.robotcore.external.hardware.camera.controls.ExposureControl
+import org.firstinspires.ftc.robotcore.external.hardware.camera.controls.GainControl
+import org.firstinspires.ftc.robotcore.external.hardware.camera.controls.WhiteBalanceControl
 import org.firstinspires.ftc.vision.VisionPortal
 
 /**
@@ -81,8 +84,11 @@ class AutoDogChaseTeleOp : LinearOpMode() {
 
         // Show the camera and what it detects during init, so the mount and the color
         // thresholds can be checked on the Driver Station camera stream before driving.
+        val cameraLock = cameraLockFor(portal)
         while (opModeInInit()) {
+            cameraLock.update(System.nanoTime() / 1e9)
             out.addLine("Auto Dog (on-robot tracker)")
+            out.addData("Camera lock", cameraLock.status)
             if (portal == null) {
                 out.addData("Camera", "'$CAMERA_NAME' NOT OPENED: $cameraError")
             } else {
@@ -118,6 +124,7 @@ class AutoDogChaseTeleOp : LinearOpMode() {
             while (opModeIsActive()) {
                 val loc = odometry.read()
                 val now = System.nanoTime() / 1e9
+                cameraLock.update(now) // in case START came before the camera had settled
                 val (rx, ry) = FieldFrame.inchesToTracker(loc.x(), loc.y())
                 val theta = loc.heading()
                 tracker.poses.add(now, rx, ry, theta)
@@ -234,3 +241,12 @@ class AutoDogChaseTeleOp : LinearOpMode() {
         const val CAMERA_NAME = "globalShutter"
     }
 }
+
+/** The lock for the camera of [portal]; with no camera it waits forever. */
+fun cameraLockFor(portal: VisionPortal?) = CameraLock(
+    { AutoDogTuning.cameraLock() },
+    { portal?.cameraState == VisionPortal.CameraState.STREAMING },
+    { portal?.getCameraControl(ExposureControl::class.java) },
+    { portal?.getCameraControl(GainControl::class.java) },
+    { portal?.getCameraControl(WhiteBalanceControl::class.java) },
+)

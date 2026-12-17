@@ -78,10 +78,12 @@ class AutoDogDiagnosticsTeleOp : LinearOpMode() {
         var lastTick: TickResult? = null
         var lastFrame: FrameBalls? = null
         var tickJson: String? = null
+        val cameraLock = cameraLockFor(portal)
         try {
             while (!isStopRequested && (opModeInInit() || opModeIsActive())) {
                 val loc = odometry.read()
                 val now = System.nanoTime() / 1e9
+                cameraLock.update(now)
                 val (rx, ry) = FieldFrame.inchesToTracker(loc.x(), loc.y())
                 val theta = loc.heading()
                 tracker.poses.add(now, rx, ry, theta)
@@ -125,7 +127,7 @@ class AutoDogDiagnosticsTeleOp : LinearOpMode() {
                 val camera = if (portal == null) {
                     "'${AutoDogChaseTeleOp.CAMERA_NAME}' NOT OPENED: $cameraError"
                 } else {
-                    "%s %.0f fps".format(portal.cameraState, portal.fps)
+                    "%s %.0f fps; %s".format(portal.cameraState, portal.fps, cameraLock.status)
                 }
                 lastFrame?.let {
                     tickJson = StreamJson.tick(

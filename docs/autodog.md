@@ -163,6 +163,13 @@ frames, not the real camera.
 - **Mount.** Range comes from the camera's height and pitch, so a few degrees of pitch
   error moves a far ball a long way. Check it by placing a ball at a measured spot and
   comparing the "Target" telemetry with the tape measure.
+- **Camera lock.** A webcam picks its exposure and white balance from what is in view, so the
+  same ball changes color as the robot turns. Both auto dog OpModes hold the exposure, gain
+  and white balance that the camera chose about 1.5 s after its stream starts (`camLock`,
+  `camSettleS` in `AutoDogTuning`; telemetry line "Camera lock"). Point the robot at the FIELD
+  while it is in init. To use the same picture at every match, read the three values from the
+  telemetry once under the venue's lights and enter them as `camExposureMs`, `camGain` and
+  `camWhiteBalanceK`. A control the camera does not have is reported as "not lockable".
 - **Color thresholds.** The values in `AutoDogVision` come from recordings of real balls
   with this camera in indoor evening light (2026-12-02) and daylight (2026-12-17), plugged
   into a laptop. Yellow has a second range (`yellowSatHMin`, `yellowSatSMin`) for daylight,
