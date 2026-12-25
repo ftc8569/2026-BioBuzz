@@ -61,8 +61,10 @@ class SimLive {
                         "telemetry" to op.telemetry.all().map { listOf(it.first, it.second) }, "running" to (failure == null)))
                 }
                 publish()
-                page.restart?.countDown()
-                page.restart = null
+                synchronized(page) {
+                    page.restart?.countDown()
+                    page.restart = null
+                }
                 var wall = System.nanoTime()
                 while (page.restart == null && System.nanoTime() < until) {
                     if (failure == null) try {
@@ -134,7 +136,7 @@ class SimLive {
                 Triple("200 OK", json, "{}".toByteArray())
             }
             "POST /reset" -> {
-                val done = CountDownLatch(1).also { page.restart = it }
+                val done = synchronized(page) { page.restart ?: CountDownLatch(1).also { page.restart = it } }
                 val ok = done.await(8, TimeUnit.SECONDS)
                 Triple(if (ok) "200 OK" else "503 Service Unavailable", json, "{}".toByteArray())
             }

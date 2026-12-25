@@ -90,6 +90,8 @@ class SimAuto(
     var finishedAt: Double? = null; private set
     var target: Pose? = null; private set
     var error: String? = null; private set
+    /** What the auto dog drives at now, in field inches. */
+    var aim: Pair<Double, Double>? = null; private set
     private val clock = LongSupplier { world.nanos }
 
     private fun create(): GuardedAuto {
@@ -156,8 +158,9 @@ class SimAuto(
                     target = it.endPose()
                     trace.addPath(it)
                 }
+                aim = aim(auto)
                 val phase = field(GuardedAuto::class.java, "phase", auto) as String
-                trace.record(phase.removePrefix("LOOP "), shooter?.targetRpm ?: 0.0, aim(auto))
+                trace.record(phase.removePrefix("LOOP "), shooter?.targetRpm ?: 0.0, aim)
                 if (finishedAt == null && field(GuardedAuto::class.java, "routine", auto) == null) {
                     finishedAt = world.t
                     world.event("end", "Routine finished")

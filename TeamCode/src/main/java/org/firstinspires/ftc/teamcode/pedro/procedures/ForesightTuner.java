@@ -117,6 +117,9 @@ public class ForesightTuner extends Procedure {
                 "                c.maxAchievableStrafeVelocity.set("+strafeVelocity+");\n" +
                 "                c.naturalForwardDeceleration.set("+forwardDeceleration+");\n" +
                 "                c.naturalStrafeDeceleration.set("+strafeDeceleration+");\n" +
+                "\n" +
+                "                // Not tuned. Without it an auto can stop short of its last pose: docs/simulation.md\n" +
+                "                c.timeoutConstraint.set(1000.0);\n" +
                 "            }\n" +
                 "    );");
     }

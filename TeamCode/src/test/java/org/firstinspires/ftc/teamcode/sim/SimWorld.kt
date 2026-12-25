@@ -136,12 +136,16 @@ class SimWorld(val params: SimParams, start: SimPose, balls: List<SimBall> = emp
     private var touchingWall = false
     /** The hardest contact with a wall, in/s into it. Resting against or brushing a wall is a small number. */
     var hardestWallHit = 0.0; private set
+    private fun needs(p: SimPose) = extents(p).let { (x, y) -> listOf(x, y, x, y) }
     private fun room(p: SimPose) = listOf(p.x, p.y, FIELD - p.x, FIELD - p.y)
-    private val startNeeds = extents(start).let { (x, y) -> listOf(x, y, x, y) }
-    /** The least distance from the center to each wall: less than the robot's size if it starts there. */
-    private val startClearance = room(start).zip(startNeeds) { have, need -> min(have, need) }
-    /** How far the robot's outline reaches past a wall at the start pose. 0 when it fits. */
-    val startOverlap = room(start).zip(startNeeds) { have, need -> max(0.0, need - have) }.max()
+    /** How far the outline reaches past each wall at the start pose. Only that much is forgiven, all run long. */
+    private val startOverlap = room(start).zip(needs(start)) { have, need -> max(0.0, need - have) }
+
+    init {
+        val over = startOverlap.max()
+        if (over > 0.05) event("warning", "The start pose puts the %.0f x %.0f in robot %.1f in into the wall"
+            .format(params.length, params.width, over))
+    }
 
     fun event(type: String, text: String) { events += SimEvent(t, type, text) }
 
@@ -211,9 +215,9 @@ class SimWorld(val params: SimParams, start: SimPose, balls: List<SimBall> = emp
         }
         val before = pose
         val moved = pose * SimPose(vx * STEP, vy * STEP, omega * STEP)
-        val (ex, ey) = extents(moved)
-        val x = moved.x.coerceIn(min(ex, startClearance[0]), FIELD - min(ex, startClearance[2]))
-        val y = moved.y.coerceIn(min(ey, startClearance[1]), FIELD - min(ey, startClearance[3]))
+        val (left0, bottom0, right0, top0) = needs(moved).zip(startOverlap) { need, over -> need - over }
+        val x = moved.x.coerceIn(left0, FIELD - right0)
+        val y = moved.y.coerceIn(bottom0, FIELD - top0)
         val hit = x != moved.x || y != moved.y
         if (hit) {
             val into = max(if (x != moved.x) abs(cos(moved.h) * vx - sin(moved.h) * vy) else 0.0,
@@ -230,7 +234,7 @@ class SimWorld(val params: SimParams, start: SimPose, balls: List<SimBall> = emp
             vy = -sin(moved.h) * fx + cos(moved.h) * fy
         }
         // One contact lasts until the robot is clearly away from the wall again.
-        if (touchingWall && room(pose).zip(listOf(ex, ey, ex, ey)).all { (have, need) -> have > need + 0.5 }) touchingWall = false
+        if (touchingWall && room(pose).zip(listOf(left0, bottom0, right0, top0)).all { (have, need) -> have > need + 0.5 }) touchingWall = false
         pose = SimPose(x, y, moved.h)
         // Dead wheels measure what the robot really did, wall or not.
         val d = before.inverse() * pose
