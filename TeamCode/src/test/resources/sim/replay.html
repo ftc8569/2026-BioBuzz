@@ -1,0 +1,572 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Simulated runs</title>
+<style>
+/* ---- shared with the other page: keep both copies the same ---- */
+:root {
+  color-scheme: light dark;
+  --page: #f4f4f2; --panel: #ffffff; --ink: #191919; --ink2: #5c5c5c; --line: #d9d9d6; --press: #e6e6e2;
+  --mat: #ececea; --tile: #d6d6d2; --wall: #8a8a86;
+  --real: #00866f; --believed: #6a4ce2; --aim: #d4560f; --plan: #666666;
+  --redA: #c8302f; --blueA: #1f6fd0; --ballY: #f2b200; --ballR: #e03c3c; --ballB: #2a7de1;
+  --good: #006c10; --bad: #b92625; --warn: #8a5a00; --warnbg: #fff1cc; --badbg: #fde4e2;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --page: #0e0e0e; --panel: #191919; --ink: #efefef; --ink2: #a6a6a6; --line: #343434; --press: #333333;
+    --mat: #222222; --tile: #333333; --wall: #7a7a7a;
+    --real: #00b797; --believed: #9887ef; --aim: #f07a3c; --plan: #a6a6a6;
+    --redA: #eb6263; --blueA: #4a9bf5; --ballY: #f2b824; --ballR: #eb5455; --ballB: #4a9bf5;
+    --good: #53c556; --bad: #ff8580; --warn: #fbc24d; --warnbg: #3a2d0c; --badbg: #431c1b;
+  }
+}
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body { margin: 0; background: var(--page); color: var(--ink); font: 14px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; font-variant-numeric: tabular-nums; }
+h1, h2, h3, p { margin: 0; }
+h1 { font-size: 17px; line-height: 1.3; }
+h2 { font-size: 13px; line-height: 1.4; }
+button { font: inherit; color: inherit; background: var(--panel); border: 1px solid var(--line); border-radius: 4px; padding: 5px 12px; min-height: 32px; cursor: pointer; }
+button:hover { border-color: var(--ink2); }
+:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+button[aria-pressed="true"] { background: var(--ink); color: var(--panel); border-color: var(--ink); }
+canvas { display: block; }
+[hidden] { display: none !important; }
+.muted { color: var(--ink2); }
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 4px; padding: 10px 12px; }
+.panel > h2 { margin-bottom: 6px; }
+.wrap { overflow-wrap: anywhere; }
+.field { position: relative; aspect-ratio: 1; margin: 0 auto; width: 100%; }
+.field canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.legend { display: flex; flex-wrap: wrap; gap: 2px 14px; font-size: 12px; color: var(--ink2); }
+.legend span { display: inline-flex; align-items: center; gap: 5px; }
+.legend i { flex: none; width: 18px; height: 0; border-top: 2px solid; }
+.legend i.dash { border-top-style: dashed; }
+.legend i.dot { width: 10px; height: 10px; border: 1px solid var(--ink); border-radius: 50%; }
+.legend i.hatch { width: 14px; height: 12px; border: 1px dashed var(--ink2); background: repeating-linear-gradient(45deg, transparent 0 3px, var(--ink2) 3px 4px); }
+.readouts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px 14px; margin: 0; }
+.readouts dt { font-size: 12px; color: var(--ink2); }
+.readouts dd { margin: 0; font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
+.plot { position: relative; }
+.plot canvas { width: 100%; }
+.plothead { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 12px; }
+table { width: 100%; border-collapse: collapse; }
+td, th { text-align: left; vertical-align: top; padding: 4px 0; border-top: 1px solid var(--line); font-weight: 400; overflow-wrap: anywhere; }
+tr:first-child > td, tr:first-child > th { border-top: 0; }
+td:last-child { text-align: right; padding-left: 12px; font-weight: 600; }
+@media (max-width: 560px) { .readouts { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+/* ---- end shared ---- */
+#app { display: grid; grid-template-columns: 236px minmax(0, 1fr) 380px; gap: 12px; padding: 12px; }
+#list { padding: 0; display: flex; flex-direction: column; min-height: 0; }
+#list header { padding: 10px 12px; border-bottom: 1px solid var(--line); }
+#runs { overflow: auto; }
+#runs button { display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: 0 6px; width: 100%; text-align: left; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; padding: 8px 10px; }
+#runs button:hover { background: var(--press); }
+#runs button:focus-visible { outline-offset: -2px; }
+#runs button[aria-current="true"] { background: var(--ink); color: var(--panel); }
+#runs button[aria-current="true"] * { color: inherit; }
+#runs small { grid-column: 2; font-size: 12px; color: var(--ink2); overflow-wrap: anywhere; }
+.mark { font-weight: 700; }
+.pass { color: var(--good); }
+.fail { color: var(--bad); }
+.warn { color: var(--warn); }
+#main, #side { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+#head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 16px; }
+#head > div { min-width: 0; }
+#view { display: grid; grid-template-columns: minmax(0, 1fr) 132px; gap: 10px; align-items: center; }
+#view .field { max-width: max(300px, calc(100vh - 290px)); }
+#view .readouts { grid-template-columns: 1fr; gap: 8px; }
+#nosamples { position: absolute; top: 45%; left: 50%; transform: translate(-50%, -50%); width: max-content; }
+#bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+#play { min-width: 76px; }
+#clock { min-width: 108px; }
+#speeds { display: flex; margin-left: auto; }
+#speeds button { border-radius: 0; margin-left: -1px; padding: 5px 9px; }
+#scrub { position: relative; flex-basis: 100%; padding-top: 12px; }
+#seek { display: block; width: 100%; height: 24px; margin: 0; accent-color: var(--ink); cursor: pointer; }
+#ticks { position: absolute; top: 0; left: 8px; right: 8px; height: 12px; }
+#ticks button { position: absolute; top: 0; width: 11px; height: 12px; min-height: 0; padding: 0; margin-left: -5.5px; border: 0; border-radius: 0; background: none; }
+#ticks button::before { content: ""; display: block; width: 3px; height: 12px; margin: 0 auto; background: var(--c); }
+.keys { font-size: 12px; }
+kbd { font: inherit; font-size: 12px; border: 1px solid var(--line); border-radius: 3px; padding: 0 5px; }
+#events { max-height: 260px; overflow: auto; margin: 0 -12px -10px; border-top: 1px solid var(--line); }
+#events button { display: grid; grid-template-columns: 48px 62px minmax(0, 1fr); gap: 8px; width: 100%; min-height: 28px; text-align: left; border: 0; border-left: 4px solid transparent; border-radius: 0; padding: 4px 12px 4px 8px; }
+#events button:hover { background: var(--press); }
+#events button:focus-visible { outline-offset: -2px; }
+#events button[aria-current="true"] { background: var(--press); border-left-color: var(--ink); }
+#cursors > *, .cursor { position: absolute; top: 0; bottom: 18px; width: 0; border-left: 1.5px solid var(--ink); pointer-events: none; }
+.hover { border-left-style: dashed; border-left-color: var(--ink2); }
+.tip { position: absolute; top: 4px; padding: 4px 8px; background: var(--ink); color: var(--panel); border-radius: 3px; font-size: 12px; white-space: pre; pointer-events: none; z-index: 1; }
+.plot { cursor: pointer; touch-action: pan-y; }
+#empty { max-width: 560px; margin: 15vh auto; padding: 0 16px; }
+#empty p { margin-top: 8px; }
+@media (min-width: 1100px) {
+  #app { height: 100vh; }
+  #main, #side { overflow: auto; }
+  #side > * { flex: none; }
+}
+@media (max-width: 1099px) {
+  #app { grid-template-columns: minmax(0, 1fr); }
+  #runs { max-height: 184px; }
+  #view .field { max-width: 640px; }
+}
+@media (max-width: 760px) {
+  #view { grid-template-columns: minmax(0, 1fr); }
+  #view .readouts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+</style>
+</head>
+<body>
+<div id="empty" hidden>
+  <h1>No runs to show</h1>
+  <p>This file has no recorded runs in it. Run the simulator tests, then open the replay file they write.</p>
+</div>
+<div id="app" hidden>
+  <nav id="list" class="panel" aria-label="Runs">
+    <header><h1>Simulated runs</h1><div id="tally" class="muted"></div></header>
+    <div id="runs"></div>
+  </nav>
+  <main id="main">
+    <div id="head">
+      <div><h1 id="title" class="wrap"></h1><p id="desc" class="muted wrap"></p></div>
+      <div id="meta" class="muted wrap"></div>
+    </div>
+    <div id="view"><div class="field"><canvas id="field" role="img" aria-label="Field seen from above. The robot's position is also given in numbers beside it."></canvas><p id="nosamples" class="panel" hidden>Nothing was recorded in this run.</p></div>
+    <dl id="readouts" class="panel readouts"></dl></div>
+    <div id="legend" class="legend"></div>
+    <div id="bar" class="panel">
+      <button id="play">Play</button>
+      <span id="clock"></span>
+      <div id="speeds" role="group" aria-label="Playback speed"></div>
+      <div id="scrub">
+        <div id="ticks"></div>
+        <input id="seek" type="range" min="0" step="0.01" value="0" aria-label="Time in the run">
+      </div>
+      <span class="muted keys"><kbd>Space</kbd> play or pause &nbsp; <kbd>←</kbd> <kbd>→</kbd> half a second &nbsp; <kbd>Shift</kbd> with an arrow: one sample &nbsp; <kbd>↑</kbd> <kbd>↓</kbd> change run</span>
+    </div>
+  </main>
+  <aside id="side" aria-label="Checks, plots and events">
+    <section class="panel"><h2 id="checkhead">Checks</h2><table><tbody id="checks"></tbody></table></section>
+    <section class="panel">
+      <div class="plothead"><h2>Flywheel speed, rpm</h2><div class="legend"><span><i style="border-top-color:var(--real)"></i>Actual</span><span><i class="dash" style="border-top-color:var(--plan)"></i>Target</span></div></div>
+      <div class="plot" id="rpm"><canvas role="img" aria-label="Flywheel speed and target over time"></canvas></div>
+    </section>
+    <section class="panel">
+      <div class="plothead"><h2>Wheel power, −1 to 1</h2><span class="muted" style="font-size:12px">above the line is forward</span></div>
+      <div class="plot" id="wheels"><canvas role="img" aria-label="Power of each wheel over time"></canvas></div>
+    </section>
+    <section class="panel"><h2>Events</h2><div id="events"></div></section>
+  </aside>
+</div>
+<script>
+"use strict";
+const RUNS = /*__RUNS__*/[];
+// ---- shared with the other page: keep both copies the same ----
+// Text from runs and the simulator only reaches the page through textContent, never as HTML.
+const $ = id => document.getElementById(id);
+function el(tag, props, ...kids) {
+  const e = document.createElement(tag);
+  for (const k in props || {}) {
+    if (k === "class") e.className = props[k];
+    else if (k.startsWith("on")) e.addEventListener(k.slice(2), props[k]);
+    else e.setAttribute(k, props[k]);
+  }
+  e.append(...kids.filter(k => k != null).map(k => k instanceof Node ? k : String(k)));
+  return e;
+}
+const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+const fin = Number.isFinite;
+const num = (v, d = 0) => fin(v) ? v.toFixed(d).replace(/^-(0(\.0*)?)$/, "$1") : "–";
+const wrapAngle = a => Math.atan2(Math.sin(a), Math.cos(a));
+const deg = r => r * 180 / Math.PI;
+
+let C = {};
+function readColors() {
+  const s = getComputedStyle(document.documentElement);
+  for (const k of ["panel", "ink", "ink2", "line", "mat", "tile", "wall", "real", "believed", "aim", "plan", "redA", "blueA", "ballY", "ballR", "ballB"])
+    C[k] = s.getPropertyValue("--" + k).trim();
+}
+readColors();
+
+/** Matches the canvas's pixels to its size on the page. */
+function fit(canvas) {
+  const r = devicePixelRatio || 1, w = canvas.clientWidth, h = canvas.clientHeight;
+  const W = Math.round(w * r), H = Math.round(h * r);
+  if (canvas.width !== W || canvas.height !== H) { canvas.width = W; canvas.height = H; }
+  const g = canvas.getContext("2d");
+  g.setTransform(r, 0, 0, r, 0, 0);
+  g.clearRect(0, 0, w, h);
+  return { g, w, h };
+}
+
+/** Index of the last sample at or before t. */
+function indexAt(samples, t) {
+  let lo = 0, hi = samples.length - 1;
+  while (lo < hi) {
+    const m = (lo + hi + 1) >> 1;
+    if (samples[m].t <= t) lo = m; else hi = m - 1;
+  }
+  return lo;
+}
+
+/** The state a fraction f of the way from a to b. On/off values and text come from a. */
+function between(a, b, f) {
+  if (!b || f <= 0) return a;
+  f = Math.min(f, 1);
+  const mix = (p, q) => fin(p) && fin(q) ? p + (q - p) * f : p;
+  const out = { ...a };
+  for (const k of ["t", "x", "y", "px", "py", "rpm", "volts"]) out[k] = mix(a[k], b[k]);
+  for (const k of ["h", "ph"]) if (fin(a[k]) && fin(b[k])) out[k] = a[k] + wrapAngle(b[k] - a[k]) * f;
+  const next = new Map((b.b || []).map(p => [p[0], p]));
+  out.b = (a.b || []).map(p => { const q = next.get(p[0]); return q ? [p[0], mix(p[1], q[1]), mix(p[2], q[2])] : p; });
+  return out;
+}
+
+function poseError(s) {
+  if (![s.x, s.y, s.px, s.py].every(fin)) return null;
+  return { dist: Math.hypot(s.px - s.x, s.py - s.y), turn: fin(s.h) && fin(s.ph) ? Math.abs(deg(wrapAngle(s.ph - s.h))) : 0 };
+}
+const poseDiffers = e => !!e && (e.dist > 0.5 || e.turn > 2);
+
+/** Draws the field. trail: samples already driven; shots: samples where a shot was fired. */
+function drawField(canvas, run, s, trail, shots) {
+  const { g, w } = fit(canvas);
+  if (!w) return;
+  const size = run?.field?.size || 141.5, L = 26, T = 6, k = (w - L - T) / size;
+  const X = x => L + x * k, Y = y => T + (size - y) * k;
+  const line = pts => { g.beginPath(); pts.forEach((p, i) => i ? g.lineTo(X(p[0]), Y(p[1])) : g.moveTo(X(p[0]), Y(p[1]))); g.stroke(); };
+  g.font = "11px system-ui, sans-serif";
+  g.lineJoin = g.lineCap = "round";
+
+  g.fillStyle = C.mat; g.fillRect(X(0), Y(size), size * k, size * k);
+  g.globalAlpha = 0.07;
+  g.fillStyle = C.redA; g.fillRect(X(0), Y(size), size / 2 * k, size * k);
+  g.fillStyle = C.blueA; g.fillRect(X(size / 2), Y(size), size / 2 * k, size * k);
+  g.globalAlpha = 1;
+  g.strokeStyle = C.tile; g.lineWidth = 1;
+  for (let i = 1; i < 6; i++) { const v = size * i / 6; line([[v, 0], [v, size]]); line([[0, v], [size, v]]); }
+  g.strokeStyle = C.wall; g.lineWidth = 2;
+  g.strokeRect(X(0), Y(size), size * k, size * k);
+  g.lineWidth = 4;
+  g.strokeStyle = C.redA; line([[0, 0], [0, size]]);
+  g.strokeStyle = C.blueA; line([[size, 0], [size, size]]);
+
+  g.fillStyle = C.ink2;
+  for (let i = 0; i <= 6; i += 2) {
+    const v = size * i / 6, text = String(Math.round(v));
+    g.textAlign = i === 6 ? "right" : i ? "center" : "left"; g.textBaseline = "top";
+    g.fillText(text, X(v), Y(0) + 7);
+    g.textAlign = "right"; g.textBaseline = i === 6 ? "top" : i ? "middle" : "bottom";
+    g.fillText(text, L - 6, Y(v));
+  }
+
+  for (const f of run?.field?.flowers || []) {
+    g.save();
+    g.beginPath(); g.arc(X(f[0]), Y(f[1]), f[2] * k, 0, 7); g.clip();
+    g.strokeStyle = C.ink2; g.globalAlpha = 0.35; g.lineWidth = 1;
+    const r = f[2];
+    for (let o = -2 * r; o < 2 * r; o += 9 / k) line([[f[0] - r + o, f[1] - r], [f[0] + r + o, f[1] + r]]);
+    g.restore();
+    g.strokeStyle = C.ink2; g.lineWidth = 1; g.setLineDash([4, 3]);
+    g.beginPath(); g.arc(X(f[0]), Y(f[1]), f[2] * k, 0, 7); g.stroke(); g.setLineDash([]);
+  }
+
+  const plan = run?.plan || [];
+  if (plan.length > 1) {
+    g.strokeStyle = C.plan; g.lineWidth = 2; g.setLineDash([7, 6]); line(plan); g.setLineDash([]);
+    const e = plan[plan.length - 1];
+    g.beginPath(); g.arc(X(e[0]), Y(e[1]), 5, 0, 7); g.stroke();
+  }
+  if (trail && trail.length > 1) { g.strokeStyle = C.real; g.lineWidth = 2.5; line(trail.map(p => [p.x, p.y])); }
+
+  for (const p of shots || []) {
+    g.strokeStyle = C.aim; g.lineWidth = 2;
+    line([[p.x - 4 / k, p.y - 4 / k], [p.x + 4 / k, p.y + 4 / k]]); line([[p.x - 4 / k, p.y + 4 / k], [p.x + 4 / k, p.y - 4 / k]]);
+  }
+  if (!s) return;
+
+  const kind = new Map((run?.balls || []).map(b => [b.id, b.color]));
+  for (const [id, x, y] of s.b || []) {
+    g.beginPath(); g.arc(X(x), Y(y), Math.max(4, (kind.get(id) === "Y" ? 1.4 : 1.8) * k), 0, 7);
+    g.fillStyle = C["ball" + kind.get(id)] || C.ink2; g.fill();
+    g.strokeStyle = C.ink; g.lineWidth = 1; g.stroke();
+  }
+  if (![s.x, s.y, s.h].every(fin)) return;
+
+  if (s.aim) {
+    const [ax, ay] = s.aim, u = 1 / k;
+    g.strokeStyle = C.aim; g.lineWidth = 1.5; g.setLineDash([3, 4]); line([[s.x, s.y], s.aim]); g.setLineDash([]);
+    g.beginPath(); g.arc(X(ax), Y(ay), 6, 0, 7); g.stroke();
+    line([[ax - 10 * u, ay], [ax + 10 * u, ay]]); line([[ax, ay - 10 * u], [ax, ay + 10 * u]]);
+  }
+
+  const len = (run?.robot?.length || 18) * k, wid = (run?.robot?.width || 18) * k;
+  const at = (x, y, h, draw) => { g.save(); g.translate(X(x), Y(y)); g.rotate(-h); draw(); g.restore(); };
+  at(s.x, s.y, s.h, () => {
+    const tint = run?.alliance === "red" ? C.redA : run?.alliance === "blue" ? C.blueA : C.ink2;
+    g.fillStyle = C.panel; g.fillRect(-len / 2, -wid / 2, len, wid);
+    g.fillStyle = tint; g.globalAlpha = 0.3; g.fillRect(-len / 2, -wid / 2, len, wid); g.globalAlpha = 1;
+    g.strokeStyle = C.ink; g.lineWidth = 2; g.strokeRect(-len / 2, -wid / 2, len, wid);
+    // The front is the intake side: a thick bar, plus an arrow pointing out of it.
+    const bar = Math.max(4, len * 0.13);
+    g.fillStyle = C.ink; g.fillRect(len / 2 - bar, -wid / 2, bar, wid);
+    g.beginPath(); g.moveTo(len * 0.26, 0); g.lineTo(-len * 0.12, -wid * 0.24); g.lineTo(-len * 0.12, wid * 0.24); g.closePath(); g.fill();
+    if (Math.abs(s.intake) > 0.02) {   // rollers turning: arrows into or out of the front
+      g.strokeStyle = C.ink; g.lineWidth = 2;
+      const a = len / 2 + 5, b = a + 6, tip = s.intake > 0 ? a : b, tail = s.intake > 0 ? b : a;
+      for (const y of [-wid / 4, wid / 4]) { g.beginPath(); g.moveTo(tail, y - 5); g.lineTo(tip, y); g.lineTo(tail, y + 5); g.stroke(); }
+    }
+  });
+  if (poseDiffers(poseError(s)) && fin(s.ph)) at(s.px, s.py, s.ph, () => {
+    g.strokeStyle = C.believed; g.lineWidth = 2; g.setLineDash([5, 4]);
+    g.strokeRect(-len / 2, -wid / 2, len, wid); g.setLineDash([]);
+    g.beginPath(); g.moveTo(0, 0); g.lineTo(len / 2, 0); g.stroke();
+  });
+}
+
+const PLOT = { left: 44, right: 8, axis: 18, gap: 8 };
+/** Time plots stacked on one time axis. rows: [{h, lo, hi, ticks, label, series:[{get, color, dash, fill}]}] */
+function drawPlots(canvas, samples, t0, t1, rows) {
+  canvas.style.height = rows.reduce((a, r) => a + r.h + PLOT.gap, PLOT.axis) + "px";
+  const { g, w, h } = fit(canvas), x0 = PLOT.left, x1 = w - PLOT.right;
+  const X = t => x0 + (t - t0) / (t1 - t0) * (x1 - x0);
+  g.font = "11px system-ui, sans-serif"; g.lineJoin = "round";
+  const step = [0.5, 1, 2, 5, 10, 20, 30, 60].find(s => (t1 - t0) / s <= (x1 - x0) / 42) || 120;
+  g.textBaseline = "bottom"; g.textAlign = "center";
+  for (let t = Math.ceil(t0 / step) * step; t <= t1 + 1e-6; t += step) {
+    g.strokeStyle = C.line; g.lineWidth = 1;
+    g.beginPath(); g.moveTo(X(t), 4); g.lineTo(X(t), h - PLOT.axis); g.stroke();
+    g.fillStyle = C.ink2; g.fillText(num(t, step < 1 ? 1 : 0) + (X(t) < x1 - 12 ? " s" : ""), Math.min(X(t), x1 - 6), h);
+  }
+  let top = 4;
+  for (const r of rows) {
+    const Y = v => top + r.h - (clamp(v, r.lo, r.hi) - r.lo) / (r.hi - r.lo) * r.h;
+    g.textAlign = "right"; g.textBaseline = "middle";
+    for (const v of r.ticks) {
+      g.strokeStyle = v === 0 ? C.wall : C.line; g.lineWidth = 1;
+      g.beginPath(); g.moveTo(x0, Y(v)); g.lineTo(x1, Y(v)); g.stroke();
+      if (!r.label) { g.fillStyle = C.ink2; g.fillText(num(v), x0 - 6, Math.max(Y(v), 6)); }
+    }
+    if (r.label) { g.fillStyle = C.ink; g.fillText(r.label, x0 - 6, top + r.h / 2); }
+    g.save(); g.beginPath(); g.rect(x0, top - 2, x1 - x0, r.h + 4); g.clip();
+    for (const s of r.series) {
+      g.strokeStyle = g.fillStyle = C[s.color]; g.lineWidth = s.dash ? 1.5 : 2; g.setLineDash(s.dash ? [5, 4] : []);
+      const path = new Path2D(), area = new Path2D();
+      let open = false, last = 0;
+      for (const p of samples) {
+        const v = s.get(p);
+        if (!fin(v)) { if (open) area.lineTo(last, Y(0)); open = false; continue; }
+        const x = X(p.t);
+        if (!open) { path.moveTo(x, Y(v)); area.moveTo(x, Y(0)); }
+        path.lineTo(x, Y(v)); area.lineTo(x, Y(v)); open = true; last = x;
+      }
+      if (open) area.lineTo(last, Y(0));
+      if (s.fill) { g.globalAlpha = 0.18; g.fill(area); g.globalAlpha = 1; }
+      g.lineWidth = s.fill ? 1.5 : g.lineWidth; g.stroke(path);
+    }
+    g.restore();
+    top += r.h + PLOT.gap;
+  }
+}
+const WHEELS = ["FL", "FR", "BL", "BR"], WHEEL_NAMES = ["front left", "front right", "back left", "back right"];
+function rpmRows(samples, h) {
+  let hi = 0, lo = 0;
+  for (const s of samples) for (const v of [s.rpm, s.target]) if (fin(v)) { hi = Math.max(hi, v); lo = Math.min(lo, v); }
+  const step = [100, 200, 500, 1000, 2000, 5000].find(s => (hi - lo) / s <= 5) || 10000;
+  hi = Math.max(step, Math.ceil(hi * 1.03 / step) * step); lo = Math.floor(lo / step) * step;
+  const ticks = [];
+  for (let v = lo; v <= hi; v += step) ticks.push(v);
+  return [{ h, lo, hi, ticks, series: [{ get: s => s.target, color: "plan", dash: true }, { get: s => s.rpm, color: "real" }] }];
+}
+const wheelRows = h => WHEELS.map((label, i) => ({ h, lo: -1, hi: 1, ticks: [0], label, series: [{ get: s => s.w?.[i], color: "real", fill: true }] }));
+
+const READOUTS = [
+  ["Stage", s => s.stage || "–"],
+  ["Position", s => `${num(s.x, 1)}, ${num(s.y, 1)} in`],
+  ["Heading", s => fin(s.h) ? num(deg(wrapAngle(s.h))) + "°" : "–"],
+  ["Odometry error", s => { const e = poseError(s); return e ? `${num(e.dist, 1)} in, ${num(e.turn, 1)}°` : "–"; }],
+  ["Flywheel / target", s => `${num(s.rpm)} / ${num(s.target)} rpm`],
+  ["Blocker", s => s.blocker ? "Open" : "Closed"],
+  ["Intake", s => !fin(s.intake) ? "–" : Math.abs(s.intake) <= 0.02 ? "Off" : `${s.intake > 0 ? "In" : "Out"} ${num(Math.abs(s.intake) * 100)}%`],
+  ["Battery", s => num(s.volts, 1) + " V"],
+];
+function buildReadouts(dl) {
+  const cells = READOUTS.map(([name]) => { const dd = el("dd", null, "–"); dl.append(el("div", null, el("dt", null, name), dd)); return dd; });
+  return s => READOUTS.forEach(([, get], i) => { const v = s ? get(s) : "–"; if (cells[i].textContent !== v) cells[i].textContent = v; });
+}
+function buildLegend(box, live) {
+  const item = (cls, color, text) => el("span", null, el("i", { class: cls, style: (cls === "dot" ? "background:" : "border-top-color:") + `var(--${color})` }), text);
+  box.append(item("", "real", "Path driven"));
+  box.append(item("dash", "plan", "Planned path"));
+  box.append(item("dash", "believed", "Where the robot thinks it is, when wrong"), item("", "aim", live ? "Aim point" : "Aim point; × is where a shot was fired"),
+    item("dot", "ballY", "Pollen"), item("dot", "ballR", "Red nectar"), item("dot", "ballB", "Blue nectar"),
+    el("span", null, el("i", { class: "hatch" }), "Flower, no ball chasing"));
+}
+function onLook(redraw) {
+  matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => { readColors(); redraw(); });
+  const ro = new ResizeObserver(redraw);
+  document.querySelectorAll(".field, .plot").forEach(e => ro.observe(e));
+}
+// ---- end shared ----
+
+const TICK = { shot: "--aim", pickup: "--real", warning: "--bad", phase: "--ink2", end: "--ink", input: "--believed" };
+const result = r => !r.checks?.length ? { mark: "–", cls: "muted", text: "No checks" }
+  : r.checks.every(c => c.ok) ? { mark: "✓", cls: "pass", text: "Pass" }
+  : { mark: "✕", cls: "fail", text: `${r.checks.filter(c => !c.ok).length} of ${r.checks.length} checks failed` };
+
+let run, samples = [], shots = [], events = [], end = 0, now = 0, playing = false, speed = 1, last = 0, eventRow = -1;
+const showReadouts = buildReadouts($("readouts"));
+buildLegend($("legend"));
+
+const plots = ["rpm", "wheels"].map(id => {
+  const box = $(id), cursor = el("div", { class: "cursor" }), hover = el("div", { class: "cursor hover", hidden: "" }), tip = el("div", { class: "tip", hidden: "" });
+  box.append(cursor, hover, tip);
+  const span = () => box.clientWidth - PLOT.left - PLOT.right;
+  const timeAt = e => clamp((e.clientX - box.getBoundingClientRect().left - PLOT.left) / span(), 0, 1) * end;
+  const place = (node, t) => node.style.left = PLOT.left + (end ? t / end : 0) * span() + "px";
+  box.addEventListener("pointerdown", e => { if (e.button) return; if (e.pointerType === "mouse") box.setPointerCapture(e.pointerId); seek(timeAt(e)); });
+  box.addEventListener("pointermove", e => {
+    if (e.pointerType !== "mouse" || !samples.length) return;
+    const t = timeAt(e), s = samples[indexAt(samples, t)];
+    if (e.buttons & 1) seek(t);
+    place(hover, t);
+    tip.textContent = `${num(t, 2)} s\n` + (id === "rpm" ? `Actual ${num(s.rpm)}\nTarget ${num(s.target)}` : WHEELS.map((n, i) => `${n} ${num(s.w?.[i], 2)}`).join("\n"));
+    hover.hidden = tip.hidden = false;
+    const x = parseFloat(hover.style.left);
+    tip.style.left = (x > box.clientWidth / 2 ? x - tip.offsetWidth - 8 : x + 8) + "px";
+  });
+  box.addEventListener("pointerleave", () => { hover.hidden = tip.hidden = true; });
+  return { canvas: box.querySelector("canvas"), move: () => place(cursor, now) };
+});
+
+function drawStatic() {
+  drawPlots(plots[0].canvas, samples, 0, end || 1, rpmRows(samples, 110));
+  drawPlots(plots[1].canvas, samples, 0, end || 1, wheelRows(34));
+}
+
+function show() {
+  let s = null, trail = [];
+  if (samples.length) {
+    const i = indexAt(samples, now), a = samples[i], b = samples[i + 1];
+    s = between(a, b, b && b.t > a.t ? (now - a.t) / (b.t - a.t) : 0);
+    trail = samples.slice(0, i + 1); trail.push(s);
+  }
+  drawField($("field"), run, s, trail, shots.filter(e => e.t <= now).map(e => e.at));
+  showReadouts(s);
+  plots.forEach(p => p.move());
+  $("clock").textContent = `${num(now, 2)} / ${num(end, 1)} s`;
+  $("seek").value = now;
+  $("seek").setAttribute("aria-valuetext", num(now, 1) + " seconds");
+  let row = -1;
+  events.forEach((e, i) => { if (e.t <= now + 1e-3) row = i; });
+  if (row !== eventRow) {
+    const rows = $("events").children;
+    rows[eventRow]?.removeAttribute("aria-current");
+    eventRow = row;
+    const r = rows[row], box = $("events");
+    if (r) {
+      r.setAttribute("aria-current", "true");
+      const top = r.offsetTop - box.offsetTop;   // scroll only the list, never the page
+      if (top < box.scrollTop) box.scrollTop = top;
+      else if (top + r.offsetHeight > box.scrollTop + box.clientHeight) box.scrollTop = top + r.offsetHeight - box.clientHeight;
+    } else box.scrollTop = 0;
+  }
+}
+
+function seek(t) { now = clamp(t, 0, end); show(); }
+function play(on) {
+  if (on && now >= end - 1e-3) now = 0;
+  playing = on && end > 0;
+  $("play").textContent = playing ? "Pause" : "Play";
+  if (playing) { last = performance.now(); requestAnimationFrame(frame); }
+  show();
+}
+function step(d) {   // to the next or previous sample
+  if (!samples.length) return;
+  if (playing) play(false);
+  let i = indexAt(samples, now + 1e-6);
+  if (d > 0 || samples[i].t >= now - 1e-6) i += d;
+  seek(samples[clamp(i, 0, samples.length - 1)].t);
+}
+let queued = 0;
+function frame(at) {
+  if (!playing || at === queued) return;   // one step per frame, even after a quick pause and play
+  queued = at;
+  now = Math.min(end, now + Math.max(0, at - last) / 1000 * speed);
+  last = at;
+  if (now >= end) play(false); else { show(); requestAnimationFrame(frame); }
+}
+
+function select(i) {
+  run = RUNS[i];
+  samples = run.samples || [];
+  end = Math.max(run.duration || 0, samples.length ? samples[samples.length - 1].t : 0);
+  events = [...(run.events || [])].sort((a, b) => a.t - b.t);
+  shots = samples.length ? events.filter(e => e.type === "shot").map(e => ({ t: e.t, at: samples[indexAt(samples, e.t)] })) : [];
+  now = 0; eventRow = -1;
+  [...$("runs").children].forEach((b, j) => j === i ? b.setAttribute("aria-current", "true") : b.removeAttribute("aria-current"));
+  const row = $("runs").children[i], box = $("runs"), top = row.offsetTop - box.offsetTop;
+  if (top < box.scrollTop || top + row.offsetHeight > box.scrollTop + box.clientHeight) box.scrollTop = top - 40;
+
+  $("nosamples").hidden = samples.length > 0;
+  $("title").textContent = run.title || run.id;
+  $("desc").textContent = run.description || "";
+  $("meta").textContent = [run.opMode, { red: "Red alliance", blue: "Blue alliance" }[run.alliance]].filter(Boolean).join(", ");
+  $("seek").max = end;
+  const res = result(run);
+  $("checkhead").replaceChildren("Checks: ", el("span", { class: res.cls }, `${res.mark} ${res.text}`));
+  $("checks").replaceChildren(...(run.checks || []).map(c => el("tr", null,
+    el("td", null, el("span", { class: "mark " + (c.ok ? "pass" : "fail") }, c.ok ? "✓ " : "✕ Failed: "), c.label), el("td", null, c.value ?? ""))));
+  $("ticks").replaceChildren(...events.map(e => {
+    const b = el("button", { tabindex: "-1", "aria-hidden": "true", title: `${num(e.t, 1)} s, ${e.type}: ${e.text}`, onclick: () => seek(e.t) });
+    b.style.left = (end ? clamp(e.t / end, 0, 1) * 100 : 0) + "%"; b.style.setProperty("--c", `var(${TICK[e.type] || "--ink2"})`);
+    return b;
+  }));
+  $("events").replaceChildren(...(events.length ? events.map(e => el("button", { onclick: () => seek(e.t) },
+    el("span", { class: "muted" }, num(e.t, 2)), el("span", { class: e.type === "warning" ? "warn mark" : "muted" }, e.type), el("span", { class: "wrap" }, e.text)))
+    : [el("p", { class: "muted", style: "padding:8px 12px" }, "No events in this run.")]));
+  try { history.replaceState(null, "", "#" + encodeURIComponent(run.id)); } catch { /* some viewers forbid it */ }
+  play(false);
+  drawStatic();
+}
+const current = () => RUNS.indexOf(run);
+
+if (!RUNS.length) $("empty").hidden = false;
+else {
+  $("app").hidden = false;
+  const passed = RUNS.filter(r => result(r).cls === "pass").length, failed = RUNS.filter(r => result(r).cls === "fail").length, none = RUNS.length - passed - failed;
+  $("tally").textContent = `${passed} passed, ${failed} failed` + (none ? `, ${none} without checks` : "");
+  $("runs").append(...RUNS.map((r, i) => {
+    const res = result(r);
+    return el("button", { onclick: () => select(i) }, el("span", { class: "mark " + res.cls, "aria-hidden": "true" }, res.mark), el("span", { class: "wrap" }, r.title || r.id),
+      el("small", null, `${res.text}, ${num(r.duration, 1)} s` + (r.alliance === "red" || r.alliance === "blue" ? `, ${r.alliance}` : "")));
+  }));
+  $("speeds").append(...[0.5, 1, 2, 4].map(v => el("button", { "aria-pressed": v === 1, onclick: e => {
+    speed = v; for (const b of $("speeds").children) b.setAttribute("aria-pressed", b === e.currentTarget);
+  } }, v + "×")));
+  $("play").onclick = () => play(!playing);
+  $("seek").oninput = e => seek(+e.target.value);
+  addEventListener("keydown", e => {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.key === " ") { if (!e.repeat) play(!playing); }
+    else if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+      const d = e.key === "ArrowLeft" ? -1 : 1;
+      if (e.shiftKey) step(d);
+      else seek(now + d * 0.5);
+    }
+    else if (e.key === "ArrowUp" || e.key === "ArrowDown") select(clamp(current() + (e.key === "ArrowUp" ? -1 : 1), 0, RUNS.length - 1));
+    else return;
+    e.preventDefault();
+  });
+  // Space on a focused button would also press it when released.
+  addEventListener("keyup", e => { if (e.key === " ") e.preventDefault(); });
+  let wanted = ""; try { wanted = decodeURIComponent(location.hash.slice(1)); } catch { /* not one of ours */ }
+  select(Math.max(0, RUNS.findIndex(r => String(r.id) === wanted)));
+  onLook(() => { drawStatic(); show(); });
+}
+</script>
+</body>
+</html>

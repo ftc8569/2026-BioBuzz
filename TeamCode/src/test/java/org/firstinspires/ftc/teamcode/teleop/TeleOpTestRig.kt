@@ -31,8 +31,10 @@ internal class TeleOpTestRig(
     val profiler = LoopProfiler(nanoTime)
     var displayNanos = 0L
     private val refresh = TelemetryRefresh { displayNanos }
+    // Mockito matches the whole constructor, so it needs the default clock too.
+    private val wallClock: () -> Long = System::nanoTime
     val op = if (runFrameworkLoop) {
-        mock(BioBuzzTeleOp::class.java, withSettings().useConstructor(profiler, refresh, true).defaultAnswer(CALLS_REAL_METHODS))
+        mock(BioBuzzTeleOp::class.java, withSettings().useConstructor(profiler, refresh, true, wallClock).defaultAnswer(CALLS_REAL_METHODS))
     } else {
         BioBuzzTeleOp(profiler, refresh, true)
     }

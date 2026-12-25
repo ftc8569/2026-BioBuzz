@@ -1,0 +1,256 @@
+package org.firstinspires.ftc.teamcode.sim
+
+import org.firstinspires.ftc.teamcode.autos.BluePreloadParkClose
+import org.firstinspires.ftc.teamcode.autos.BluePreloadParkFar
+import org.firstinspires.ftc.teamcode.autos.GuardedAuto
+import org.firstinspires.ftc.teamcode.autos.BlueAutoDogTest
+import org.firstinspires.ftc.teamcode.autos.MoveForwardLeft
+import org.firstinspires.ftc.teamcode.autos.RedAutoDogTest
+import org.firstinspires.ftc.teamcode.autos.RedPreloadParkClose
+import org.firstinspires.ftc.teamcode.autos.RedPreloadParkFar
+import org.firstinspires.ftc.teamcode.autos.old.BackupAutoBlueLeft
+import org.firstinspires.ftc.teamcode.autos.old.BackupAutoBlueRight
+import org.firstinspires.ftc.teamcode.autos.old.BackupAutoRedLeft
+import org.firstinspires.ftc.teamcode.autos.old.BackupAutoRedRight
+import org.firstinspires.ftc.teamcode.autos.old.BasicBlueAuto
+import org.firstinspires.ftc.teamcode.autos.old.BioBuzzAuto
+import org.firstinspires.ftc.teamcode.autos.old.BioBuzzAutoBlue
+import org.firstinspires.ftc.teamcode.autos.old.BioBuzzRed1_5
+import org.junit.AfterClass
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.BeforeClass
+import org.junit.Test
+import java.io.File
+import kotlin.math.abs
+import kotlin.math.atan2
+import kotlin.math.hypot
+
+/**
+ * Drives the team's real OpModes on a simulated robot and checks what the robot did. Every run is
+ * also written to TeamCode/build/sim/replay.html. See docs/simulation.md for what is modelled.
+ */
+class SimulationTest {
+    companion object {
+        private val traces = mutableListOf<SimTrace>()
+
+        @BeforeClass @JvmStatic fun loadOpenCv() = nu.pattern.OpenCV.loadLocally()
+
+        @AfterClass @JvmStatic fun writeReplay() {
+            val page = checkNotNull(SimulationTest::class.java.getResource("/sim/replay.html")).readText()
+            val marker = "/*__RUNS__*/[]"
+            check(page.split(marker).size == 2) { "replay.html must contain $marker once" }
+            val runs = traces.sortedBy { it.title }.joinToString(",\n", "[", "]") { it.toJson() }
+            File("build/sim").mkdirs()
+            File("build/sim/replay.html").writeText(page.replace(marker, runs))
+        }
+    }
+
+    private fun finish(trace: SimTrace) {
+        traces += trace
+        assertEquals(emptyList<String>(), trace.failures)
+    }
+
+    // ---- Autonomous
+
+    private fun auto(
+        type: Class<out GuardedAuto>, title: String, description: String, alliance: String,
+        shots: Int, holds: Boolean = false, balls: List<SimBall> = emptyList(),
+        params: SimParams = SimParams(), placement: SimPose = SimPose(0.0, 0.0, 0.0), cameraPitchErrorDeg: Double = 0.0,
+        id: String = type.simpleName, eachLoop: (SimAuto) -> Unit = {}, parkInches: Double = 1.0, parkDegrees: Double = 4.0, wallSpeed: Double = 5.0, extra: (SimAuto) -> Unit = {},
+    ) {
+        val run = SimAuto(type, params, balls, placement, cameraPitchErrorDeg, eachLoop = eachLoop).run(title, description, alliance, id)
+        val t = run.trace
+        val w = run.world
+        t.check("No error from the OpMode", run.error == null, run.error ?: "none")
+        t.check("Finished in 30 s", run.finishedAt != null, run.finishedAt?.let { "%.1f s".format(it) } ?: "still running")
+        run.target?.let {
+            t.check("Stops within %.0f in of the target".format(parkInches),
+                hypot(w.pose.x - it.x(), w.pose.y - it.y()) <= parkInches,
+                "%.1f in away".format(hypot(w.pose.x - it.x(), w.pose.y - it.y())))
+            t.check("Faces within %.0f deg of the target".format(parkDegrees), w.headingErrorTo(it.heading()) <= parkDegrees,
+                "%.1f deg off".format(w.headingErrorTo(it.heading())))
+        }
+        t.check("At rest at the end", w.stopped, "%.1f in/s".format(hypot(w.vx, w.vy)))
+        t.check("Fired $shots balls", w.shots == shots, "${w.shots}")
+        t.check("Never ran into a wall faster than %.0f in/s".format(wallSpeed), w.hardestWallHit <= wallSpeed,
+            "%.0f in/s".format(w.hardestWallHit))
+        t.check("Every motor is off after stop", run.motorsOff, if (run.motorsOff) "off" else "power left on")
+        extra(run)
+        finish(t)
+    }
+
+    private val preload = SimParams().preload
+    private val preloadText = "Shoots the preload standing still, then follows the curve to its parking spot."
+
+    @Test fun `red preload park close`() = auto(RedPreloadParkClose::class.java, "Red preload, park close", preloadText, "red", preload)
+    @Test fun `red preload park far`() = auto(RedPreloadParkFar::class.java, "Red preload, park far", preloadText, "red", preload)
+    @Test fun `blue preload park close`() = auto(BluePreloadParkClose::class.java, "Blue preload, park close", preloadText, "blue", preload)
+    @Test fun `blue preload park far`() = auto(BluePreloadParkFar::class.java, "Blue preload, park far", preloadText, "blue", preload)
+
+    // Known limits of the older routes, which were drawn without the robot's outline: an 18 in robot meets
+    // the wall on the way in. They are recorded here so that they do not get worse. See docs/simulation.md.
+    @Test fun `older basic red`() = auto(BioBuzzAuto::class.java, "Old: basic red", "Shoots, then drives straight to the parking spot.", "red", preload,
+        wallSpeed = 20.0)
+    @Test fun `older basic blue`() = auto(BasicBlueAuto::class.java, "Old: basic blue", "Shoots, then drives straight to the parking spot.", "blue", preload,
+        wallSpeed = 20.0)
+
+    private val collectText = "Shoots, collects two balls on the way, shoots again, then parks."
+    /** At the end of path 1, in the corner. */
+    private fun wallBalls(blue: Boolean) = listOf(9.0 to 9.0, 5.0 to 7.0).mapIndexed { i, (x, y) ->
+        SimBall(i + 1, 'Y', if (blue) SimWorld.FIELD - x else x, if (blue) SimWorld.FIELD - y else y) }
+
+    // holdEnd is off in this routine, so each path ends while the robot is still moving. Its shots feed for
+    // one second, which is two balls at the assumed feed rate: four in two shots.
+    @Test fun `older collecting red`() = auto(BioBuzzRed1_5::class.java, "Old: red shoot, collect, shoot", collectText, "red",
+        4, balls = wallBalls(false), parkInches = 4.0, wallSpeed = 20.0)
+    @Test fun `older collecting blue`() = auto(BioBuzzAutoBlue::class.java, "Old: blue shoot, collect, shoot", collectText, "blue",
+        4, balls = wallBalls(true), parkInches = 4.0, wallSpeed = 20.0)
+
+    private val backupText = "One straight line to the loading zone, then holds that pose until Stop. No shot."
+    @Test fun `backup red left`() = auto(BackupAutoRedLeft::class.java, "Backup: red left", backupText, "red", 0)
+    @Test fun `backup red right`() = auto(BackupAutoRedRight::class.java, "Backup: red right", backupText, "red", 0)
+    @Test fun `backup blue left`() = auto(BackupAutoBlueLeft::class.java, "Backup: blue left", backupText, "blue", 0)
+    @Test fun `backup blue right`() = auto(BackupAutoBlueRight::class.java, "Backup: blue right", backupText, "blue", 0)
+
+    private val chaseText = "Test routine: shoots, chases balls on its own half with the camera, then drives to the close parking spot."
+    private fun chaseBalls(blue: Boolean) = listOf(
+        Triple(40.0, 30.0, 'Y'), Triple(30.0, 48.0, 'R'), Triple(45.0, 62.0, 'Y'), Triple(95.0, 40.0, 'Y')
+    ).mapIndexed { i, (x, y, c) ->
+        SimBall(i + 1, c, if (blue) SimWorld.FIELD - x else x, if (blue) SimWorld.FIELD - y else y) }
+
+    private fun chased(run: SimAuto) {
+        run.trace.check("Collected 3 balls with the auto dog", run.world.pickups >= 3, "${run.world.pickups}")
+        run.trace.check("Left the other alliance's ball alone", run.world.balls.any { it.id == 4 }, "ball 4")
+    }
+    @Test fun `red auto dog`() = auto(RedAutoDogTest::class.java, "Auto dog: red preload, chase, park", chaseText, "red",
+        preload, balls = chaseBalls(false), extra = ::chased)
+    @Test fun `blue auto dog`() = auto(BlueAutoDogTest::class.java, "Auto dog: blue preload, chase, park", chaseText, "blue",
+        preload, balls = chaseBalls(true), extra = ::chased)
+
+    @Test fun `move forward left`() = auto(MoveForwardLeft::class.java, "Move forward left",
+        "Half power on two wheels for a quarter of a second.", "none", 0) {
+        val moved = SimPose(0.0, 0.0, 0.0).let { _ -> it.world.believed }
+        it.trace.check("Moved forward and left", moved.x > 0.5 && moved.y > 0.5, "%.1f in forward, %.1f in left".format(moved.x, moved.y))
+    }
+
+    // ---- Autonomous when something is off
+
+    @Test fun `odometry two percent off and a weak wheel`() = auto(RedPreloadParkFar::class.java,
+        "Off: odometry 2% short, one wheel 15% weak", preloadText, "red", preload, id = "off-odometry",
+        params = SimParams(odometryScale = -0.02, wheelStrength = listOf(1.0, 0.85, 1.0, 1.0)), parkInches = 4.0)
+
+    /** Two degrees over the 117 in to the parking spot is more than the 3 in the robot has to the wall there. */
+    @Test fun `robot set down crooked`() = auto(RedPreloadParkFar::class.java,
+        "Off: set down 1 in and 2 deg wrong", preloadText, "red", preload, id = "off-placement",
+        placement = SimPose(-1.0, 1.0, Math.toRadians(2.0)), parkInches = 6.0, parkDegrees = 5.0, wallSpeed = 20.0)
+
+    @Test fun `tired battery and slow flywheels`() = auto(RedPreloadParkClose::class.java,
+        "Off: 11.5 V battery, flywheels 40% slower", preloadText, "red", preload, id = "off-battery",
+        params = SimParams(batteryOpenVolts = 11.5, shooterTau = 0.84))
+
+    @Test fun `ball camera tilted three degrees`() = auto(RedAutoDogTest::class.java,
+        "Off: ball camera tilted 3 deg", chaseText, "red", preload, id = "off-camera", balls = chaseBalls(false),
+        cameraPitchErrorDeg = 3.0, extra = ::chased)
+
+    @Test fun `ball camera unplugged in the chase`() = auto(RedAutoDogTest::class.java,
+        "Off: ball camera stops during the chase", chaseText, "red", preload, id = "off-unplugged", balls = chaseBalls(false),
+        eachLoop = { if (it.world.t > 5.0) it.ballCamera?.unplugged = true })
+
+    // ---- TeleOp
+
+    /** Runs [script] once per loop; it sets the gamepads from the time. */
+    private fun teleOp(
+        id: String, title: String, description: String, start: SimPose, seconds: Double,
+        balls: List<SimBall> = emptyList(), hiveCamera: Boolean = false, ballCamera: Boolean = false,
+        params: SimParams = SimParams(), script: SimTeleOp.(Double) -> Unit, checks: SimTeleOp.(SimTrace) -> Unit,
+    ) {
+        val world = SimWorld(params, start, balls)
+        withTeleOpStart(start) {
+            SimTeleOp(world, hiveCamera, ballCamera).use { op ->
+                val trace = SimTrace(id, title, description, "BioBuzzTeleOp", "none", world)
+                while (world.t < seconds) {
+                    op.script(world.t)
+                    op.loop()
+                    trace.record(op.stage, op.shooter.targetRpm, op.aim)
+                }
+                op.checks(trace)
+                op.close()
+                val off = world.motors.values.all { it.power == 0.0 }
+                trace.check("Every motor is off after stop", off, if (off) "off" else "power left on")
+                finish(trace)
+            }
+        }
+    }
+
+    @Test fun `teleop drives turns and shoots`() {
+        var shotAt: SimPose? = null
+        teleOp("teleop-drive", "TeleOp: drive, turn, shoot", "Left stick forward, right, right stick turn, then the right bumper for the preload.",
+            SimPose(30.0, 30.0, Math.PI / 2), 12.0,
+            script = { t ->
+                g1.left_stick_y = if (t < 1.0) -0.6f else 0f
+                g1.left_stick_x = if (t in 1.5..2.5) 0.6f else 0f
+                g1.right_stick_x = if (t in 3.0..3.6) 0.5f else 0f
+                g1.right_bumper = t in 5.0..9.0
+                if (g1.right_bumper && shotAt == null) shotAt = world.pose
+                if (t in 0.99..1.0) assertTrue("forward is +y here", world.pose.y > 45 && abs(world.pose.x - 30) < 1)
+                if (t in 2.95..3.0) assertTrue("right is +x here", world.pose.x > 45)
+            }) { trace ->
+            val hold = checkNotNull(shotAt)
+            trace.check("Right stick turns clockwise", world.pose.h < Math.PI / 2 - 0.3, "%.0f deg".format(Math.toDegrees(world.pose.h) - 90))
+            trace.check("Fired the preload", world.shots == preload, "${world.shots}")
+            trace.check("Held its place while shooting", hypot(world.pose.x - hold.x, world.pose.y - hold.y) < 1.0,
+                "%.2f in".format(hypot(world.pose.x - hold.x, world.pose.y - hold.y)))
+            trace.check("Shooter off after release", shooter.targetRpm == 0.0, "%.0f RPM target".format(shooter.targetRpm))
+        }
+    }
+
+    @Test fun `teleop manual power shot waits three seconds`() {
+        teleOp("teleop-manual", "TeleOp: manual-power shot", "Holds Y: fixed power, and the feed opens after 3 seconds without checking the speed.",
+            SimPose(40.0, 40.0, 0.0), 8.0, script = { t ->
+                g1.y = t > 0.5 && t < 6.0
+                if (t in 0.5..3.4) assertEquals("no ball before the 3 s timer", 0, world.shots)
+            }) { trace -> trace.check("Fired the preload", world.shots == preload, "${world.shots}") }
+    }
+
+    @Test fun `teleop auto dog collects and gives the sticks back`() {
+        var letGo: SimPose? = null
+        teleOp("teleop-dog", "TeleOp: auto dog", "Holds gamepad 2 A. The camera finds the balls and the robot drives onto them. The driver then takes over with the stick while A is still held.",
+            SimPose(30.0, 30.0, Math.PI / 4), 12.0, ballCamera = true,
+            params = SimParams(preload = 0), // With a full hopper the robot would push the last ball ahead of it.
+            balls = listOf(SimBall(1, 'Y', 60.0, 55.0), SimBall(2, 'B', 75.0, 85.0), SimBall(3, 'Y', 45.0, 85.0)),
+            script = { t ->
+                g2.a = t > 0.5
+                g1.left_stick_y = if (t > 11.0) -0.5f else 0f
+                if (t > 11.0 && letGo == null) letGo = world.pose
+            }) { trace ->
+            trace.check("Collected all 3 balls", world.pickups == 3, "${world.pickups}")
+            val moved = checkNotNull(letGo).inverse() * world.pose
+            trace.check("The stick takes over at once", moved.x > 20, "%.0f in forward".format(moved.x))
+        }
+    }
+
+    @Test fun `teleop locks onto the hive while driving`() {
+        teleOp("teleop-hive", "TeleOp: HIVE heading lock", "Dpad right turns the lock on; the driver keeps strafing. Needs the Limelight, which is not in the robot configuration.",
+            SimPose(35.0, 30.0, Math.toRadians(20.0)), 7.0, hiveCamera = true,
+            script = { t ->
+                g1.dpad_right = t in 0.5..0.6
+                g1.left_stick_x = if (t in 2.5..5.0) 0.3f else 0f
+            }) { trace ->
+            val half = SimWorld.FIELD / 2
+            // The blue HIVE's upper cell, from the same field model the OpMode aims with.
+            val cell = checkNotNull(org.firstinspires.ftc.teamcode.teleop.vision.HiveAutoAim.upperCell(
+                org.firstinspires.ftc.teamcode.teleop.vision.HiveColor.BLUE, 0.0)).point
+            val bearing = atan2(cell.y / 0.0254 + half - world.pose.y, cell.x / 0.0254 + half - world.pose.x)
+            trace.check("Faces the upper CELL within 4 deg", world.headingErrorTo(bearing) < 4, "%.1f deg off".format(world.headingErrorTo(bearing)))
+            trace.check("Kept strafing with the driver", world.pose.y < 28 || world.pose.x > 40, "%.0f, %.0f in".format(world.pose.x, world.pose.y))
+        }
+    }
+
+    // ---- The simulator itself
+
+    @Test fun `the same run gives the same trace`() {
+        fun once() = SimAuto(RedAutoDogTest::class.java, balls = chaseBalls(false)).run("a", "b", "red").trace.toJson()
+        assertEquals(once(), once())
+    }
+}

@@ -1,0 +1,272 @@
+package org.firstinspires.ftc.teamcode.sim
+
+import com.pedropathing.algorithm.Foresight
+import com.pedropathing.follower.Follower
+import com.pedropathing.math.Pose
+import com.pedropathing.paths.Path
+import com.pedropathing.utils.Timer
+import com.qualcomm.robotcore.hardware.Gamepad
+import com.qualcomm.robotcore.util.RobotLog
+import dev.nextftc.core.commands.CommandManager
+import org.firstinspires.ftc.teamcode.autodog.AutoDogCamera
+import org.firstinspires.ftc.teamcode.autodog.AutoDogTuning
+import org.firstinspires.ftc.teamcode.autodog.CameraLock
+import org.firstinspires.ftc.teamcode.autodog.PedroDogEyes
+import org.firstinspires.ftc.teamcode.autos.AutoDogTestAuto
+import org.firstinspires.ftc.teamcode.autos.GuardedAuto
+import org.firstinspires.ftc.teamcode.autos.old.BioBuzzBackupAuto
+import org.firstinspires.ftc.teamcode.diagnostics.LoopProfiler
+import org.firstinspires.ftc.teamcode.diagnostics.TelemetryRefresh
+import org.firstinspires.ftc.teamcode.pedro.Constants
+import org.firstinspires.ftc.teamcode.subsystems.ShooterSubsystem
+import org.firstinspires.ftc.teamcode.teleop.BioBuzzTeleOp
+import org.firstinspires.ftc.teamcode.teleop.vision.TeleOpAutoDog
+import org.firstinspires.ftc.teamcode.vision.SnapScriptBridge
+import org.mockito.MockedStatic
+import org.mockito.Mockito.CALLS_REAL_METHODS
+import org.mockito.Mockito.mock
+import org.mockito.Mockito.mockConstruction
+import org.mockito.Mockito.mockStatic
+import org.mockito.Mockito.`when`
+import java.util.function.LongSupplier
+
+/** One pass of the robot's control loop, Pinpoint read included. */
+const val LOOP_SECONDS = 0.015
+private const val INCH = 0.0254
+
+private fun field(type: Class<*>, name: String, from: Any): Any? =
+    type.getDeclaredField(name).apply { isAccessible = true }.get(from)
+
+/**
+ * Pedro reads System.nanoTime in two places the team's routines use: the length of a step (Follower)
+ * and the timeout that ends a path that has nearly settled (Foresight's timer). A simulated run takes
+ * a fraction of its simulated time, so both must follow the simulated clock. The rest is Pedro's own.
+ */
+private class SimFollower(real: Follower, private val nanos: () -> Long) :
+    Follower(real.localizer, real.drivetrain, real.algorithm()) {
+    private var previous: Long? = null
+
+    init {
+        Foresight::class.java.getDeclaredField("timer").apply { isAccessible = true }.set(algorithm(), SimTimer(nanos))
+    }
+
+    override fun update() {
+        val now = nanos()
+        update(previous?.let { (now - it) / 1e9 } ?: 0.0)
+        previous = now
+    }
+}
+
+private class SimTimer(private val nanos: () -> Long) : Timer() {
+    private var started = nanos()
+    // Timer's constructor calls reset before this class has its fields; started is set right after.
+    @Suppress("UNNECESSARY_SAFE_CALL", "USELESS_ELVIS")
+    override fun reset() { started = nanos?.invoke() ?: 0L }
+    override fun nanoseconds(): Long = nanos() - started
+}
+
+/** Makes the followers that pedro/Constants creates run on [nanos]. Holds on the calling thread until closed. */
+private fun pedroOnSimulatedTime(nanos: () -> Long): MockedStatic<Constants> = mockStatic(Constants::class.java) {
+    val made = CALLS_REAL_METHODS.answer(it)
+    if (made is Follower) SimFollower(made, nanos) else made
+}
+
+/** Runs a real autonomous OpMode, with the real Pedro follower, on simulated hardware. */
+class SimAuto(
+    private val type: Class<out GuardedAuto>,
+    private val params: SimParams = SimParams(),
+    private val balls: List<SimBall> = emptyList(),
+    /** Where the robot really stands, relative to where the OpMode believes it starts (robot frame). */
+    private val placement: SimPose = SimPose(0.0, 0.0, 0.0),
+    private val cameraPitchErrorDeg: Double = 0.0,
+    private val periodSeconds: Double = 30.0,
+    private val eachLoop: (SimAuto) -> Unit = {},
+) {
+    lateinit var world: SimWorld; private set
+    lateinit var trace: SimTrace; private set
+    val telemetry = SimTelemetry()
+    var ballCamera: SimBallCamera? = null; private set
+    /** When the routine finished, in seconds from START; null when it never did. */
+    var finishedAt: Double? = null; private set
+    var target: Pose? = null; private set
+    var error: String? = null; private set
+    private val clock = LongSupplier { world.nanos }
+
+    private fun create(): GuardedAuto {
+        val constructors = type.declaredConstructors.onEach { it.isAccessible = true }
+        fun taking(vararg types: Class<*>) = constructors.firstOrNull { it.parameterTypes.contentEquals(types) }
+        val auto = taking(LongSupplier::class.java)?.newInstance(clock)
+            ?: taking(Boolean::class.java, LongSupplier::class.java)?.newInstance(false, clock)
+            ?: taking()?.newInstance()?.also {
+                // On the wall clock its timers would hardly move during a run. The backup autos have none.
+                check(it is BioBuzzBackupAuto) { "${type.simpleName} takes no clock" }
+            }
+        return auto as GuardedAuto
+    }
+
+    private fun withCamera(block: () -> Unit) = mockConstruction(AutoDogCamera::class.java) { camera, _ ->
+        val sim = checkNotNull(ballCamera)
+        `when`(camera.processor).thenReturn(sim.processor)
+        `when`(camera.lock).thenReturn(mock(CameraLock::class.java))
+        `when`(camera.status).thenReturn("simulated")
+    }.use { pedroOnSimulatedTime { world.nanos }.use { block() } }
+
+    /** The pose the OpMode gives the Pinpoint in INIT is where its driver sets the robot down. */
+    private fun startPose(): SimPose {
+        world = SimWorld(params, SimPose(0.0, 0.0, 0.0))
+        ballCamera = SimBallCamera(world)
+        val probe = create()
+        probe.hardwareMap = SimHardware(world).map
+        probe.telemetry = telemetry.telemetry
+        withCamera { probe.init() }
+        val start = world.odometry
+        probe.stop()
+        telemetry["Auto error"]?.let { throw AssertionError("${type.simpleName} failed in INIT: $it") }
+        return start
+    }
+
+    fun run(title: String, description: String, alliance: String, id: String = type.simpleName): SimAuto {
+        val start = startPose()
+        world = SimWorld(params, start * placement, balls)
+        val hardware = SimHardware(world)
+        val camera = SimBallCamera(world, cameraPitchErrorDeg).also { ballCamera = it }
+        trace = SimTrace(id, title, description, type.simpleName, alliance, world)
+        val auto = create()
+        auto.hardwareMap = hardware.map
+        auto.telemetry = telemetry.telemetry
+        withCamera {
+            auto.init()
+            auto.start()
+            var path: Path? = null
+            var voltageAt = 0.0
+            while (world.t < periodSeconds) {
+                eachLoop(this)
+                if (type.superclass == AutoDogTestAuto::class.java) camera.update()
+                val shooter = field(GuardedAuto::class.java, "shooter", auto) as ShooterSubsystem?
+                if (world.t >= voltageAt) {
+                    voltageAt = world.t + 0.25
+                    hardware.pollBattery()
+                    shooter?.batteryVoltage?.pollOnce()
+                }
+                auto.loop()
+                val follower = field(GuardedAuto::class.java, "follower", auto) as Follower?
+                // A follower that is not on a path may throw or return its last one; both are fine here.
+                if (follower?.following() == true) follower.currentPath()?.takeIf { it !== path }?.let {
+                    path = it
+                    target = it.endPose()
+                    trace.addPath(it)
+                }
+                val phase = field(GuardedAuto::class.java, "phase", auto) as String
+                trace.record(phase.removePrefix("LOOP "), shooter?.targetRpm ?: 0.0, aim(auto))
+                if (finishedAt == null && field(GuardedAuto::class.java, "routine", auto) == null) {
+                    finishedAt = world.t
+                    world.event("end", "Routine finished")
+                }
+                // Watch the robot come to rest, or be held at its parking spot.
+                if (finishedAt?.let { world.t > it + 1.0 } == true) break
+                world.advance(LOOP_SECONDS)
+            }
+            auto.stop()
+        }
+        error = telemetry["Auto error"]
+        return this
+    }
+
+    private fun aim(auto: GuardedAuto): Pair<Double, Double>? {
+        if (auto !is AutoDogTestAuto) return null
+        val eyes = field(AutoDogTestAuto::class.java, "eyes", auto) as PedroDogEyes?
+        return eyes?.dog?.aim?.let { it.x / INCH to it.y / INCH }
+    }
+
+    val motorsOff get() = world.motors.values.all { it.power == 0.0 }
+}
+
+/** Tells the TeleOp's auto dog, as a driver does in Panels, where the robot stands when START is pressed. */
+fun <T> withTeleOpStart(start: SimPose, block: () -> T): T {
+    val saved = Triple(AutoDogTuning.startXInches, AutoDogTuning.startYInches, AutoDogTuning.startHeadingDeg)
+    AutoDogTuning.startXInches = start.x - SimWorld.FIELD / 2
+    AutoDogTuning.startYInches = start.y - SimWorld.FIELD / 2
+    AutoDogTuning.startHeadingDeg = Math.toDegrees(start.h)
+    try {
+        return block()
+    } finally {
+        AutoDogTuning.startXInches = saved.first
+        AutoDogTuning.startYInches = saved.second
+        AutoDogTuning.startHeadingDeg = saved.third
+    }
+}
+
+/**
+ * Runs the match TeleOp loop by loop: read, NextFTC command pass, commit. As in TeleOpTestRig, the
+ * OpMode's own runOpMode is not used (it needs the Robot Controller app), and Panels gets nothing.
+ */
+class SimTeleOp(val world: SimWorld, hiveCamera: Boolean = false, ballCamera: Boolean = false) : AutoCloseable {
+    val telemetry = SimTelemetry()
+    private val hardware = SimHardware(world)
+    private val nanoTime = { world.nanos }
+    private val op = BioBuzzTeleOp(LoopProfiler(nanoTime), TelemetryRefresh(nanoTime), false, nanoTime)
+    val g1 = Gamepad()
+    val g2 = Gamepad()
+    private val millis = { world.nanos / 1e6 }
+    // TeleOpVision reads this static clock. The mock holds on the thread that made it.
+    private val bridge = mockStatic(SnapScriptBridge::class.java) {
+        if (it.method.name == "monotonicMillis") millis() else CALLS_REAL_METHODS.answer(it)
+    }
+    private val pedro = pedroOnSimulatedTime(nanoTime)
+    // RobotLog needs Android. The timing report writes to it once a second.
+    private val log = mockStatic(RobotLog::class.java)
+    val hive = if (hiveCamera) SimHiveCamera(world, millis) else null
+    val balls = if (ballCamera) SimBallCamera(world) else null
+    private val dog = balls?.let { TeleOpAutoDog(it.processor, null) { world.nanos / 1e9 } }
+    val shooter: ShooterSubsystem
+    private var voltageAt = 0.0
+    private var closed = false
+
+    init {
+        op.hardwareMap = hardware.map
+        op.telemetry = telemetry.telemetry
+        op.gamepad1 = g1
+        op.gamepad2 = g2
+        op.configureRobot({ Constants.createPinpointLocalizer(hardware.map) }, { hive?.camera }, { dog })
+        shooter = field(BioBuzzTeleOp::class.java, "shooter", op) as ShooterSubsystem
+        op.onStartButtonPressed()
+    }
+
+    fun loop() {
+        balls?.update()
+        hive?.update()
+        if (world.t >= voltageAt) {
+            voltageAt = world.t + 0.25
+            hardware.pollBattery()
+            shooter.batteryVoltage.pollOnce()
+        }
+        op.beginFrame()
+        CommandManager.run()
+        op.onUpdate()
+        world.advance(LOOP_SECONDS)
+    }
+
+    val aim: Pair<Double, Double>? get() = dog?.aim?.let {
+        // From the frame the TeleOp was told it started in to where the robot really is.
+        val field = Math.toRadians(AutoDogTuning.startHeadingDeg)
+        val half = 72.0
+        val told = SimPose(AutoDogTuning.startXInches + half, AutoDogTuning.startYInches + half, field)
+        val p = world.odometryToField * told.inverse() * SimPose(it.x / INCH, it.y / INCH, 0.0)
+        p.x to p.y
+    }
+
+    val stage get() = when {
+        g2.a && dog != null -> "auto dog"
+        g1.right_bumper || g1.y -> if (shooter.feedReady) "shooting" else "spinning up"
+        else -> "driving"
+    }
+
+    override fun close() {
+        if (closed) return
+        closed = true
+        try { op.onStop() } finally {
+            CommandManager.cancelAll()
+            listOf(bridge, pedro, log).forEach { it.close() }
+        }
+    }
+}

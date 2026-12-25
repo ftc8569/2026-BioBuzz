@@ -86,6 +86,11 @@ public class Constants {
                 c.maxAchievableStrafeVelocity.set(69.03537164271943);
                 c.naturalForwardDeceleration.set(43.902269745087004);
                 c.naturalStrafeDeceleration.set(74.03666599198603);
+
+                // Pedro holds the end pose from 97.5% of a path and reports "not busy" once settled or
+                // after this many ms. Its default of 100 ms ends an auto, and cuts the motors, while the
+                // robot is still 2 to 3 in short (docs/simulation.md).
+                c.timeoutConstraint.set(1000.0);
             }
     );
 }

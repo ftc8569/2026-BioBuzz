@@ -40,7 +40,9 @@ import org.firstinspires.ftc.teamcode.teleop.vision.TeleOpAutoDog
 class BioBuzzTeleOp internal constructor(
     private val profiler: LoopProfiler,
     private val telemetryRefresh: TelemetryRefresh,
-    detailedLoggingAtStart: Boolean
+    detailedLoggingAtStart: Boolean,
+    /** Shot, feed and loop timing. The simulator supplies its own clock. */
+    private val nanoTime: () -> Long = System::nanoTime
 ) : NextFTCOpMode() {
     // Matches start in light logging; press gamepad1 right stick to turn detailed logging on.
     constructor() : this(LoopProfiler(), TelemetryRefresh(), detailedLoggingAtStart = false)
@@ -60,7 +62,7 @@ class BioBuzzTeleOp internal constructor(
     private val bulkCaching = HubBulkCaching()
     private val hardwareFrame = HardwareFrame(::readInputs, ::writeOutputs)
     private val diagnostics = TeleOpDiagnostics()
-    private val loopTiming = LoopTiming()
+    private val loopTiming = LoopTiming(nanoTime)
     private var computeStartedNanos: Long? = null
     private var previousDriveEncoderPositions: IntArray? = null
     private val driveEncoderDeltas = IntArray(4)
@@ -135,7 +137,7 @@ class BioBuzzTeleOp internal constructor(
     ) {
         drive = DriveSubsystem(hardwareMap)
         intake = IntakeSubsystem(hardwareMap)
-        shooter = ShooterSubsystem(hardwareMap)
+        shooter = ShooterSubsystem(hardwareMap, nanoTime)
         shooter.loopProfiler = profiler
         drive.enablePhasedIo()
         intake.enablePhasedIo()
@@ -149,7 +151,7 @@ class BioBuzzTeleOp internal constructor(
         vision = TeleOpVision(findCamera())
         autoDog = findBallCamera()
         driver = DriverControlCommand(drive, snapshotLocalizer, shootingHold, PedroHiveHeadingLock(follower), vision, profiler, autoDog)
-        mechanisms = ShooterIntakeCommand(shooter, intake, drive, profiler) { driver.chasingTarget }
+        mechanisms = ShooterIntakeCommand(shooter, intake, drive, profiler, nanoTime) { driver.chasingTarget }
         addComponents(SubsystemComponent(drive, intake, shooter))
     }
 

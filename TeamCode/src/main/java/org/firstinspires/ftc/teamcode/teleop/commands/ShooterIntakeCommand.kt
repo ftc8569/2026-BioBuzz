@@ -20,10 +20,11 @@ internal class ShooterIntakeCommand(
     private val intake: IntakeSubsystem,
     private val drive: DriveSubsystem,
     private val profiler: LoopProfiler,
+    nanoTime: () -> Long = System::nanoTime,
     /** True while Auto Dog is driving onto a ball; the intake then runs unless the driver says otherwise. */
     private val autoDogIntake: () -> Boolean = { false }
 ) : Command() {
-    private val blockerFeedDelay = BlockerFeedDelay()
+    private val blockerFeedDelay = BlockerFeedDelay(nanoTime)
     private val driveIntakeControls = DriveIntakeControls()
     private var g1 = ControlSnapshot()
     private var g2 = ControlSnapshot()
