@@ -112,6 +112,33 @@ object AutoDogTuning {
         maxChaseSpeed = maxChaseSpeedMps,
     )
 
+    // The chase step of an autonomous routine (ChaseBallsCommand). Read when the chase starts.
+    /** The chase takes at most this long. */
+    @JvmField var autoChaseBudgetS = 8.0
+    /** Seconds of the 30 s autonomous period kept for the drive to the parking spot after the chase. */
+    @JvmField var autoParkReserveS = 8.0
+    /** The chase ends once this many balls were collected (an estimate, see PickupCounter). 0: no limit. */
+    @JvmField var autoMaxBalls = 3
+    /** The chase ends when there was nothing to chase for this long. */
+    @JvmField var autoNoBallS = 2.0
+    /** Balls closer than this to the FIELD's center line are not chased (m). */
+    @JvmField var autoCenterMarginM = 0.30
+    /** Balls closer than this to a wall are not chased (m). */
+    @JvmField var autoWallMarginM = 0.15
+    /** The chase ends when the robot's center is this far outside the area of the balls (m). */
+    @JvmField var autoRobotSlackM = 0.15
+    /** A chased ball this close to the robot's center counts as at the intake (m). */
+    @JvmField var autoPickupDistanceM = 0.35
+    /** Turn power while there is nothing to chase. 0: stand still. */
+    @JvmField var autoSearchTurn = 0.25
+
+    /** The limits of a chase on the own half of the FIELD. */
+    fun autoLimits(blue: Boolean) = ChaseLimits(
+        area = ChaseArea.ownHalf(blue, autoCenterMarginM, autoWallMarginM),
+        budgetS = autoChaseBudgetS, maxBalls = autoMaxBalls, noBallS = autoNoBallS,
+        robotSlack = autoRobotSlackM, pickupDistance = autoPickupDistanceM, searchTurn = autoSearchTurn,
+    )
+
     /** Laptop tracker OpMode only: the Limelight pipeline whose stream the laptop reads. */
     @JvmField var limelightPipeline = 0
 

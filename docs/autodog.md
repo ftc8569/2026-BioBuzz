@@ -135,6 +135,106 @@ python -m autodog.robotweb push              # send autodog_tuned.json to the ru
 serves it on `http://127.0.0.1:8570` with a drawn frame run through the real detector and
 tracker.
 
+## In autonomous
+
+The auto dog can be one step of an autonomous routine, between Pedro paths. Nothing in this
+section has run on a robot.
+
+**The pieces**
+
+| Piece | What it is |
+|---|---|
+| `commands/ChaseBallsCommand` | A NextFTC command: chase balls with the intake on until a limit is reached. It requires the follower and the intake, as `FollowPathCommand` does, so a path and a chase never both hold the drivetrain. |
+| `commands/DriveToPoseCommand` | Follows a Pedro path that is built when the command starts, from wherever the robot is then to a given pose. `FollowPathCommand` takes a finished path, which is no use after a chase. |
+| `autodog/AutoDogCamera`, `AutoDogPipeline` | The ball camera, and everything from a frame to the point to drive at. The two auto dog TeleOps run on the same two classes. |
+| `autodog/PedroDogEyes` | Feeds the pipeline the follower's pose and lets only balls inside the chase area be the aim. |
+| `autodog/ChasePlan.kt` | The limits and the decisions (`ChaseLimits`, `ChaseArea`, `ChaseSession`, `ChaseBudget`, `PickupCounter`, `PedroFrame`). No robot classes; tested on a laptop. |
+| `autos/AutoDogTestAuto.kt` | "Auto Dog TEST: red preload, chase, park" and the blue one: the preload shot of the preload-park autos, a chase, then a new path to the close parking spot. A test routine, not a match routine. |
+
+**How the drivetrain changes hands.** The chase does not follow a Pedro path: its aim moves
+with every camera frame, and a path rebuilt every frame would make the follower start over
+each time. The command puts the follower in its manual mode and gives it forward, left and
+turn powers each loop (`Follower.manual`). The auto's own `follower.update()` writes them to
+the motors, through the same drivetrain object that paths use. When the chase ends it puts the
+follower in its idle mode (`Follower.stop`) and writes zero to the motors; the next
+`follow(path)` starts from there.
+
+**Adding a chase to a routine**
+
+```kotlin
+// INIT (in a GuardedAuto: override initializeExtras, and close the camera in releaseAuto)
+val camera = AutoDogCamera(hardwareMap)
+
+// START
+val limits = AutoDogTuning.autoLimits(blue)                  // own half of the FIELD
+val eyes = PedroDogEyes({ follower.pose() },
+    AutoDogPipeline.fromTuning({ camera.processor.latest }), limits.area)
+val chase = ChaseBallsCommand(follower, intake, eyes, limits, nanoTime)
+startRoutine(SequentialGroup(
+    FollowPathCommand(follower, pathToTheBalls, { !follower.isBusy }),
+    chase,
+    DriveToPoseCommand(follower, launchPose)))
+
+// LOOP, as every auto here does
+follower.update()
+updateRoutine()
+```
+
+Call `camera.lock.update(now)` in the loop so that the camera's exposure and white balance
+are held. Calling `eyes.look(now)` in the loop before the chase starts fills the ball map
+early; it is safe to call more than once per loop.
+
+**The limits** (`AutoDogTuning`, read when the chase starts; "Auto dog" on the telemetry says
+which one ended the chase)
+
+| Limit | Default | Field |
+|---|---|---|
+| The chase takes at most this long | 8 s | `autoChaseBudgetS` |
+| Time of the 30 s kept for the drive to the parking spot (test autos) | 8 s | `autoParkReserveS` |
+| It ends once this many balls were collected; 0 for no limit | 3 | `autoMaxBalls` |
+| It ends when there was nothing to chase for this long | 2 s | `autoNoBallS` |
+| Balls this close to the center line are not chased | 0.30 m | `autoCenterMarginM` |
+| Balls this close to a wall are not chased | 0.15 m | `autoWallMarginM` |
+| It ends when the robot's center is this far outside the area of the balls | 0.15 m | `autoRobotSlackM` |
+| A ball this close to the robot's center counts as at the intake | 0.35 m | `autoPickupDistanceM` |
+| Turn power while there is nothing to chase; 0 to stand still | 0.25 | `autoSearchTurn` |
+
+The speed caps, the gains and the intake power are the chase's own (`maxForward` and the rest
+of `AutoDogTuning`). The FLOWER zones and the checks for balls that are not on the floor apply
+as in TeleOp.
+
+**The area.** `ChaseArea.ownHalf` takes red's half to be the low-x half of Pedro's FIELD and
+blue's the high-x half, because the team's autos start and park red at x = 58.5 in and 11.3 in
+of 141.5 and blue at 141.5 minus that. A ball outside the area is never the aim. If the robot
+itself gets outside it, the chase ends.
+
+**Counting collected balls.** The intake and the hopper report nothing. A ball counts as
+collected when it was within `autoPickupDistanceM` of the robot and is then gone from the ball
+map. A ball knocked away at the intake counts too, and one swept up from the side may not.
+Treat the count as an estimate; the time budget is the limit to rely on.
+
+**Frames.** The autos give Pedro its poses in inches from a FIELD corner. The tracker's frame
+is meters from a FIELD corner, so `PedroFrame` only changes the unit. The auto dog TeleOps are
+different: they set the Pinpoint to the team's center-origin frame and shift by half a FIELD.
+The autos mirror blue about 141.5 in and the tracker takes the FIELD as 144 in wide, so the
+FLOWER zones sit up to 3 cm off in an auto; the zones are 25 cm in radius.
+
+**Not tested, and to check on the robot in this order**
+
+1. With the wheels off the floor, that `Follower.manual` turns the wheels the way the chase
+   means: forward is forward, positive strafe is to the left, positive turn is counterclockwise.
+   The signs are from the wheel math of Pedro 3.0.1; nothing has confirmed them on this robot.
+2. That the robot's heading and position in an auto match the camera's view of the FIELD: a
+   ball placed at a measured spot should show at that spot ("Auto dog" on the telemetry).
+3. That the low-x half really is red's half on the FIELD, by reading the pose with the robot
+   on each side.
+4. The hand-over itself: that the robot stops at the end of the chase and that the parking
+   path then starts and ends as it does in the preload-park autos.
+5. The timing: the loop rate with the camera running next to the shooter's control loop, and
+   whether 8 s of reserve is enough to park from the far end of the area.
+6. That the camera lock, which only starts after START in an auto, settles on a usable picture
+   while the robot is shooting.
+
 ## Test stream to a laptop
 
 While "Auto Dog Chase" runs (init included), it listens on TCP port `AutoDogTuning.streamPort`

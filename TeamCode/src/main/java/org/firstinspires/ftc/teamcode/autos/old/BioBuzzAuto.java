@@ -6,6 +6,7 @@ import com.pedropathing.math.Pose;
 import com.pedropathing.paths.Path;
 import com.qualcomm.robotcore.eventloop.opmode.Autonomous;
 
+import dev.nextftc.core.commands.Command;
 import dev.nextftc.core.commands.groups.SequentialGroup;
 
 import org.firstinspires.ftc.teamcode.subsystems.ShooterSubsystem;
@@ -43,6 +44,18 @@ public class BioBuzzAuto extends GuardedAuto {
         telemetry.setMsTransmissionInterval(50);
         setPhase("INIT voltage polling");
         shooter.startVoltagePolling();
+        initializeExtras();
+    }
+
+    /** Opens what a subclass needs besides the follower, intake and shooter. Runs last in INIT. */
+    protected void initializeExtras() {
+    }
+
+    /** What the routine does after the preload shot. Default: follow the parking path. */
+    protected Command afterShot(Path path) {
+        return new FollowPathCommand(follower, path,
+                () -> !follower.isBusy(), null, 0.0,
+                () -> setPhase("LOOP begin parking path"));
     }
 
     protected Pose startingPose() {
@@ -63,9 +76,7 @@ public class BioBuzzAuto extends GuardedAuto {
                 () -> telemetry.addData("Auto shot", "Spin-up timed out. Continuing to park."),
                 ShootCommand.Profile.PRELOAD);
         setPhase("START Pedro / Pinpoint");
-        startRoutine(new SequentialGroup(shot, new FollowPathCommand(follower, path,
-                () -> !follower.isBusy(), null, 0.0,
-                () -> setPhase("LOOP begin parking path"))));
+        startRoutine(new SequentialGroup(shot, afterShot(path)));
         telemetry.addData("Auto stage", this::routineStage);
         telemetry.addData("LQR interval (ms)", shooter::getLqrIntervalMs);
         telemetry.addData("LQR frequency (Hz)", shooter::getLqrFrequencyHz);

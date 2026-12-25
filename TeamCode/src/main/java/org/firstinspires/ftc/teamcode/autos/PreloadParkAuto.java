@@ -10,13 +10,13 @@ import org.firstinspires.ftc.teamcode.autos.old.BioBuzzAuto;
 import java.util.function.LongSupplier;
 
 /** Two red preload-and-park curves and their alliance rotations. */
-abstract class PreloadParkAuto extends BioBuzzAuto {
-    enum Parking { CLOSE, FAR }
+public abstract class PreloadParkAuto extends BioBuzzAuto {
+    public enum Parking { CLOSE, FAR }
 
     private final boolean blue;
     private final Parking parking;
 
-    PreloadParkAuto(boolean blue, Parking parking, LongSupplier nanoTime) {
+    protected PreloadParkAuto(boolean blue, Parking parking, LongSupplier nanoTime) {
         super(nanoTime);
         this.blue = blue;
         this.parking = parking;
