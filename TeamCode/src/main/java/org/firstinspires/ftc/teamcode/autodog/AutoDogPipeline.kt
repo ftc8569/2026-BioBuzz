@@ -58,8 +58,8 @@ class AutoDogCamera(hardwareMap: HardwareMap) {
 
 /**
  * Everything between a camera frame and the point to drive at: the tracker, the ball map and
- * the choice of what to chase. "Auto Dog Chase", "Auto Dog Diagnostics" and the chase step of
- * an autonomous routine all run this one loop, so they cannot drift apart.
+ * the choice of what to chase. "Auto Dog Chase", "Auto Dog Diagnostics", the main TeleOp and the
+ * chase step of an autonomous routine all run this one loop, so they cannot drift apart.
  *
  * It has no FTC classes: [frames] hands it the newest frame of the camera thread. Call
  * [update] once per loop with the robot's pose in the tracker frame.

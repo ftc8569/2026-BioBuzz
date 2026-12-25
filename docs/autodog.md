@@ -146,7 +146,7 @@ section has run on a robot.
 |---|---|
 | `commands/ChaseBallsCommand` | A NextFTC command: chase balls with the intake on until a limit is reached. It requires the follower and the intake, as `FollowPathCommand` does, so a path and a chase never both hold the drivetrain. |
 | `commands/DriveToPoseCommand` | Follows a Pedro path that is built when the command starts, from wherever the robot is then to a given pose. `FollowPathCommand` takes a finished path, which is no use after a chase. |
-| `autodog/AutoDogCamera`, `AutoDogPipeline` | The ball camera, and everything from a frame to the point to drive at. The two auto dog TeleOps run on the same two classes. |
+| `autodog/AutoDogCamera`, `AutoDogPipeline` | The ball camera, and everything from a frame to the point to drive at. The two auto dog TeleOps and the main TeleOp run on the same two classes. |
 | `autodog/PedroDogEyes` | Feeds the pipeline the follower's pose and lets only balls inside the chase area be the aim. |
 | `autodog/ChasePlan.kt` | The limits and the decisions (`ChaseLimits`, `ChaseArea`, `ChaseSession`, `ChaseBudget`, `PickupCounter`, `PedroFrame`). No robot classes; tested on a laptop. |
 | `autos/AutoDogTestAuto.kt` | "Auto Dog TEST: red preload, chase, park" and the blue one: the preload shot of the preload-park autos, a chase, then a new path to the close parking spot. A test routine, not a match routine. |
