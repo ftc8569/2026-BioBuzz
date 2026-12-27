@@ -8,9 +8,14 @@ import com.qualcomm.robotcore.hardware.DcMotorEx
 import com.qualcomm.robotcore.hardware.DcMotorSimple
 import com.qualcomm.robotcore.hardware.Servo
 
-/** Drives the flywheels directly and holds the blocker closed after Start. Clear the wheels first. */
+/**
+ * Drives the flywheels directly. Remove every ball first: the blocker is held closed after Start only
+ * once [CONFIRMED_BLOCKER_POSITIONS] is set, and is not moved at all until then.
+ */
 @TeleOp(name = "Shooter Motor Diagnostic", group = "Test")
-class ShooterMotorDiagnosticTeleOp : OpMode() {
+class ShooterMotorDiagnosticTeleOp internal constructor(private val positions: BlockerPositions?) : OpMode() {
+    constructor() : this(CONFIRMED_BLOCKER_POSITIONS)
+
     private lateinit var shooter1: DcMotorEx
     private lateinit var shooter2: DcMotorEx
     private lateinit var blocker: Servo
@@ -47,7 +52,7 @@ class ShooterMotorDiagnosticTeleOp : OpMode() {
 
     override fun start() {
         started = true
-        blocker.position = DIAGNOSTIC_BLOCKER_CLOSED
+        positions?.let { blocker.position = it.closed }
     }
 
     override fun loop() {
@@ -56,8 +61,9 @@ class ShooterMotorDiagnosticTeleOp : OpMode() {
         val power = 0.25 + 0.55 * gamepad1.right_trigger.toDouble().coerceIn(0.0, 1.0)
         shooter1.power = if (gamepad1.x || gamepad1.b) power else 0.0
         shooter2.power = if (gamepad1.y || gamepad1.b) power else 0.0
-        blocker.position = DIAGNOSTIC_BLOCKER_CLOSED
+        positions?.let { blocker.position = it.closed }
 
+        if (positions == null) telemetry.addData("Blocker", "$BLOCKER_UNCONFIRMED. Remove every ball")
         telemetry.addLine("Hold X: motor 1 | Y: motor 2 | B: both | RT: raise power")
         telemetry.addData("Power 1 / 2", "%.2f / %.2f", shooter1.power, shooter2.power)
         telemetry.addData("Raw encoder ticks/s 1 / 2", "%.0f / %.0f", shooter1.velocity, shooter2.velocity)
@@ -82,7 +88,7 @@ class ShooterMotorDiagnosticTeleOp : OpMode() {
     override fun stop() {
         shooter1.power = 0.0
         shooter2.power = 0.0
-        if (started) blocker.position = DIAGNOSTIC_BLOCKER_CLOSED
+        if (started) positions?.let { blocker.position = it.closed }
         started = false
         previousCacheModes.forEach { (hub, mode) ->
             hub.clearBulkCache()
