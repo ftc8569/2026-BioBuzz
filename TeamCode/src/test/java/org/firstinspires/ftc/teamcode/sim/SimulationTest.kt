@@ -16,6 +16,7 @@ import org.firstinspires.ftc.teamcode.autos.old.BasicBlueAuto
 import org.firstinspires.ftc.teamcode.autos.old.BioBuzzAuto
 import org.firstinspires.ftc.teamcode.autos.old.BioBuzzAutoBlue
 import org.firstinspires.ftc.teamcode.autos.old.BioBuzzRed1_5
+import org.firstinspires.ftc.teamcode.subsystems.ShooterLqrTuning
 import org.junit.AfterClass
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -157,6 +158,37 @@ class SimulationTest {
     @Test fun `tired battery and slow flywheels`() = auto(RedPreloadParkClose::class.java,
         "Off: 11.5 V battery, flywheels 40% slower", preloadText, "red", preload, close, id = "off-battery",
         params = SimParams(batteryOpenVolts = 11.5, shooterTau = 0.84))
+
+    @Test fun `flywheels that spin up ten times faster`() = auto(RedPreloadParkFar::class.java,
+        "Off: flywheels spin up in 0.06 s", preloadText, "red", preload, far, id = "off-fast-flywheels",
+        params = SimParams(shooterTau = 0.06))
+
+    @Test fun `flywheels that spin up slowly`() = auto(RedPreloadParkFar::class.java,
+        "Off: flywheels spin up in 1.5 s", preloadText, "red", preload, far, id = "off-slow-flywheels",
+        params = SimParams(shooterTau = 1.5))
+
+    private val weakFlywheels = SimParams().let { it.copy(shooterRpmPerVolt = 0.9 * it.shooterRpmPerVolt) }
+
+    /**
+     * A known limit, recorded so that it is not forgotten: the controller never gets within the 1% that
+     * opens the blocker, so the auto waits 7 s, keeps its balls and parks. See docs/simulation.md.
+     */
+    @Test fun `flywheels ten percent weaker than the estimate do not shoot`() = auto(RedPreloadParkFar::class.java,
+        "Off: flywheels 10% weaker than kV says", "Never reaches the target speed, so it does not shoot. Then it parks.",
+        "red", 0, far, id = "off-weak-flywheels", params = weakFlywheels) {
+        it.trace.check("Kept its balls", it.world.hopper == preload, "${it.world.hopper}")
+    }
+
+    @Test fun `weak flywheels shoot once the measured spin-up is in the controller`() {
+        val before = ShooterLqrTuning.kA
+        ShooterLqrTuning.kA = weakFlywheels.shooterTau * ShooterLqrTuning.kV
+        try {
+            auto(RedPreloadParkFar::class.java, "Off: the same weak flywheels, measured kA", preloadText, "red", preload, far,
+                id = "off-weak-flywheels-tuned", params = weakFlywheels)
+        } finally {
+            ShooterLqrTuning.kA = before
+        }
+    }
 
     @Test fun `ball camera tilted three degrees`() = auto(RedAutoDogTest::class.java,
         "Off: ball camera tilted 3 deg", chaseText, "red", preload, close, id = "off-camera", balls = chaseBalls(false),

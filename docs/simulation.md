@@ -21,7 +21,7 @@ Not modelled: other robots, the HIVE and FLOWERS as obstacles, where a shot land
 
 ## What was guessed
 
-Top speeds and coasting come from the tuned values in `pedro/Constants`. These were never measured on the robot. They are marked `GUESS` in `SimParams`; replace them as they are measured.
+Top speeds and coasting come from the tuned values in `pedro/Constants`. These were never measured on the robot. They are marked `GUESS` in `SimParams`; replace them as they are measured. The [robot checklist](robot-checklist.md) says how to measure them.
 
 | Value | Assumed | Matters for |
 | --- | --- | --- |
@@ -42,11 +42,34 @@ Changed in the code:
 
 Left alone, for the team to decide:
 
+- **The shooter may refuse to fire.** The blocker opens only within 1% of the target speed, and the controller cannot remove a steady error. With the present estimates, flywheels that give 8% fewer RPM per volt than `kV` says never get there: every auto that shoots waits 7 s, keeps its balls and parks. TeleOp's right bumper has the same gate (Y does not). Measuring `kV` and the spin-up time fixes it.
 - **Close-park autos start at y = 6.6 in facing the wall.** That fits only a robot up to 13.2 in long, and any robot rubs a corner on the wall as it turns away. In the auto dog autos that turn is at quarter power and may stall. The far-park autos use 9.04 in.
 - **The basic red and blue autos end 8.97 in from the wall**, 0.03 in less than half of an 18 in robot, and reach it at 12 to 14 in/s.
 - **The shoot-collect-shoot autos** turn `holdEnd` off, so each path ends while the robot is moving: they reach the corner at 24 in/s and stop about 3 in past the last pose.
 - **Being set down 2 degrees crooked** moves the far parking spot about 3 in and into the wall.
 - **A full hopper.** With 5 balls on board the auto dog in TeleOp pushes the next ball ahead of it instead of stopping.
+
+### How much the shooter's spin-up matters
+
+The controller's settings imply 0.06 s and the simulator assumes 0.6 s. For the preload park far auto:
+
+| Real spin-up (time to 63%) | First shot | Balls fired | Auto finished |
+| --- | --- | --- | --- |
+| 0.06 s | 0.95 s | 3 of 3 | 5.6 s |
+| 0.6 s | 1.4 s | 3 of 3 | 6.1 s |
+| 1.5 s | 2.5 s | 3 of 3 | 7.2 s |
+| 3 s | 4.4 s | 3 of 3 | 9.1 s |
+
+The preload auto dog and shoot-collect-shoot autos behave the same way. So the autos barely depend on the real spin-up time, but they do depend on the controller knowing it. A `kA` that is too small makes a weak controller:
+
+| Flywheels, RPM per volt | `kA` 0.00015 (now) | `kA` set from the real 0.6 s |
+| --- | --- | --- |
+| As estimated | 3 of 3 | 3 of 3 |
+| 7% weaker | 3 of 3 | 3 of 3 |
+| 8 to 20% weaker | **0 of 3** | 3 of 3 |
+| 10% stronger | 3 of 3, 2% too fast | 3 of 3 |
+
+Do not raise `kA` without measuring: a value too large for the real flywheel can make the controller overreact.
 
 ## Adding a scenario
 
