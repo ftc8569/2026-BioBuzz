@@ -253,6 +253,40 @@ class ChasePlanTest {
         assertFalse(scene.dog.visionFresh)
     }
 
+    // ------------------------------------------------------ a ball that is pushed
+    private fun PushWatch.loops(from: Double, to: Double, id: Int?, d: Double): Boolean {
+        var t = from
+        while (t < to) { update(t, id, d); t += 0.02 }
+        return pushing
+    }
+
+    @Test
+    fun `a ball that stays at the intake for two seconds is pushed, until reset`() {
+        val w = PushWatch(0.35, 2.0)
+        assertFalse(w.loops(0.0, 1.9, 7, 0.28))
+        assertTrue(w.loops(1.9, 2.1, 7, 0.28))
+        assertTrue("it stays given up, also without the ball", w.loops(2.1, 3.0, null, 0.0) && w.loops(3.0, 4.0, 8, 2.0))
+        w.reset()
+        assertFalse("a new chase has its own two seconds", w.loops(4.0, 5.9, 7, 0.28))
+        assertTrue(w.loops(5.9, 6.1, 7, 0.28))
+    }
+
+    @Test
+    fun `balls that are collected one after another, or not yet reached, are not pushed`() {
+        val w = PushWatch(0.35, 2.0)
+        for (i in 0 until 5) assertFalse(w.loops(i * 1.5, i * 1.5 + 1.5, i, 0.3))
+        assertFalse(w.loops(8.0, 20.0, 9, 0.5))
+        assertFalse("off", PushWatch(0.35, 0.0).loops(0.0, 10.0, 1, 0.2))
+    }
+
+    @Test
+    fun `a pushed ball that drops out of view for a moment still counts`() {
+        val w = PushWatch(0.35, 2.0)
+        w.loops(0.0, 1.0, 7, 0.28)
+        w.loops(1.0, 1.2, null, 0.0)
+        assertTrue(w.loops(1.2, 2.1, 7, 0.28))
+    }
+
     // ------------------------------------------------------ a blocked robot
     private val push = DrivePower(0.3, 0.0, 0.0)
     private fun session(): ChaseSession = ChaseSession(limits(budgetS = 30.0)).also { it.start(0.0) }

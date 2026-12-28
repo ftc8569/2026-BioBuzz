@@ -98,6 +98,7 @@ Changed in the code:
 - **Autos stopped 2 to 3 in short, in the simulator.** Pedro reported a path as done before the robot had arrived. `timeoutConstraint` in `pedro/Constants` is now 1000 ms. Autos then stop within 0.3 in and take up to 1 s longer.
 - **The auto dog autos collected nothing.** The chase gave up before its turn brought a ball into view. `AutoDogTuning.autoNoBallS` is now 4 s.
 - **The auto dog drove into the HIVE frame** at 19 to 25 in/s and could stay stuck there until the end. It now ignores balls behind a bar, parks around the bars, and stops when it is blocked. See [Auto dog](autodog.md).
+- **A full robot pushed the next ball to the wall.** The TeleOp's auto dog now stops when the same ball stays in front for 2 s (`pushStopS`), after about 18 in. The robot has no sensor that counts balls, so it still starts to push.
 - **A missing ball camera was silent.** The TeleOp now says so when the driver holds gamepad 2 A.
 
 Left alone, for the team to decide:
@@ -108,7 +109,6 @@ Left alone, for the team to decide:
 - **The old basic and collecting autos hit things.** Basic red and blue meet the HIVE frame at about 50 in/s, and the collecting ones a FLOWER at about 35 in/s. G417 forbids ramming the HIVE. Do not run them before their paths are changed.
 - **Close-park autos start at y = 6.6 in facing the wall.** That fits only a robot up to 13.2 in long. An 18 in robot also grazes the end of a HIVE bar.
 - **The shooter may refuse to fire.** The blocker opens only within 1% of the target speed, and the controller cannot remove a steady error. With flywheels that give 8% fewer RPM per volt than `kV` says, every auto waits 7 s, keeps its balls and parks. With `kA` set from the real spin-up time, the same flywheels shoot. TeleOp's right bumper has the same gate; Y does not.
-- **A full robot pushes the next ball.** With 4 balls on board the TeleOp's auto dog pushes a ball to the wall instead of stopping. The robot has no sensor that counts balls. Let go of A.
 - **Being set down 2 degrees crooked** moves the far parking spot about 3 in, sometimes out of the LOADING ZONE.
 
 Do not raise `kA` without measuring: a value too large for the real flywheel can make the controller overreact.

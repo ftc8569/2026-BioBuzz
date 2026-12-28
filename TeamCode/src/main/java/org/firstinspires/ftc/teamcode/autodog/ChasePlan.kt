@@ -138,6 +138,37 @@ class PickupCounter(private val pickupDistance: Double) {
     }
 }
 
+/**
+ * Notices a ball that is pushed instead of collected: the same ball stays within [distance] (m) of the
+ * robot's center for [seconds], as when the robot is full. The robot has no sensor that counts balls.
+ * Once [pushing], it stays so until [reset]. [seconds] 0 turns it off.
+ */
+class PushWatch(private val distance: Double, private val seconds: Double) {
+    var pushing = false
+        private set
+    private var ballId: Int? = null
+    private var since = 0.0
+
+    fun reset() {
+        pushing = false
+        ballId = null
+    }
+
+    /** Call once per loop of the chase with the ball it drives at. A loop without one ([ballId] null) changes nothing. */
+    fun update(now: Double, ballId: Int?, ballDistance: Double): Boolean {
+        if (pushing || seconds <= 0 || ballId == null) return pushing
+        if (ballDistance > distance) {
+            this.ballId = null
+        } else if (ballId != this.ballId) {
+            this.ballId = ballId
+            since = now
+        } else {
+            pushing = now - since >= seconds
+        }
+        return pushing
+    }
+}
+
 /** Decides, once per loop, whether a chase goes on. Start it, then call [step]. */
 class ChaseSession(val limits: ChaseLimits, budgetS: Double = limits.budgetS) {
     val budgetS = budgetS.coerceAtLeast(0.0)

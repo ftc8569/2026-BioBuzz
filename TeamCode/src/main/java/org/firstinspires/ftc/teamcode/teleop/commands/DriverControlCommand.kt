@@ -54,7 +54,7 @@ internal class DriverControlCommand(
     var chasing = false
         private set
     /** True while Auto Dog drives onto a ball, so the intake should run. */
-    val chasingTarget: Boolean get() = chasing && autoDog?.aim != null
+    val chasingTarget: Boolean get() = chasing && autoDog?.aim != null && !autoDog.gaveUp
 
     init {
         named("Driver control")
@@ -126,6 +126,7 @@ internal class DriverControlCommand(
             headingError = null
             return@measure
         }
+        autoDog?.released()
         val stationaryShooting = shooting && !hiveAutoAim.enabled && !manualHiveTakeover
         if (shooting && !shootingHold.active) rotatingToSavedHive = false
         val holding = (stationaryShooting || shootingHold.active) && profiler.measure(LoopStage.DRIVE_HOLD) {

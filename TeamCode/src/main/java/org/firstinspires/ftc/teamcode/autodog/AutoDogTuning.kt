@@ -146,6 +146,8 @@ object AutoDogTuning {
     @JvmField var autoStallS = 1.5
     /** Movement of the robot's center below this counts as standing still (m). */
     @JvmField var autoStallMoveM = 0.05
+    /** Main TeleOp: the chase stops when the same ball stayed autoPickupDistanceM close for this long without going in (s). 0: never. */
+    @JvmField var pushStopS = 2.0
     /** Turn power while there is nothing to chase. 0: stand still. */
     @JvmField var autoSearchTurn = 0.25
 

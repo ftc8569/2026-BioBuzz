@@ -375,6 +375,34 @@ class SimulationTest {
         }
     }
 
+    /** A full robot cannot collect. It used to push the ball on to the far wall; it now stops, and works again after a shot. */
+    @Test fun `teleop auto dog stops pushing a ball when the robot is full`() {
+        var touchedAt: SimPose? = null
+        var stoppedAt: SimPose? = null
+        var said: String? = null
+        teleOp("teleop-dog-full", "TeleOp: auto dog with a full robot",
+            "Holds gamepad 2 A with 4 balls on board. The robot pushes the ball for 2 s and stops. The driver lets go, shoots, and holds A again.",
+            SimPose(24.0, 20.0, Math.PI / 2), 22.0, ballCamera = true, balls = listOf(SimBall(1, 'Y', 24.0, 50.0), SimBall(2, 'Y', 24.0, 100.0)),
+            script = { t ->
+                g2.a = t in 0.5..9.0 || t > 14.0
+                g1.right_bumper = t in 9.5..13.5
+                val ball = world.balls.firstOrNull()
+                if (touchedAt == null && ball != null && ball.y > 50.5) touchedAt = world.pose
+                if (t in 8.0..8.9) {
+                    if (stoppedAt == null) stoppedAt = world.pose
+                    said = telemetry["Auto dog (hold G2 A)"]
+                    if (t > 8.5) check(world.motors.values.all { it.power == 0.0 }) { "something still runs after the chase gave up" }
+                }
+            }) { trace ->
+            val pushed = checkNotNull(stoppedAt).y - checkNotNull(touchedAt).y
+            trace.check("Pushed the ball less than 40 in, not to the wall", pushed in 1.0..40.0 && world.hardestWallHit == 0.0, "%.0f in".format(pushed))
+            trace.check("Says why it stopped", said?.contains("does not go in") == true, said ?: "nothing")
+            // The intake feeds the shot, so it takes in the ball that waits in front of it as soon as there is room.
+            trace.check("Fired the 4 balls and the one that waited", world.shots == 5, "${world.shots}")
+            trace.check("Then chased and collected the next ball", world.pickups == 2, "${world.pickups}")
+        }
+    }
+
     /**
      * Found by the HIVE frame (the scenario before it was moved): the balls are inside the frame, or behind a bar, and the dog
      * drove straight at them from (30, 30), met the bar end at (46, 51) at 25 in/s and collected nothing. It now has no aim

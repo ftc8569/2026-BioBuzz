@@ -13,6 +13,7 @@ import org.firstinspires.ftc.teamcode.autodog.ChaseController
 import org.firstinspires.ftc.teamcode.autodog.ChaseMode
 import org.firstinspires.ftc.teamcode.autodog.DrivePower
 import org.firstinspires.ftc.teamcode.autodog.FieldFrame
+import org.firstinspires.ftc.teamcode.autodog.PushWatch
 import kotlin.math.cos
 import kotlin.math.sin
 
@@ -35,6 +36,7 @@ internal class TeleOpAutoDog(
     private val chase = ChaseController()
     /** Made by [reset]; until then there is nothing to update. */
     private var pipeline: AutoDogPipeline? = null
+    private var push = PushWatch(AutoDogTuning.autoPickupDistanceM, AutoDogTuning.pushStopS)
     /** True once a camera frame could be placed on the field. */
     private var sawFrame = false
     private var robotX = 0.0
@@ -56,7 +58,14 @@ internal class TeleOpAutoDog(
     fun reset() {
         pipeline = AutoDogPipeline.fromTuning({ processor.latest }, startAfterSeq = processor.latest?.seq ?: 0L)
         sawFrame = false
+        push = PushWatch(AutoDogTuning.autoPickupDistanceM, AutoDogTuning.pushStopS)
     }
+
+    /** True after the chase gave up on a ball that it pushed and did not collect, until [released]. */
+    val gaveUp: Boolean get() = push.pushing
+
+    /** The driver or a shot has the robot: the next chase starts afresh. */
+    fun released() = push.reset()
 
     /** Feed this loop's pose (TeleOp inches/radians) and any new camera frame; then pick a target. */
     fun update(pose: Pose) {
@@ -78,9 +87,13 @@ internal class TeleOpAutoDog(
         if (pipeline.lastTick?.pose != null) sawFrame = true
     }
 
-    /** Robot-relative chase powers toward [aim], or null when there is no target. */
+    /**
+     * Robot-relative chase powers toward [aim], or null when there is no target or the chase [gaveUp].
+     * Call it once per loop while the chase has the robot, and [released] when it has not.
+     */
     fun chasePower(): DrivePower? {
         val target = aim ?: return null
+        if (push.update(clock(), target.ballId, target.distance)) return null
         val tune = AutoDogTuning
         chase.kTurn = tune.kTurn
         chase.kForward = tune.kForward
@@ -93,6 +106,7 @@ internal class TeleOpAutoDog(
     }
 
     fun describeTarget(): String {
+        if (gaveUp) return "stopped, the ball does not go in (full?). Let go of A"
         val target = aim ?: return if (sawFrame) "nothing to chase" else "no camera frame yet"
         return if (target.kind == "group") {
             "group of %d, %.2f m away".format(target.count, target.distance)

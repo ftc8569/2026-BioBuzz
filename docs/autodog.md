@@ -333,6 +333,9 @@ python autodog_run.py robot --rc 192.168.43.1 --source limelight \
 Without that camera the TeleOp behaves exactly as before.
 
 - **Hold gamepad 2 A** to chase the selected ball with the intake on. With nothing to chase the robot stops.
+- **A ball that does not go in.** When the same ball stays within `autoPickupDistanceM` for `pushStopS` (2 s),
+  the robot is probably full: the chase stops, with the intake off, and telemetry says so. Letting go of A,
+  a stick input or a shot starts afresh. `pushStopS = 0` turns this off. Nothing counts the balls on board.
 - Any gamepad 1 stick input, or a shot (G1 Y / right bumper), takes control back immediately.
 - G1 A still stops the intake, and any manual or feeding intake request wins over the chase.
 - Point the robot at the field during init: the camera locks its exposure from that view.
