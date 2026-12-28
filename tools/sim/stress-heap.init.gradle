@@ -1,0 +1,4 @@
+// Used by stress.sh: a full stress run keeps about 300 MB of mocks and traces alive, more than the 512 MB default leaves room for.
+allprojects {
+    tasks.withType(Test).configureEach { maxHeapSize = '1536m' }
+}

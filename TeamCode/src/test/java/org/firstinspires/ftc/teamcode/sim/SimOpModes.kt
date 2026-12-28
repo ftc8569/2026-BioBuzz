@@ -79,7 +79,13 @@ class SimAuto(
     private val cameraPitchErrorDeg: Double = 0.0,
     private val periodSeconds: Double = 30.0,
     private val eachLoop: (SimAuto) -> Unit = {},
+    /** Learn where the OpMode starts once per class, not every run. INIT then takes the Pinpoint's 0.5 s reset only once. */
+    private val reuseStart: Boolean = false,
 ) {
+    private companion object {
+        val starts = java.util.concurrent.ConcurrentHashMap<Class<*>, SimPose>()
+    }
+
     lateinit var world: SimWorld; private set
     lateinit var trace: SimTrace; private set
     val telemetry = SimTelemetry()
@@ -126,7 +132,7 @@ class SimAuto(
     }
 
     fun run(title: String, description: String, alliance: String, id: String = type.simpleName): SimAuto {
-        val start = startPose()
+        val start = if (reuseStart) starts.getOrPut(type) { startPose() } else startPose()
         world = SimWorld(params, start * placement, balls)
         val hardware = SimHardware(world)
         val camera = SimBallCamera(world, cameraPitchErrorDeg).also { ballCamera = it }

@@ -34,6 +34,7 @@ private const val INCH = 0.0254
 class SimBallCamera(private val world: SimWorld, private val pitchErrorDeg: Double = 0.0) {
     companion object {
         const val PERIOD = 0.05
+        /** The default [SimParams.cameraLatencySeconds]. */
         const val LATENCY = 0.06
         private val GREY = Scalar(110.0, 110.0, 110.0, 255.0)
         private val PAINT = mapOf('Y' to Scalar(240.0, 210.0, 30.0, 255.0),
@@ -60,7 +61,8 @@ class SimBallCamera(private val world: SimWorld, private val pitchErrorDeg: Doub
             nextAt = world.t + PERIOD
             draw()
             val blobs = detector.detect(image).filter { !it.stacked }
-            waiting.addLast(world.t + LATENCY to FrameBalls(++seq, world.nanos / 1e9, true, LATENCY, 0.0,
+            val latency = world.params.cameraLatencySeconds
+            waiting.addLast(world.t + latency to FrameBalls(++seq, world.nanos / 1e9, true, latency, 0.0,
                 blobs.map { PixelDetection(it.u, it.v, it.color, it.radius) }, blobs))
         }
         while (waiting.isNotEmpty() && waiting.first().first <= world.t) latest = waiting.removeFirst().second

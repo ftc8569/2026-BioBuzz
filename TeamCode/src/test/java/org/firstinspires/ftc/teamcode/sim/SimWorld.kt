@@ -97,6 +97,8 @@ data class SimParams(
     val odometryTurnScale: Double = 0.0,
     /** Drive strength of each wheel relative to the others: FL, FR, BL, BR. */
     val wheelStrength: List<Double> = listOf(1.0, 1.0, 1.0, 1.0),
+    /** GUESS: s from the moment a ball camera picture is taken until the OpMode can read it. */
+    val cameraLatencySeconds: Double = SimBallCamera.LATENCY,
 )
 
 /** A motor as the OpMode sees it. [raw] is what reaches the motor after the configured direction. */
