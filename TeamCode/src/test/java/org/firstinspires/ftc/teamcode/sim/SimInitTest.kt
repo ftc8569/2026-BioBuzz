@@ -108,6 +108,7 @@ class SimInitTest {
         SimTeleOpRun(w).use { run ->
             val error = run.run(startWhen = { it.world.t >= 1.0 }, stopAt = 3.0) {
                 g1.left_stick_y = if (startedAt != null) -0.6f else 0f
+                g2.a = startedAt != null
             }
             assertNull("runOpMode failed: $error", error)
             assertTrue("it drives", w.pose.y > start.y + 10)

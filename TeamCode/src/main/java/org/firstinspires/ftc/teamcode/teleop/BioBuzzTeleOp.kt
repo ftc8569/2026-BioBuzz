@@ -243,7 +243,7 @@ class BioBuzzTeleOp internal constructor(
             } else {
                 diagnostics.addLoopInterval(telemetry, loopTiming)
             }
-            if (autoDog == null) telemetry.addData("Auto dog (hold G2 A)", "OFF: no ball camera")
+            if (autoDog == null && (detailedLogging || gamepad2.a)) telemetry.addData("Auto dog (hold G2 A)", "OFF: no ball camera")
             autoDog?.let { dog ->
                 telemetry.addData("Auto dog (hold G2 A)", "%s: %s", if (driver.chasing) "CHASING" else "ready", dog.describeTarget())
                 if (detailedLogging) telemetry.addData("Auto dog camera / mode", "%s / %s", dog.cameraStatus, dog.chaseModeLabel)

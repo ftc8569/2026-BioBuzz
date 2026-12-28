@@ -65,7 +65,7 @@ class SimTrace(
         "robot" to mapOf("length" to world.params.length, "width" to world.params.width),
         "balls" to startBalls.map { mapOf("id" to it.first, "color" to it.second.toString()) },
         "plan" to plan,
-        "landings" to world.landings.map { listOf(it.t, it.x, it.y, it.result.text, it.hive?.text, it.shot) },
+        "landings" to landings(world.landings),
         "shotsIn" to world.shotsIn, "tips" to world.tips,
         "samples" to if (withSamples) samples.map(::Raw) else emptyList<Any>()))
 
@@ -76,6 +76,8 @@ class SimTrace(
         class Raw(val text: String)
 
         fun events(list: List<SimEvent>) = list.map { mapOf("t" to it.t, "type" to it.type, "text" to it.text) }
+
+        fun landings(list: List<SimLanding>) = list.map { listOf(it.t, it.x, it.y, it.result.text, it.hive?.text, it.shot) }
 
         fun json(v: Any?): String = when (v) {
             null -> "null"

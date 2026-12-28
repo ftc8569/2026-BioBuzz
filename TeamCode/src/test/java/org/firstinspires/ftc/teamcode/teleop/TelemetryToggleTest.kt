@@ -23,6 +23,17 @@ class TelemetryToggleTest {
         verifyNoMoreInteractions(r.telemetry)
     }
 
+    @Test fun `asking for a chase without the ball camera says why even with details hidden`() {
+        val r = TeleOpTestRig().apply { start() }
+        r.op.gamepad1.right_stick_button = true
+        r.frame()
+        clearInvocations(r.telemetry)
+        r.op.gamepad2.a = true
+        r.displayNanos += 100_000_000
+        r.frame()
+        verify(r.telemetry).addData("Auto dog (hold G2 A)", "OFF: no ball camera")
+    }
+
     @Test fun `a second click restores details and clears stale encoder deltas`() {
         val r = TeleOpTestRig().apply { start() }
         r.motors.take(4).forEach { `when`(it.currentPosition).thenReturn(50) }

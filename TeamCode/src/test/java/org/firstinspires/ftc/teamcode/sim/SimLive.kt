@@ -78,6 +78,7 @@ class SimLiveServer(port: Int = 0) : AutoCloseable {
                     page.state = SimTrace.json(mapOf(
                         "sample" to SimTrace.Companion.Raw(trace.sample(op.stage, op.shooter.targetRpm, op.aim)),
                         "events" to SimTrace.events(world.events.takeLast(60)),
+                        "landings" to SimTrace.landings(world.landings.takeLast(12)),
                         "telemetry" to op.telemetry.all().map { listOf(it.first, it.second) }, "running" to (failure == null)))
                 }
                 publish()

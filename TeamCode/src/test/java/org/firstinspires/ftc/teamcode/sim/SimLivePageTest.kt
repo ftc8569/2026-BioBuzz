@@ -105,6 +105,7 @@ class SimLivePageTest {
         val state = Json.parse(page.ready("/state.json").body) as Map<*, *>
         assertEquals(true, state["running"])
         assertTrue(state["events"] is List<*>)
+        assertEquals("nothing was shot yet", emptyList<Any>(), state["landings"])
         assertTrue("telemetry is rows of [label, value]", (state["telemetry"] as List<*>).all { it is List<*> && it.size == 2 })
         val s = state["sample"] as Map<*, *>
         listOf("t", "x", "y", "h", "px", "py", "ph", "rpm", "target", "blocker", "intake", "volts").forEach {
@@ -116,6 +117,15 @@ class SimLivePageTest {
         assertEquals(START_X, s.x, 0.5)
         assertEquals(START_Y, s.y, 0.5)
         assertNull(page.server.failure)
+    }
+
+    @Test fun `the live and the replay page draw with the same code`() {
+        fun shared(name: String) = SimLivePageTest::class.java.getResource("/sim/$name")!!.readText().let { page ->
+            Regex("(?:/\\*|//) ---- shared with the other page.*?---- end shared ----", RegexOption.DOT_MATCHES_ALL).findAll(page).map { it.value }.toList()
+        }
+        val live = shared("live.html")
+        assertEquals(2, live.size)
+        assertEquals(shared("replay.html"), live)
     }
 
     @Test(timeout = 20_000) fun `a stick moves the robot the right way and letting go stops it`() = serving { page ->
