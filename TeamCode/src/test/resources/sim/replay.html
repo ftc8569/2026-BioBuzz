@@ -46,6 +46,7 @@ canvas { display: block; }
 .legend i { flex: none; width: 18px; height: 0; border-top: 2px solid; }
 .legend i.dash { border-top-style: dashed; }
 .legend i.dot { width: 10px; height: 10px; border: 1px solid var(--ink); border-radius: 50%; }
+.legend i.block { width: 14px; height: 12px; background: var(--wall); opacity: 0.8; }
 .legend i.hatch { width: 14px; height: 12px; border: 1px dashed var(--ink2); background: repeating-linear-gradient(45deg, transparent 0 3px, var(--ink2) 3px 4px); }
 .readouts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px 14px; margin: 0; }
 .readouts dt { font-size: 12px; color: var(--ink2); }
@@ -186,7 +187,7 @@ const deg = r => r * 180 / Math.PI;
 let C = {};
 function readColors() {
   const s = getComputedStyle(document.documentElement);
-  for (const k of ["panel", "ink", "ink2", "line", "mat", "tile", "wall", "real", "believed", "aim", "plan", "redA", "blueA", "ballY", "ballR", "ballB"])
+  for (const k of ["panel", "ink", "ink2", "line", "mat", "tile", "wall", "real", "believed", "aim", "plan", "redA", "blueA", "ballY", "ballR", "ballB", "good", "bad"])
     C[k] = s.getPropertyValue("--" + k).trim();
 }
 readColors();
@@ -231,8 +232,8 @@ function poseError(s) {
 }
 const poseDiffers = e => !!e && (e.dist > 0.5 || e.turn > 2);
 
-/** Draws the field. trail: samples already driven; shots: samples where a shot was fired. */
-function drawField(canvas, run, s, trail, shots) {
+/** Draws the field. trail: samples already driven; shots: samples where a shot was fired; landed: [t, x, y, result, hive, shot] of the shots that have come down. */
+function drawField(canvas, run, s, trail, shots, landed) {
   const { g, w } = fit(canvas);
   if (!w) return;
   const size = run?.field?.size || 141.5, L = 26, T = 6, k = (w - L - T) / size;
@@ -263,6 +264,18 @@ function drawField(canvas, run, s, trail, shots) {
     g.fillText(text, L - 6, Y(v));
   }
 
+  const rect = (b, fill, alpha, dash) => {
+    g.globalAlpha = alpha; g.fillStyle = fill; g.fillRect(X(b[0]), Y(b[3]), (b[2] - b[0]) * k, (b[3] - b[1]) * k); g.globalAlpha = 1;
+    if (dash) { g.setLineDash([4, 3]); g.strokeStyle = fill; g.lineWidth = 1; g.strokeRect(X(b[0]), Y(b[3]), (b[2] - b[0]) * k, (b[3] - b[1]) * k); g.setLineDash([]); }
+  };
+  for (const z of run?.field?.zones || []) rect(z.box, z.alliance === "red" ? C.redA : C.blueA, 0.2, true);
+  if (run?.field?.base) { g.strokeStyle = C.ink2; g.lineWidth = 1; g.setLineDash([2, 3]); g.strokeRect(X(run.field.base[0]), Y(run.field.base[3]), (run.field.base[2] - run.field.base[0]) * k, (run.field.base[3] - run.field.base[1]) * k); g.setLineDash([]); }
+  for (const b of run?.field?.boxes || []) rect(b, C.wall, 0.85, false);
+  (run?.field?.mouths || []).forEach((m, i) => {
+    const side = (s?.c || [-1, 1])[i] < 0 ? m.audience : m.far, y0 = Math.min(...side), y1 = Math.max(...side);
+    rect([m.x0, y0, m.x1, y1], m.alliance === "red" ? C.redA : C.blueA, 0.3, true);
+  });
+
   for (const f of run?.field?.flowers || []) {
     g.save();
     g.beginPath(); g.arc(X(f[0]), Y(f[1]), f[2] * k, 0, 7); g.clip();
@@ -285,6 +298,14 @@ function drawField(canvas, run, s, trail, shots) {
   for (const p of shots || []) {
     g.strokeStyle = C.aim; g.lineWidth = 2;
     line([[p.x - 4 / k, p.y - 4 / k], [p.x + 4 / k, p.y + 4 / k]]); line([[p.x - 4 / k, p.y + 4 / k], [p.x + 4 / k, p.y - 4 / k]]);
+  }
+  for (const l of landed || []) {
+    const hit = l[3] === "in", u = 1 / k;
+    g.strokeStyle = hit ? C.good : C.bad; g.fillStyle = g.strokeStyle; g.lineWidth = 2;
+    g.beginPath(); g.arc(X(l[1]), Y(l[2]), 4, 0, 7);
+    if (hit) { g.globalAlpha = 0.5; g.fill(); g.globalAlpha = 1; }
+    g.stroke();
+    if (!hit) line([[l[1] - 3 * u, l[2] - 3 * u], [l[1] + 3 * u, l[2] + 3 * u]]);
   }
   if (!s) return;
 
@@ -403,7 +424,9 @@ function buildLegend(box, live) {
   box.append(item("dash", "plan", "Planned path"));
   box.append(item("dash", "believed", "Where the robot thinks it is, when wrong"), item("", "aim", live ? "Aim point" : "Aim point; × is where a shot was fired"),
     item("dot", "ballY", "Pollen"), item("dot", "ballR", "Red nectar"), item("dot", "ballB", "Blue nectar"),
-    el("span", null, el("i", { class: "hatch" }), "Flower, no ball chasing"));
+    el("span", null, el("i", { class: "hatch" }), "Flower, no ball chasing"),
+    el("span", null, el("i", { class: "block" }), "HIVE frame, FLOWER"),
+    item("dot", "good", "Shot in the HIVE"), item("dot", "bad", "Shot short, long or wide"));
 }
 function onLook(redraw) {
   matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => { readColors(); redraw(); });
@@ -412,12 +435,12 @@ function onLook(redraw) {
 }
 // ---- end shared ----
 
-const TICK = { shot: "--aim", pickup: "--real", warning: "--bad", phase: "--ink2", end: "--ink", input: "--believed" };
+const TICK = { shot: "--aim", score: "--good", miss: "--bad", tip: "--believed", pickup: "--real", warning: "--bad", phase: "--ink2", end: "--ink", input: "--believed" };
 const result = r => !r.checks?.length ? { mark: "–", cls: "muted", text: "No checks" }
   : r.checks.every(c => c.ok) ? { mark: "✓", cls: "pass", text: "Pass" }
   : { mark: "✕", cls: "fail", text: `${r.checks.filter(c => !c.ok).length} of ${r.checks.length} checks failed` };
 
-let run, samples = [], shots = [], events = [], end = 0, now = 0, playing = false, speed = 1, last = 0, eventRow = -1;
+let run, samples = [], shots = [], landings = [], events = [], end = 0, now = 0, playing = false, speed = 1, last = 0, eventRow = -1;
 const showReadouts = buildReadouts($("readouts"));
 buildLegend($("legend"));
 
@@ -454,7 +477,7 @@ function show() {
     s = between(a, b, b && b.t > a.t ? (now - a.t) / (b.t - a.t) : 0);
     trail = samples.slice(0, i + 1); trail.push(s);
   }
-  drawField($("field"), run, s, trail, shots.filter(e => e.t <= now).map(e => e.at));
+  drawField($("field"), run, s, trail, shots.filter(e => e.t <= now).map(e => e.at), landings.filter(l => l[0] <= now));
   showReadouts(s);
   plots.forEach(p => p.move());
   $("clock").textContent = `${num(now, 2)} / ${num(end, 1)} s`;
@@ -506,6 +529,7 @@ function select(i) {
   end = Math.max(run.duration || 0, samples.length ? samples[samples.length - 1].t : 0);
   events = [...(run.events || [])].sort((a, b) => a.t - b.t);
   shots = samples.length ? events.filter(e => e.type === "shot").map(e => ({ t: e.t, at: samples[indexAt(samples, e.t)] })) : [];
+  landings = run.landings || [];
   now = 0; eventRow = -1;
   [...$("runs").children].forEach((b, j) => j === i ? b.setAttribute("aria-current", "true") : b.removeAttribute("aria-current"));
   const row = $("runs").children[i], box = $("runs"), top = row.offsetTop - box.offsetTop;

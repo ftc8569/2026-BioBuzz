@@ -42,7 +42,8 @@ class SimTrace(
             "w" to listOf("driveFL", "driveFR", "driveBL", "driveBR").map(world::work),
             "rpm" to world.rpm, "target" to target, "blocker" to if (world.blocker > 0.9) 1 else 0,
             "intake" to world.work("intake1"), "volts" to world.volts, "stage" to stage,
-            "aim" to aim?.toList(), "b" to world.balls.map { listOf(it.id, it.x, it.y) }))
+            "aim" to aim?.toList(), "b" to world.balls.map { listOf(it.id, it.x, it.y) },
+            "c" to listOf(world.redHive.side, world.blueHive.side)))
     }
 
     fun toJson(withSamples: Boolean = true): String = json(linkedMapOf(
@@ -51,10 +52,21 @@ class SimTrace(
         "checks" to checks.map { mapOf("label" to it.label, "ok" to it.ok, "value" to it.value) },
         "events" to events(world.events),
         "field" to mapOf("size" to SimWorld.FIELD, "flowers" to
-            FlowerZones.of(SimWorld.FIELD * INCH, 0.25).map { zone -> zone.map { it / INCH } }),
+            FlowerZones.of(SimWorld.FIELD * INCH, 0.25).map { zone -> zone.map { it / INCH } },
+            "boxes" to SimField.obstacles.map { listOf(it.x0, it.y0, it.x1, it.y1, it.name) },
+            "zones" to SimAlliance.values().map { a -> SimField.zone(a).let { mapOf("alliance" to a.text, "box" to listOf(it.x0, it.y0, it.x1, it.y1)) } },
+            "base" to listOf(SimField.CENTER - SimField.FRAME_HALF_X, SimField.CENTER - SimField.FRAME_HALF_Y,
+                SimField.CENTER + SimField.FRAME_HALF_X, SimField.CENTER + SimField.FRAME_HALF_Y),
+            "mouths" to SimAlliance.values().map { a ->
+                mapOf("alliance" to a.text, "x0" to SimField.hiveX(a) - SimField.MOUTH_WIDTH / 2, "x1" to SimField.hiveX(a) + SimField.MOUTH_WIDTH / 2,
+                    "audience" to listOf(SimField.lipY(SimField.AUDIENCE, true), SimField.lipY(SimField.AUDIENCE, false)),
+                    "far" to listOf(SimField.lipY(SimField.FAR, true), SimField.lipY(SimField.FAR, false)))
+            }),
         "robot" to mapOf("length" to world.params.length, "width" to world.params.width),
         "balls" to startBalls.map { mapOf("id" to it.first, "color" to it.second.toString()) },
         "plan" to plan,
+        "landings" to world.landings.map { listOf(it.t, it.x, it.y, it.result.text, it.hive?.text, it.shot) },
+        "shotsIn" to world.shotsIn, "tips" to world.tips,
         "samples" to if (withSamples) samples.map(::Raw) else emptyList<Any>()))
 
     companion object {

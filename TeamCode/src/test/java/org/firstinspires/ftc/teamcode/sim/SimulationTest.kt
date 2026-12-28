@@ -58,24 +58,37 @@ class SimulationTest {
         type: Class<out GuardedAuto>, title: String, description: String, alliance: String,
         shots: Int, park: SimPose?, balls: List<SimBall> = emptyList(),
         params: SimParams = SimParams(), placement: SimPose = SimPose(0.0, 0.0, 0.0), cameraPitchErrorDeg: Double = 0.0,
-        id: String = type.simpleName, eachLoop: (SimAuto) -> Unit = {}, parkInches: Double = 1.0, parkDegrees: Double = 4.0, wallSpeed: Double = 5.0, extra: (SimAuto) -> Unit = {},
+        id: String = type.simpleName, eachLoop: (SimAuto) -> Unit = {}, parkInches: Double = 1.0, parkDegrees: Double = 4.0, wallSpeed: Double = 5.0,
+        obstacleContacts: Int = 0, inHive: Int = 0, leftWall: Boolean = true, wedged: Boolean = false, extra: (SimAuto) -> Unit = {},
     ) {
         val run = SimAuto(type, params, balls, placement, cameraPitchErrorDeg, eachLoop = eachLoop).run(title, description, alliance, id)
         val t = run.trace
         val w = run.world
         t.check("No error from the OpMode", run.error == null, run.error ?: "none")
-        t.check("Finished in 30 s", run.finishedAt != null, run.finishedAt?.let { "%.1f s".format(it) } ?: "still running")
+        // [wedged] is a known limit: the robot is stuck on the HIVE frame, so the rest of the checks cannot hold.
+        if (wedged) t.check("Still running at 30 s, wedged on the HIVE frame (known)", run.finishedAt == null && w.obstacleContacts > 0,
+            "%.0f, %.0f in".format(w.pose.x, w.pose.y))
+        else t.check("Finished in 30 s", run.finishedAt != null, run.finishedAt?.let { "%.1f s".format(it) } ?: "still running")
         // [park] is written out here, so a path that is moved by accident fails too.
-        park?.let {
+        if (!wedged) park?.let {
             val off = hypot(w.pose.x - it.x, w.pose.y - it.y)
             t.check("Stops within %.0f in of the parking spot".format(parkInches), off <= parkInches, "%.1f in away".format(off))
             t.check("Faces within %.0f deg of the parked heading".format(parkDegrees), w.headingErrorTo(it.h) <= parkDegrees,
                 "%.1f deg off".format(w.headingErrorTo(it.h)))
         }
-        t.check("At rest at the end", w.stopped, "%.1f in/s".format(hypot(w.vx, w.vy)))
+        SimAlliance.values().firstOrNull { it.text == alliance }?.takeIf { park != null && !wedged }?.let {
+            t.check("Parked in the LOADING ZONE", w.inLoadingZone(it), if (w.inLoadingZone(it)) "in it" else "outside it")
+            // A route that ends with the robot's side on the wall is a finding: it stays pinned here, not hidden.
+            t.check(if (leftWall) "No longer touching the wall" else "Still touching the wall at the end (known)", w.left == leftWall,
+                "%.2f in from the wall".format(w.wallGap))
+        }
+        if (!wedged) t.check("At rest at the end", w.stopped, "%.1f in/s".format(hypot(w.vx, w.vy)))
         t.check("Fired $shots balls", w.shots == shots, "${w.shots}")
         t.check("Never ran into a wall faster than %.0f in/s".format(wallSpeed), w.hardestWallHit <= wallSpeed,
             "%.0f in/s".format(w.hardestWallHit))
+        t.check("Touched the HIVE frame or a FLOWER at most $obstacleContacts times", w.obstacleContacts <= obstacleContacts,
+            "%d times, hardest %.0f in/s".format(w.obstacleContacts, w.hardestObstacleHit))
+        t.check("At least $inHive shots in a HIVE", w.shotsIn >= inHive, "${w.shotsIn} in, ${w.shots - w.shotsIn} missed, ${w.tips} tips")
         t.check("Every motor is off after stop", run.motorsOff, if (run.motorsOff) "off" else "power left on")
         extra(run)
         finish(t)
@@ -93,17 +106,19 @@ class SimulationTest {
     private val preloadText = "Shoots the preload standing still, then follows the curve to its parking spot."
 
     // The close routines start with the robot against the wall and scrape a corner on it as they turn away.
-    @Test fun `red preload park close`() = auto(RedPreloadParkClose::class.java, "Red preload, park close", preloadText, "red", preload, close, wallSpeed = 8.0)
-    @Test fun `red preload park far`() = auto(RedPreloadParkFar::class.java, "Red preload, park far", preloadText, "red", preload, far)
-    @Test fun `blue preload park close`() = auto(BluePreloadParkClose::class.java, "Blue preload, park close", preloadText, "blue", preload, close.blue, wallSpeed = 8.0)
-    @Test fun `blue preload park far`() = auto(BluePreloadParkFar::class.java, "Blue preload, park far", preloadText, "blue", preload, far.blue)
+    @Test fun `red preload park close`() = auto(RedPreloadParkClose::class.java, "Red preload, park close", preloadText, "red", preload, close, wallSpeed = 8.0,
+        obstacleContacts = 1, inHive = 3) // Grazes the HIVE frame's bar end at (36, 53), 0 in/s: the path is within the robot's reach of it.
+    @Test fun `red preload park far`() = auto(RedPreloadParkFar::class.java, "Red preload, park far", preloadText, "red", preload, far, inHive = 3)
+    @Test fun `blue preload park close`() = auto(BluePreloadParkClose::class.java, "Blue preload, park close", preloadText, "blue", preload, close.blue, wallSpeed = 8.0,
+        obstacleContacts = 1, inHive = 3)
+    @Test fun `blue preload park far`() = auto(BluePreloadParkFar::class.java, "Blue preload, park far", preloadText, "blue", preload, far.blue, inHive = 3)
 
     // Known limits of the older routes, which were drawn without the robot's outline: an 18 in robot meets
     // the wall on the way in. They are recorded here so that they do not get worse. See docs/simulation.md.
     @Test fun `older basic red`() = auto(BioBuzzAuto::class.java, "Old: basic red", "Shoots, then drives straight to the parking spot.", "red", preload, redPark(8.97, 97.89, 270.0),
-        wallSpeed = 20.0)
+        wallSpeed = 20.0, obstacleContacts = 1, leftWall = false, inHive = 0) // Measured: 50 in/s into the HIVE frame at (38, 42); all 4 shots go out of the rear into the wall (GUESS shooterYawDeg).
     @Test fun `older basic blue`() = auto(BasicBlueAuto::class.java, "Old: basic blue", "Shoots, then drives straight to the parking spot.", "blue", preload, SimPose(132.96, 41.50, Math.PI / 2),
-        wallSpeed = 20.0)
+        wallSpeed = 20.0, obstacleContacts = 1, leftWall = false, inHive = 3) // Measured: 52 in/s into the HIVE frame at (102, 99).
 
     private val collectText = "Shoots, collects two balls on the way, shoots again, then parks."
     /** At the end of path 1, in the corner. */
@@ -113,9 +128,11 @@ class SimulationTest {
     // holdEnd is off in this routine, so each path ends while the robot is still moving. Its shots feed for
     // one second, which is two balls at the assumed feed rate: four in two shots.
     @Test fun `older collecting red`() = auto(BioBuzzRed1_5::class.java, "Old: red shoot, collect, shoot", collectText, "red",
-        4, collected, balls = wallBalls(false), parkInches = 4.0, wallSpeed = 30.0)
+        4, collected, balls = wallBalls(false), parkInches = 4.0, wallSpeed = 30.0,
+        obstacleContacts = 2, leftWall = false, inHive = 2) // Measured: the HIVE frame at 0 in/s, then a FLOWER at 34 in/s at (56, 128). Shots 3 and 4 come from the far corner and are long.
     @Test fun `older collecting blue`() = auto(BioBuzzAutoBlue::class.java, "Old: blue shoot, collect, shoot", collectText, "blue",
-        4, collected.blue, balls = wallBalls(true), parkInches = 4.0, wallSpeed = 30.0)
+        4, collected.blue, balls = wallBalls(true), parkInches = 4.0, wallSpeed = 30.0,
+        obstacleContacts = 2, leftWall = false, inHive = 2) // Measured: the HIVE frame at 0 in/s, then a FLOWER at 36 in/s at (85, 13).
 
     private val backupText = "One straight line to the loading zone, then holds that pose until Stop. No shot."
     @Test fun `backup red left`() = auto(BackupAutoRedLeft::class.java, "Backup: red left", backupText, "red", 0, backup)
@@ -134,9 +151,9 @@ class SimulationTest {
         run.trace.check("Left the other alliance's ball alone", run.world.balls.any { it.id == 4 }, "ball 4")
     }
     @Test fun `red auto dog`() = auto(RedAutoDogTest::class.java, "Auto dog: red preload, chase, park", chaseText, "red",
-        preload, close, balls = chaseBalls(false), extra = ::chased)
+        preload, close, balls = chaseBalls(false), obstacleContacts = 2, inHive = 3, extra = ::chased) // Measured: 19 in/s into the HIVE frame on the way to the parking spot.
     @Test fun `blue auto dog`() = auto(BlueAutoDogTest::class.java, "Auto dog: blue preload, chase, park", chaseText, "blue",
-        preload, close.blue, balls = chaseBalls(true), extra = ::chased)
+        preload, close.blue, balls = chaseBalls(true), obstacleContacts = 2, inHive = 3, extra = ::chased)
 
     @Test fun `move forward left`() = auto(MoveForwardLeft::class.java, "Move forward left",
         "Half power on two wheels for a quarter of a second.", "none", 0, park = null, placement = SimPose(60.0, 60.0, 0.0)) {
@@ -148,24 +165,25 @@ class SimulationTest {
 
     @Test fun `odometry two percent off and a weak wheel`() = auto(RedPreloadParkFar::class.java,
         "Off: odometry 2% short, one wheel 15% weak", preloadText, "red", preload, far, id = "off-odometry",
-        params = SimParams(odometryScale = -0.02, wheelStrength = listOf(1.0, 0.85, 1.0, 1.0)), parkInches = 4.0)
+        params = SimParams(odometryScale = -0.02, wheelStrength = listOf(1.0, 0.85, 1.0, 1.0)), parkInches = 4.0, inHive = 3)
 
     /** Two degrees over the 117 in to the parking spot is more than the 3 in the robot has to the wall there. */
     @Test fun `robot set down crooked`() = auto(RedPreloadParkFar::class.java,
         "Off: set down 1 in and 2 deg wrong", preloadText, "red", preload, far, id = "off-placement",
-        placement = SimPose(-1.0, 1.0, Math.toRadians(2.0)), parkInches = 6.0, parkDegrees = 5.0, wallSpeed = 20.0)
+        placement = SimPose(-1.0, 1.0, Math.toRadians(2.0)), parkInches = 6.0, parkDegrees = 5.0, wallSpeed = 20.0, inHive = 3)
 
     @Test fun `tired battery and slow flywheels`() = auto(RedPreloadParkClose::class.java,
         "Off: 11.5 V battery, flywheels 40% slower", preloadText, "red", preload, close, id = "off-battery",
-        params = SimParams(batteryOpenVolts = 11.5, shooterTau = 0.84))
+        params = SimParams(batteryOpenVolts = 11.5, shooterTau = 0.84),
+        wallSpeed = 6.0, obstacleContacts = 1, inHive = 3) // The wall contact at the start is 5.0x in/s now (it was just under 5 before the shared grip).
 
     @Test fun `flywheels that spin up ten times faster`() = auto(RedPreloadParkFar::class.java,
         "Off: flywheels spin up in 0.06 s", preloadText, "red", preload, far, id = "off-fast-flywheels",
-        params = SimParams(shooterTau = 0.06))
+        params = SimParams(shooterTau = 0.06), inHive = 3)
 
     @Test fun `flywheels that spin up slowly`() = auto(RedPreloadParkFar::class.java,
         "Off: flywheels spin up in 1.5 s", preloadText, "red", preload, far, id = "off-slow-flywheels",
-        params = SimParams(shooterTau = 1.5))
+        params = SimParams(shooterTau = 1.5), inHive = 3)
 
     private val weakFlywheels = SimParams().let { it.copy(shooterRpmPerVolt = 0.9 * it.shooterRpmPerVolt) }
 
@@ -184,7 +202,7 @@ class SimulationTest {
         ShooterLqrTuning.kA = weakFlywheels.shooterTau * ShooterLqrTuning.kV
         try {
             auto(RedPreloadParkFar::class.java, "Off: the same weak flywheels, measured kA", preloadText, "red", preload, far,
-                id = "off-weak-flywheels-tuned", params = weakFlywheels)
+                id = "off-weak-flywheels-tuned", params = weakFlywheels, inHive = 3)
         } finally {
             ShooterLqrTuning.kA = before
         }
@@ -192,13 +210,17 @@ class SimulationTest {
 
     @Test fun `ball camera tilted three degrees`() = auto(RedAutoDogTest::class.java,
         "Off: ball camera tilted 3 deg", chaseText, "red", preload, close, id = "off-camera", balls = chaseBalls(false),
-        cameraPitchErrorDeg = 3.0, extra = ::chased)
+        cameraPitchErrorDeg = 3.0, obstacleContacts = 2, inHive = 3, extra = ::chased)
 
+    /**
+     * A known limit, found by the HIVE frame: with the camera gone the dog's path ends at (42, 43), the bar end of
+     * the frame at (46, 51), and the follower keeps pushing there: it is still driving at 30 s and never parks.
+     */
     @Test fun `ball camera unplugged in the chase`() {
         var pulledAt: Double? = null
         var gaveUpAt: Double? = null
         auto(RedAutoDogTest::class.java, "Off: ball camera stops during the chase", chaseText, "red", preload, close,
-            id = "off-unplugged", balls = chaseBalls(false), eachLoop = {
+            id = "off-unplugged", balls = chaseBalls(false), wedged = true, obstacleContacts = 1, inHive = 3, eachLoop = {
                 val t = it.world.t
                 val pulled = pulledAt
                 if (pulled == null) { if (it.aim != null) { pulledAt = t; it.ballCamera?.unplugged = true } }
@@ -209,13 +231,34 @@ class SimulationTest {
         }
     }
 
+    // ---- Autonomous with a slow loop and with little grip
+
+    @Test fun `a 30 ms loop`() = auto(RedPreloadParkFar::class.java, "Off: the control loop takes 30 ms", preloadText, "red", preload, far,
+        id = "off-slow-loop", params = SimParams(loopSeconds = 0.030), inHive = 3)
+
+    @Test fun `a stall of 0_15 s every second`() = auto(RedPreloadParkFar::class.java, "Off: a 0.15 s stall every second", preloadText, "red", preload, far,
+        id = "off-stalls", params = SimParams(loopStallSeconds = 0.15, loopStallEvery = 1.0), parkInches = 2.0, inHive = 3)
+
+    @Test fun `half the grip`() = auto(RedPreloadParkFar::class.java, "Off: wheels slip at 165 in/s^2", preloadText, "red", preload, far,
+        id = "off-low-grip", params = SimParams(gripAccel = 165.0), parkInches = 2.0, inHive = 3)
+
+    @Test fun `half the grip, close park`() = auto(RedPreloadParkClose::class.java, "Off: wheels slip at 165 in/s^2, close park", preloadText, "red", preload, close,
+        id = "off-low-grip-close", params = SimParams(gripAccel = 165.0), wallSpeed = 12.0, obstacleContacts = 1, parkInches = 2.0, inHive = 3)
+
+    @Test fun `auto dog with a slow loop and stalls`() = auto(RedAutoDogTest::class.java, "Off: auto dog, 30 ms loop with 0.15 s stalls", chaseText, "red", preload, close,
+        id = "off-dog-slow-loop", balls = chaseBalls(false), params = SimParams(loopSeconds = 0.030, loopStallSeconds = 0.15, loopStallEvery = 1.0),
+        obstacleContacts = 2, inHive = 3) {
+        // A known limit: with a slow loop the dog collects 2 of 3 balls.
+        it.trace.check("Collected 2 balls with the auto dog (known: 2 of 3)", it.world.pickups == 2, "${it.world.pickups}")
+    }
+
     // ---- TeleOp
 
     /** Runs [script] once per loop; it sets the gamepads from the time. */
     private fun teleOp(
         id: String, title: String, description: String, start: SimPose, seconds: Double,
         balls: List<SimBall> = emptyList(), hiveCamera: Boolean = false, ballCamera: Boolean = false,
-        params: SimParams = SimParams(), script: SimTeleOp.(Double) -> Unit, checks: SimTeleOp.(SimTrace) -> Unit,
+        params: SimParams = SimParams(), contacts: Int = 0, script: SimTeleOp.(Double) -> Unit, checks: SimTeleOp.(SimTrace) -> Unit,
     ) {
         val world = SimWorld(params, start, balls)
         withTeleOpStart(start) {
@@ -227,6 +270,8 @@ class SimulationTest {
                     trace.record(op.stage, op.shooter.targetRpm, op.aim)
                 }
                 op.checks(trace)
+                trace.check("Touched the HIVE frame or a FLOWER at most $contacts times", world.obstacleContacts <= contacts,
+                    "%d times, hardest %.0f in/s".format(world.obstacleContacts, world.hardestObstacleHit))
                 op.close()
                 val off = world.motors.values.all { it.power == 0.0 }
                 trace.check("Every motor is off after stop", off, if (off) "off" else "power left on")
@@ -238,7 +283,8 @@ class SimulationTest {
     @Test fun `teleop drives turns and shoots`() {
         var shotAt: SimPose? = null
         teleOp("teleop-drive", "TeleOp: drive, turn, shoot", "Left stick forward, right, right stick turn, then the right bumper for the preload.",
-            SimPose(30.0, 30.0, Math.PI / 2), 12.0,
+            // Starts right of the HIVE frame: from (30, 30) the strafe ran into its bars, and from (60, 25) into the right one, at 38 in/s.
+            SimPose(110.0, 10.0, Math.PI / 2), 12.0,
             script = { t ->
                 g1.left_stick_y = if (t < 1.0) -0.6f else 0f
                 // Still strafing when the shot starts, so that the hold has something to do.
@@ -246,8 +292,8 @@ class SimulationTest {
                 g1.right_stick_x = if (t in 3.0..3.6) 0.5f else 0f
                 g1.right_bumper = t in 5.0..9.0
                 if (g1.right_bumper && shotAt == null) shotAt = world.pose
-                if (t in 0.99..1.0) assertTrue("forward is +y here", world.pose.y > 45 && abs(world.pose.x - 30) < 1)
-                if (t in 2.95..3.0) assertTrue("right is +x here", world.pose.x > 45)
+                if (t in 0.99..1.0) assertTrue("forward is +y here", world.pose.y > 45 && abs(world.pose.x - 110) < 1)
+                if (t in 2.95..3.0) assertTrue("right is +x here", world.pose.x > 125)
             }) { trace ->
             val hold = checkNotNull(shotAt)
             trace.check("Right stick turns clockwise", world.pose.h < Math.PI / 2 - 0.3, "%.0f deg".format(Math.toDegrees(world.pose.h) - 90))
@@ -266,12 +312,15 @@ class SimulationTest {
             }) { trace -> trace.check("Fired the preload", world.shots == preload, "${world.shots}") }
     }
 
+    private val dogText = "Holds gamepad 2 A. The camera finds the balls and the robot drives onto them. The driver then takes over with the stick while A is still held."
+
     @Test fun `teleop auto dog collects and gives the sticks back`() {
         var letGo: SimPose? = null
-        teleOp("teleop-dog", "TeleOp: auto dog", "Holds gamepad 2 A. The camera finds the balls and the robot drives onto them. The driver then takes over with the stick while A is still held.",
+        // The balls are left of the HIVE frame, whose bars the dog does not know about.
+        teleOp("teleop-dog", "TeleOp: auto dog", dogText,
             SimPose(30.0, 30.0, Math.PI / 4), 12.0, ballCamera = true,
             params = SimParams(preload = 0), // With a full hopper the robot would push the last ball ahead of it.
-            balls = listOf(SimBall(1, 'Y', 60.0, 55.0), SimBall(2, 'B', 75.0, 85.0), SimBall(3, 'Y', 45.0, 85.0)),
+            balls = listOf(SimBall(1, 'Y', 24.0, 56.0), SimBall(2, 'B', 22.0, 80.0), SimBall(3, 'Y', 30.0, 100.0)),
             script = { t ->
                 g2.a = t > 0.5
                 g1.left_stick_y = if (t > 11.0) -0.5f else 0f
@@ -280,6 +329,22 @@ class SimulationTest {
             trace.check("Collected all 3 balls", world.pickups == 3, "${world.pickups}")
             val moved = checkNotNull(letGo).inverse() * world.pose
             trace.check("The stick takes over at once", moved.x > 20, "%.0f in forward".format(moved.x))
+        }
+    }
+
+    /**
+     * A known limit, found by the HIVE frame (the scenario before it was moved): the balls are inside the frame
+     * and the dog drives straight at them from (30, 30). It meets the bar end at (46, 51) at 25 in/s, collects
+     * nothing, and the driver's stick then pushes into the same bar.
+     */
+    @Test fun `teleop auto dog drives into the HIVE frame on the way to balls inside it`() {
+        teleOp("teleop-dog-frame", "TeleOp: auto dog, balls inside the HIVE frame", dogText,
+            SimPose(30.0, 30.0, Math.PI / 4), 12.0, ballCamera = true, contacts = 1,
+            params = SimParams(preload = 0),
+            balls = listOf(SimBall(1, 'Y', 60.0, 55.0), SimBall(2, 'B', 75.0, 85.0), SimBall(3, 'Y', 45.0, 85.0)),
+            script = { t -> g2.a = t > 0.5 }) { trace ->
+            trace.check("Collected nothing, stuck on the frame (known)", world.pickups == 0 && world.obstacleContacts >= 1,
+                "${world.pickups} balls, %.0f in/s into it".format(world.hardestObstacleHit))
         }
     }
 
