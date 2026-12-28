@@ -8,8 +8,13 @@ import com.pedropathing.utils.Timer
 import com.qualcomm.robotcore.hardware.Gamepad
 import com.qualcomm.robotcore.util.RobotLog
 import dev.nextftc.core.commands.CommandManager
+import dev.nextftc.core.components.Component
+import org.firstinspires.ftc.robotcore.external.hardware.camera.controls.ExposureControl
+import org.firstinspires.ftc.robotcore.external.hardware.camera.controls.GainControl
+import org.firstinspires.ftc.robotcore.external.hardware.camera.controls.WhiteBalanceControl
 import org.firstinspires.ftc.teamcode.autodog.AutoDogCamera
 import org.firstinspires.ftc.teamcode.autodog.AutoDogTuning
+import org.firstinspires.ftc.teamcode.autodog.BallVisionProcessor
 import org.firstinspires.ftc.teamcode.autodog.CameraLock
 import org.firstinspires.ftc.teamcode.autodog.PedroDogEyes
 import org.firstinspires.ftc.teamcode.autos.AutoDogTestAuto
@@ -269,5 +274,178 @@ class SimTeleOp(val world: SimWorld, hiveCamera: Boolean = false, ballCamera: Bo
             CommandManager.cancelAll()
             listOf(bridge, pedro, log).forEach { it.close() }
         }
+    }
+}
+
+/**
+ * The webcam that a TeleOp opens while a [SimTeleOpRun] is open: it has chosen its own exposure, gain and
+ * white balance, and its controls only remember what they were told, in [calls]. The lock on them is the real one.
+ */
+class SimBallWebcam(
+    private val chosenExposureUs: Long = 8_000, private val chosenGain: Int = 40, private val chosenWhiteBalanceK: Int = 4_500,
+    var streaming: Boolean = true,
+) {
+    val calls = mutableListOf<String>()
+    var closed = false; private set
+    /** How many times the TeleOp opened it. */
+    var opened = 0; private set
+
+    private val exposure: ExposureControl = device {
+        when (it.method.name) {
+            "isExposureSupported", "isModeSupported" -> true
+            "getExposure" -> chosenExposureUs
+            "setMode" -> { calls += "exposure ${it.getArgument<Any>(0)}"; true }
+            "setExposure" -> { calls += "exposure ${it.getArgument<Long>(0)} us"; true }
+            else -> Unlisted
+        }
+    }
+    private val gain: GainControl = device {
+        when (it.method.name) {
+            "getMinGain" -> 0
+            "getMaxGain" -> 255
+            "getGain" -> chosenGain
+            "setGain" -> { calls += "gain ${it.getArgument<Int>(0)}"; true }
+            else -> Unlisted
+        }
+    }
+    private val whiteBalance: WhiteBalanceControl = device {
+        when (it.method.name) {
+            "getWhiteBalanceTemperature" -> chosenWhiteBalanceK
+            "setMode" -> { calls += "white balance ${it.getArgument<Any>(0)}"; true }
+            "setWhiteBalanceTemperature" -> { calls += "white balance ${it.getArgument<Int>(0)} K"; true }
+            else -> Unlisted
+        }
+    }
+
+    /** Makes every AutoDogCamera on this thread this one. */
+    fun installed(): AutoCloseable = mockConstruction(AutoDogCamera::class.java) { camera, _ ->
+        opened++
+        val lock = CameraLock({ AutoDogTuning.cameraLock() }, { streaming }, { exposure }, { gain }, { whiteBalance })
+        `when`(camera.isOpen).thenReturn(true)
+        `when`(camera.processor).thenReturn(mock(BallVisionProcessor::class.java))
+        `when`(camera.lock).thenReturn(lock)
+        `when`(camera.status).thenReturn("simulated")
+        `when`(camera.close()).thenAnswer { closed = true; null }
+    }
+}
+
+/** What the real INIT, START and STOP need from this thread: the clocks Pedro and SnapScript read, and Android's log. */
+private class SimStatics(world: SimWorld, extra: List<AutoCloseable>) : AutoCloseable {
+    private val millis = { world.nanos / 1e6 }
+    private val all = listOf<AutoCloseable>(
+        mockStatic(SnapScriptBridge::class.java) {
+            if (it.method.name == "monotonicMillis") millis() else CALLS_REAL_METHODS.answer(it)
+        },
+        pedroOnSimulatedTime { world.nanos },
+        mockStatic(RobotLog::class.java),
+    ) + extra
+
+    override fun close() = all.reversed().forEach { it.close() }
+}
+
+/**
+ * Runs the match TeleOp through its own lifecycle as the SDK does, by calling [BioBuzzTeleOp.runOpMode]
+ * on this thread. Every pass of its loops advances the simulated clock by one loop time, so a run does not
+ * depend on thread timing.
+ *
+ * Real: NextFTC's runOpMode and the hooks it calls on every component (preInit, postInit, the wait loop's
+ * preWaitForStart and postWaitForStart, pre and postStartButtonPressed, preUpdate and postUpdate, preStop
+ * and postStop); the TeleOp's onInit (its telemetry, configureRobot with the hardware map, finding the
+ * ball camera and the Limelight, starting the battery reading), onWaitForStart (the ball camera's lock),
+ * onStartButtonPressed, the loop, onStop, and the cleanup that runOpMode makes after it.
+ *
+ * Not run: the SDK's thread for the OpMode and OpModeManager (STOP sets the flag it sets, between two
+ * passes), the Driver Station's copying of gamepads and sending of telemetry, opening the camera
+ * (a [SimBallWebcam] stands in), Panels, and a hardware map made from the Robot Controller's configuration
+ * ([SimRobotConfig] says what it holds). The battery reading's own thread polls on the wall clock, as on the
+ * robot, next to the simulation's polls.
+ */
+class SimTeleOpRun(
+    val world: SimWorld,
+    config: SimRobotConfig = SimRobotConfig(),
+    val webcam: SimBallWebcam? = if (config.ballCamera) SimBallWebcam() else null,
+) : AutoCloseable {
+    val telemetry = SimTelemetry()
+    val hardware = SimHardware(world, config)
+    val g1 = Gamepad()
+    val g2 = Gamepad()
+    private val nanoTime = { world.nanos }
+    val op = BioBuzzTeleOp(LoopProfiler(nanoTime), TelemetryRefresh(nanoTime), false, nanoTime)
+    private val statics = SimStatics(world, listOfNotNull(webcam?.installed()))
+    private var voltageAt = 0.0
+
+    /** The hooks that ran, in order. A pass of a loop is listed once, as "waitLoop" or "loop". */
+    val lifecycle = mutableListOf<String>()
+    /** Simulated time of the first pass of the wait loop and of START; null before that. */
+    var firstWaitAt: Double? = null; private set
+    var startedAt: Double? = null; private set
+    var waitPasses = 0; private set
+    var loopPasses = 0; private set
+    /** What runOpMode threw, or null. */
+    var failure: Throwable? = null; private set
+    /** Null until onInit has made it. */
+    val shooter: ShooterSubsystem? get() = field(BioBuzzTeleOp::class.java, "shooter", op) as ShooterSubsystem?
+
+    init {
+        op.hardwareMap = hardware.map
+        op.telemetry = telemetry.telemetry
+        op.gamepad1 = g1
+        op.gamepad2 = g2
+    }
+
+    private fun flag(name: String) = Class.forName("com.qualcomm.robotcore.eventloop.opmode.OpModeInternal")
+        .getDeclaredField(name).apply { isAccessible = true }.setBoolean(op, true)
+
+    /** STOP on the Driver Station. */
+    fun pressStop() = flag("stopRequested")
+
+    /**
+     * Presses INIT, waits, presses START, drives and presses STOP, all on this thread. [script] sets the
+     * gamepads for the next pass, given the simulated time. START comes when [startWhen] first says so (by
+     * default never); STOP when the time reaches [stopAt] seconds after INIT.
+     */
+    fun run(
+        startWhen: (SimTeleOpRun) -> Boolean = { false },
+        stopAt: Double = Double.POSITIVE_INFINITY,
+        script: SimTeleOpRun.(Double) -> Unit = {},
+    ): Throwable? {
+        var started = false
+        fun pass() {
+            world.advance(world.loopTime())
+            if (world.t >= voltageAt) {
+                voltageAt = world.t + 0.25
+                hardware.pollBattery()
+                shooter?.batteryVoltage?.pollOnce()
+            }
+            script(world.t)
+            if (world.t >= stopAt) pressStop()
+            else if (!started && startWhen(this)) { started = true; flag("isStarted") }
+        }
+        fun note(hook: String) { if (lifecycle.lastOrNull() != hook) lifecycle += hook }
+        op.addComponents(object : Component {
+            override fun preInit() = note("preInit")
+            override fun postInit() { note("postInit"); script(world.t) }
+            override fun preWaitForStart() { note("waitLoop"); if (firstWaitAt == null) firstWaitAt = world.t }
+            override fun postWaitForStart() {
+                waitPasses++
+                pass()
+            }
+            override fun preStartButtonPressed() = note("preStartButtonPressed")
+            override fun postStartButtonPressed() { note("postStartButtonPressed"); startedAt = world.t; script(world.t) }
+            override fun preUpdate() = note("loop")
+            override fun postUpdate() { loopPasses++; pass() }
+            override fun preStop() = note("preStop")
+            override fun postStop() = note("postStop")
+        })
+        try {
+            op.runOpMode()
+        } catch (t: Throwable) {
+            failure = t
+        }
+        return failure
+    }
+
+    override fun close() {
+        try { CommandManager.cancelAll() } finally { statics.close() }
     }
 }

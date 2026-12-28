@@ -12,6 +12,7 @@ import com.qualcomm.robotcore.hardware.VoltageSensor
 import com.qualcomm.robotcore.hardware.configuration.typecontainers.MotorConfigurationType
 import org.firstinspires.ftc.robotcore.external.Func
 import org.firstinspires.ftc.robotcore.external.Telemetry
+import org.firstinspires.ftc.robotcore.external.hardware.camera.WebcamName
 import org.firstinspires.ftc.robotcore.external.navigation.AngleUnit
 import org.firstinspires.ftc.robotcore.external.navigation.DistanceUnit
 import org.firstinspires.ftc.robotcore.external.navigation.Pose2D
@@ -22,16 +23,28 @@ import org.mockito.Mockito.withSettings
 import org.mockito.invocation.InvocationOnMock
 
 /** A device whose methods are answered by name; anything not listed returns its type's default. */
-private inline fun <reified T> device(crossinline answer: (InvocationOnMock) -> Any?): T =
+internal inline fun <reified T> device(crossinline answer: (InvocationOnMock) -> Any?): T =
     mock(T::class.java, withSettings().stubOnly().defaultAnswer {
         val value = answer(it)
         if (value === Unlisted) RETURNS_DEFAULTS.answer(it) else value
     })
 
-private object Unlisted
+internal object Unlisted
+
+/**
+ * What the Robot Controller's configuration holds beyond the BioBuzz.xml in the repository, or leaves out.
+ * [missing] names devices that the configuration does not have: asking for one fails as it does on the robot.
+ * [ballCamera] adds the webcam "globalShutter".
+ */
+data class SimRobotConfig(val missing: Set<String> = emptySet(), val ballCamera: Boolean = false)
 
 /** The robot configuration of TeamCode/robot-configs/BioBuzz.xml, connected to a [SimWorld]. */
-class SimHardware(private val world: SimWorld) {
+class SimHardware(private val world: SimWorld, private val config: SimRobotConfig = SimRobotConfig()) {
+    /** The largest power ever written to each motor, so that a motor that moved and came back to 0 shows. */
+    val peakPower = world.motors.keys.associateWith { 0.0 }.toMutableMap()
+    /** How many times the blocker servo was told to move. */
+    var blockerWrites = 0; private set
+
     private val hub: LynxModule = device {
         when (it.method.name) {
             "getConnectionInfo" -> "simulated hub"
@@ -53,7 +66,11 @@ class SimHardware(private val world: SimWorld) {
     private fun motor(m: SimMotor): DcMotorEx = device {
         val shooter = m.name.startsWith("shooter")
         when (it.method.name) {
-            "setPower" -> { m.power = it.getArgument(0); null }
+            "setPower" -> {
+                m.power = it.getArgument(0)
+                peakPower[m.name] = maxOf(peakPower.getValue(m.name), Math.abs(m.power))
+                null
+            }
             "getPower" -> m.power
             "setDirection" -> { m.reversed = it.getArgument<Any>(0) == DcMotorSimple.Direction.REVERSE; null }
             "getDirection" -> if (m.reversed) DcMotorSimple.Direction.REVERSE else DcMotorSimple.Direction.FORWARD
@@ -76,7 +93,7 @@ class SimHardware(private val world: SimWorld) {
     private val motors = world.motors.mapValues { motor(it.value) }
     private val blocker: Servo = device {
         when (it.method.name) {
-            "setPosition" -> { world.blockerCommand = it.getArgument(0); null }
+            "setPosition" -> { blockerWrites++; world.blockerCommand = it.getArgument(0); null }
             "getPosition" -> world.blockerCommand ?: 0.0
             else -> Unlisted
         }
@@ -123,10 +140,14 @@ class SimHardware(private val world: SimWorld) {
         }
     }
 
+    private val webcam: WebcamName = device { Unlisted }
+
     private fun find(type: Class<*>, name: String): Any? {
+        if (name in config.missing) return null
         val found: Any? = motors[name] ?: when (name) {
             "blocker" -> blocker
             "pinpoint" -> pinpoint
+            "globalShutter" -> if (config.ballCamera) webcam else null
             else -> null
         }
         return found?.takeIf(type::isInstance)
@@ -135,7 +156,7 @@ class SimHardware(private val world: SimWorld) {
     val map: HardwareMap = device {
         when (it.method.name) {
             "get" -> find(it.getArgument(0), it.getArgument(1))
-                ?: throw IllegalArgumentException("Unable to find a hardware device with name \"${it.getArgument<Any>(1)}\"")
+                ?: throw IllegalArgumentException("Unable to find a hardware device with name \"${it.getArgument<Any>(1)}\" and type ${it.getArgument<Class<*>>(0).simpleName}")
             "tryGet" -> find(it.getArgument(0), it.getArgument(1))
             "getAll" -> when (it.getArgument<Class<*>>(0)) {
                 LynxModule::class.java -> listOf(hub)

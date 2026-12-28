@@ -13,8 +13,6 @@ import org.firstinspires.ftc.teamcode.autodog.ChaseController
 import org.firstinspires.ftc.teamcode.autodog.ChaseMode
 import org.firstinspires.ftc.teamcode.autodog.DrivePower
 import org.firstinspires.ftc.teamcode.autodog.FieldFrame
-import org.firstinspires.ftc.teamcode.autodog.cameraLockFor
-import org.firstinspires.ftc.vision.VisionPortal
 import kotlin.math.cos
 import kotlin.math.sin
 
@@ -31,10 +29,9 @@ import kotlin.math.sin
  */
 internal class TeleOpAutoDog(
     private val processor: BallVisionProcessor,
-    private val portal: VisionPortal?,
+    private val camera: AutoDogCamera?,
     private val clock: () -> Double = { System.nanoTime() / 1e9 },
 ) {
-    private val cameraLock = cameraLockFor(portal)
     private val chase = ChaseController()
     /** Made by [reset]; until then there is nothing to update. */
     private var pipeline: AutoDogPipeline? = null
@@ -48,12 +45,12 @@ internal class TeleOpAutoDog(
     val aim: Aim? get() = pipeline?.aim
 
     val cameraStatus: String
-        get() = portal?.let { "%s %.0f fps".format(it.cameraState, it.fps) } ?: "not opened"
+        get() = camera?.status ?: "not opened"
 
     val chaseModeLabel: String get() = pipeline?.selector?.mode?.label ?: ChaseMode.of(AutoDogTuning.chaseMode).label
 
     /** Call during init so the exposure, gain and white balance lock before START. */
-    fun updateCameraLock() = cameraLock.update(clock())
+    fun updateCameraLock() { camera?.lock?.update(clock()) }
 
     /** Build the pipeline with the tuning as it is at START (Panels edits during init apply). */
     fun reset() {
@@ -65,7 +62,7 @@ internal class TeleOpAutoDog(
     fun update(pose: Pose) {
         val pipeline = pipeline ?: return
         val now = clock()
-        cameraLock.update(now)
+        camera?.lock?.update(now)
 
         val tune = AutoDogTuning
         val startHeading = Math.toRadians(tune.startHeadingDeg)
@@ -105,16 +102,16 @@ internal class TeleOpAutoDog(
     }
 
     fun close() {
-        portal?.close()
+        camera?.close()
     }
 
     companion object {
         /** Open the ball camera if it is in the robot configuration; null leaves TeleOp unchanged. */
-        fun open(hardwareMap: HardwareMap): TeleOpAutoDog? {
+        fun open(hardwareMap: HardwareMap, clock: () -> Double = { System.nanoTime() / 1e9 }): TeleOpAutoDog? {
             hardwareMap.tryGet(WebcamName::class.java, AutoDogChaseTeleOp.CAMERA_NAME) ?: return null
             // AutoDogCamera logs why a camera did not open; the TeleOp then runs without it.
             val camera = AutoDogCamera(hardwareMap)
-            return camera.portal?.let { TeleOpAutoDog(camera.processor, it) }
+            return if (camera.isOpen) TeleOpAutoDog(camera.processor, camera, clock) else null
         }
     }
 }

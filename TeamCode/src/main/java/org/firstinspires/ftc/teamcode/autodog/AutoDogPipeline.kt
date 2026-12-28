@@ -41,6 +41,8 @@ class AutoDogCamera(hardwareMap: HardwareMap) {
         portal = built
     }
 
+    val isOpen: Boolean get() = portal != null
+
     val lock = cameraLockFor(portal)
 
     /** For telemetry: the camera's state and frame rate, or why it is not there. */

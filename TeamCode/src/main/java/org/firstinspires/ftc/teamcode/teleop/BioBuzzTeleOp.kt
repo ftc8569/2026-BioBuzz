@@ -123,7 +123,7 @@ class BioBuzzTeleOp internal constructor(
         configureRobot(
             createPinpoint = { Constants.createPinpointLocalizer(hardwareMap) },
             findCamera = { hardwareMap.tryGet(Limelight3A::class.java, "limelight")?.let(::SnapScriptVision) },
-            findBallCamera = { TeleOpAutoDog.open(hardwareMap) }
+            findBallCamera = { TeleOpAutoDog.open(hardwareMap) { nanoTime() / 1e9 } }
         )
         shooter.startVoltagePolling()
         diagnostics.initFieldPlot()
@@ -243,6 +243,7 @@ class BioBuzzTeleOp internal constructor(
             } else {
                 diagnostics.addLoopInterval(telemetry, loopTiming)
             }
+            if (autoDog == null) telemetry.addData("Auto dog (hold G2 A)", "OFF: no ball camera")
             autoDog?.let { dog ->
                 telemetry.addData("Auto dog (hold G2 A)", "%s: %s", if (driver.chasing) "CHASING" else "ready", dog.describeTarget())
                 if (detailedLogging) telemetry.addData("Auto dog camera / mode", "%s / %s", dog.cameraStatus, dog.chaseModeLabel)
