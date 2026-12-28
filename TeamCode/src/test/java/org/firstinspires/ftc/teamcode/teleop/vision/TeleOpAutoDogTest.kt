@@ -52,9 +52,16 @@ class TeleOpAutoDogTest {
     private val savedStart = Triple(AutoDogTuning.startXInches, AutoDogTuning.startYInches, AutoDogTuning.startHeadingDeg)
     private val savedMode = AutoDogTuning.chaseMode
 
-    @Before fun startAtTheCenter() = startAt(0.0, 0.0, 0.0)
+    private val savedAvoidFrame = AutoDogTuning.avoidFrame
+
+    // The FIELD's center is between the HIVE frame's bars and these balls lie across them: the chase is tested here, not the frame.
+    @Before fun startAtTheCenter() {
+        startAt(0.0, 0.0, 0.0)
+        AutoDogTuning.avoidFrame = false
+    }
 
     @After fun restoreTuning() {
+        AutoDogTuning.avoidFrame = savedAvoidFrame
         startAt(savedStart.first, savedStart.second, savedStart.third)
         AutoDogTuning.chaseMode = savedMode
     }

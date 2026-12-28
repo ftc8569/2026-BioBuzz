@@ -16,6 +16,7 @@ import org.firstinspires.ftc.teamcode.autos.old.BasicBlueAuto
 import org.firstinspires.ftc.teamcode.autos.old.BioBuzzAuto
 import org.firstinspires.ftc.teamcode.autos.old.BioBuzzAutoBlue
 import org.firstinspires.ftc.teamcode.autos.old.BioBuzzRed1_5
+import org.firstinspires.ftc.teamcode.autodog.AutoDogTuning
 import org.firstinspires.ftc.teamcode.subsystems.ShooterLqrTuning
 import org.junit.AfterClass
 import org.junit.Assert.assertEquals
@@ -59,30 +60,27 @@ class SimulationTest {
         shots: Int, park: SimPose?, balls: List<SimBall> = emptyList(),
         params: SimParams = SimParams(), placement: SimPose = SimPose(0.0, 0.0, 0.0), cameraPitchErrorDeg: Double = 0.0,
         id: String = type.simpleName, eachLoop: (SimAuto) -> Unit = {}, parkInches: Double = 1.0, parkDegrees: Double = 4.0, wallSpeed: Double = 5.0,
-        obstacleContacts: Int = 0, inHive: Int = 0, leftWall: Boolean = true, wedged: Boolean = false, extra: (SimAuto) -> Unit = {},
+        obstacleContacts: Int = 0, inHive: Int = 0, leftWall: Boolean = true, extra: (SimAuto) -> Unit = {},
     ) {
         val run = SimAuto(type, params, balls, placement, cameraPitchErrorDeg, eachLoop = eachLoop).run(title, description, alliance, id)
         val t = run.trace
         val w = run.world
         t.check("No error from the OpMode", run.error == null, run.error ?: "none")
-        // [wedged] is a known limit: the robot is stuck on the HIVE frame, so the rest of the checks cannot hold.
-        if (wedged) t.check("Still running at 30 s, wedged on the HIVE frame (known)", run.finishedAt == null && w.obstacleContacts > 0,
-            "%.0f, %.0f in".format(w.pose.x, w.pose.y))
-        else t.check("Finished in 30 s", run.finishedAt != null, run.finishedAt?.let { "%.1f s".format(it) } ?: "still running")
+        t.check("Finished in 30 s", run.finishedAt != null, run.finishedAt?.let { "%.1f s".format(it) } ?: "still running")
         // [park] is written out here, so a path that is moved by accident fails too.
-        if (!wedged) park?.let {
+        park?.let {
             val off = hypot(w.pose.x - it.x, w.pose.y - it.y)
             t.check("Stops within %.0f in of the parking spot".format(parkInches), off <= parkInches, "%.1f in away".format(off))
             t.check("Faces within %.0f deg of the parked heading".format(parkDegrees), w.headingErrorTo(it.h) <= parkDegrees,
                 "%.1f deg off".format(w.headingErrorTo(it.h)))
         }
-        SimAlliance.values().firstOrNull { it.text == alliance }?.takeIf { park != null && !wedged }?.let {
+        SimAlliance.values().firstOrNull { it.text == alliance }?.takeIf { park != null }?.let {
             t.check("Parked in the LOADING ZONE", w.inLoadingZone(it), if (w.inLoadingZone(it)) "in it" else "outside it")
             // A route that ends with the robot's side on the wall is a finding: it stays pinned here, not hidden.
             t.check(if (leftWall) "No longer touching the wall" else "Still touching the wall at the end (known)", w.left == leftWall,
                 "%.2f in from the wall".format(w.wallGap))
         }
-        if (!wedged) t.check("At rest at the end", w.stopped, "%.1f in/s".format(hypot(w.vx, w.vy)))
+        t.check("At rest at the end", w.stopped, "%.1f in/s".format(hypot(w.vx, w.vy)))
         t.check("Fired $shots balls", w.shots == shots, "${w.shots}")
         t.check("Never ran into a wall faster than %.0f in/s".format(wallSpeed), w.hardestWallHit <= wallSpeed,
             "%.0f in/s".format(w.hardestWallHit))
@@ -142,7 +140,7 @@ class SimulationTest {
 
     private val chaseText = "Test routine: shoots, chases balls on its own half with the camera, then drives to the close parking spot."
     private fun chaseBalls(blue: Boolean) = listOf(
-        Triple(40.0, 30.0, 'Y'), Triple(30.0, 48.0, 'R'), Triple(45.0, 62.0, 'Y'), Triple(95.0, 40.0, 'Y')
+        Triple(40.0, 30.0, 'Y'), Triple(30.0, 48.0, 'R'), Triple(28.0, 70.0, 'Y'), Triple(95.0, 40.0, 'Y')
     ).mapIndexed { i, (x, y, c) ->
         SimBall(i + 1, c, if (blue) SimWorld.FIELD - x else x, if (blue) SimWorld.FIELD - y else y) }
 
@@ -151,9 +149,51 @@ class SimulationTest {
         run.trace.check("Left the other alliance's ball alone", run.world.balls.any { it.id == 4 }, "ball 4")
     }
     @Test fun `red auto dog`() = auto(RedAutoDogTest::class.java, "Auto dog: red preload, chase, park", chaseText, "red",
-        preload, close, balls = chaseBalls(false), obstacleContacts = 2, inHive = 3, extra = ::chased) // Measured: 19 in/s into the HIVE frame on the way to the parking spot.
+        preload, close, balls = chaseBalls(false), inHive = 3, extra = ::chased)
     @Test fun `blue auto dog`() = auto(BlueAutoDogTest::class.java, "Auto dog: blue preload, chase, park", chaseText, "blue",
-        preload, close.blue, balls = chaseBalls(true), obstacleContacts = 2, inHive = 3, extra = ::chased)
+        preload, close.blue, balls = chaseBalls(true), inHive = 3, extra = ::chased)
+
+    /**
+     * The first ball is between the side frames, 10.8 in from the left bar's inner face (the nearest the own half allows),
+     * and the robot reaches it along y. The second is behind the left bar from there and from the start: the dog leaves it,
+     * and the way to the parking spot from between the frames goes round the bar's end.
+     */
+    private val frameBalls = listOf(SimBall(1, 'Y', 58.8, 64.0), SimBall(2, 'Y', 36.0, 80.0))
+    private fun framed(run: SimAuto) {
+        run.trace.check("Collected the ball between the side frames", run.world.pickups == 1, "${run.world.pickups}")
+        run.trace.check("Left the ball behind the bar alone", run.world.balls.any { it.id == 2 }, "ball 2")
+        // The robot turns to face the ball inside a corridor 45 in wide, 10.8 in from the bar: its corner swings 12.7 in, the clearance is the 9 in half width plus 1 in.
+        run.trace.check("Only grazed the bars, at 3 in/s or less", run.world.hardestObstacleHit <= 3.0, "%.0f in/s".format(run.world.hardestObstacleHit))
+    }
+    @Test fun `red auto dog with a ball between the side frames and one behind a bar`() = auto(RedAutoDogTest::class.java,
+        "Auto dog: ball between the side frames, ball behind a bar", chaseText, "red", preload, close, id = "dog-frame-red", balls = frameBalls,
+        obstacleContacts = 4, inHive = 3, extra = ::framed)
+    @Test fun `blue auto dog with a ball between the side frames and one behind a bar`() = auto(BlueAutoDogTest::class.java,
+        "Auto dog: blue, ball between the side frames, ball behind a bar", chaseText, "blue", preload, close.blue, id = "dog-frame-blue",
+        balls = frameBalls.map { SimBall(it.id, it.color, SimWorld.FIELD - it.x, SimWorld.FIELD - it.y) }, obstacleContacts = 4, inHive = 3, extra = ::framed)
+
+    /**
+     * With the frame switched off in the selector, the dog drives at a ball that lies against the left bar, as it did before. It
+     * gives up when the robot has not moved for 1.5 s, instead of pushing until 30 s, and then parks round the bar.
+     */
+    @Test fun `auto dog that is blocked by a bar gives up and parks`() {
+        AutoDogTuning.avoidFrame = false
+        try {
+            var contactAt: Double? = null
+            var doneAt: Double? = null
+            auto(RedAutoDogTest::class.java, "Off: auto dog blocked by a bar", chaseText, "red", preload, close, id = "off-dog-blocked",
+                balls = listOf(SimBall(1, 'Y', 45.0, 62.0)), obstacleContacts = 3, inHive = 3, eachLoop = {
+                    if (contactAt == null && it.world.obstacleContacts > 0) contactAt = it.world.t
+                    if (doneAt == null && it.telemetry["Auto dog"]?.startsWith("done") == true) doneAt = it.world.t
+                }) {
+                it.trace.check("Ended the chase as blocked", it.telemetry["Auto dog"]?.contains("robot blocked") == true, it.telemetry["Auto dog"] ?: "-")
+                val after = doneAt?.let { end -> contactAt?.let { end - it } }
+                it.trace.check("Gave up within 3 s of touching the bar", after != null && after < 3.0, "%.2f s".format(after ?: Double.NaN))
+            }
+        } finally {
+            AutoDogTuning.avoidFrame = true
+        }
+    }
 
     @Test fun `move forward left`() = auto(MoveForwardLeft::class.java, "Move forward left",
         "Half power on two wheels for a quarter of a second.", "none", 0, park = null, placement = SimPose(60.0, 60.0, 0.0)) {
@@ -210,17 +250,17 @@ class SimulationTest {
 
     @Test fun `ball camera tilted three degrees`() = auto(RedAutoDogTest::class.java,
         "Off: ball camera tilted 3 deg", chaseText, "red", preload, close, id = "off-camera", balls = chaseBalls(false),
-        cameraPitchErrorDeg = 3.0, obstacleContacts = 2, inHive = 3, extra = ::chased)
+        cameraPitchErrorDeg = 3.0, inHive = 3, extra = ::chased)
 
     /**
-     * A known limit, found by the HIVE frame: with the camera gone the dog's path ends at (42, 43), the bar end of
-     * the frame at (46, 51), and the follower keeps pushing there: it is still driving at 30 s and never parks.
+     * Found by the HIVE frame: with the camera gone the dog's straight line to the parking spot ended against the bar
+     * end of the frame at (46, 51) and the follower pushed there until 30 s. It now drives round the bar and parks.
      */
     @Test fun `ball camera unplugged in the chase`() {
         var pulledAt: Double? = null
         var gaveUpAt: Double? = null
         auto(RedAutoDogTest::class.java, "Off: ball camera stops during the chase", chaseText, "red", preload, close,
-            id = "off-unplugged", balls = chaseBalls(false), wedged = true, obstacleContacts = 1, inHive = 3, eachLoop = {
+            id = "off-unplugged", balls = chaseBalls(false), inHive = 3, eachLoop = {
                 val t = it.world.t
                 val pulled = pulledAt
                 if (pulled == null) { if (it.aim != null) { pulledAt = t; it.ballCamera?.unplugged = true } }
@@ -247,9 +287,8 @@ class SimulationTest {
 
     @Test fun `auto dog with a slow loop and stalls`() = auto(RedAutoDogTest::class.java, "Off: auto dog, 30 ms loop with 0.15 s stalls", chaseText, "red", preload, close,
         id = "off-dog-slow-loop", balls = chaseBalls(false), params = SimParams(loopSeconds = 0.030, loopStallSeconds = 0.15, loopStallEvery = 1.0),
-        obstacleContacts = 2, inHive = 3) {
-        // A known limit: with a slow loop the dog collects 2 of 3 balls.
-        it.trace.check("Collected 2 balls with the auto dog (known: 2 of 3)", it.world.pickups == 2, "${it.world.pickups}")
+        inHive = 3) {
+        it.trace.check("Collected 3 balls with the auto dog", it.world.pickups == 3, "${it.world.pickups}")
     }
 
     // ---- TeleOp
@@ -333,18 +372,30 @@ class SimulationTest {
     }
 
     /**
-     * A known limit, found by the HIVE frame (the scenario before it was moved): the balls are inside the frame
-     * and the dog drives straight at them from (30, 30). It meets the bar end at (46, 51) at 25 in/s, collects
-     * nothing, and the driver's stick then pushes into the same bar.
+     * Found by the HIVE frame (the scenario before it was moved): the balls are inside the frame, or behind a bar, and the dog
+     * drove straight at them from (30, 30), met the bar end at (46, 51) at 25 in/s and collected nothing. It now has no aim
+     * for any of them: the robot does not move and does not touch the frame.
      */
-    @Test fun `teleop auto dog drives into the HIVE frame on the way to balls inside it`() {
-        teleOp("teleop-dog-frame", "TeleOp: auto dog, balls inside the HIVE frame", dogText,
-            SimPose(30.0, 30.0, Math.PI / 4), 12.0, ballCamera = true, contacts = 1,
+    @Test fun `teleop auto dog leaves balls behind the HIVE frame's bars alone`() {
+        teleOp("teleop-dog-frame", "TeleOp: auto dog, balls behind the HIVE frame's bars", dogText,
+            SimPose(30.0, 30.0, Math.PI / 4), 12.0, ballCamera = true,
             params = SimParams(preload = 0),
             balls = listOf(SimBall(1, 'Y', 60.0, 55.0), SimBall(2, 'B', 75.0, 85.0), SimBall(3, 'Y', 45.0, 85.0)),
             script = { t -> g2.a = t > 0.5 }) { trace ->
-            trace.check("Collected nothing, stuck on the frame (known)", world.pickups == 0 && world.obstacleContacts >= 1,
-                "${world.pickups} balls, %.0f in/s into it".format(world.hardestObstacleHit))
+            trace.check("Collected nothing and never touched the frame", world.pickups == 0 && world.obstacleContacts == 0,
+                "${world.pickups} balls, ${world.obstacleContacts} contacts")
+        }
+    }
+
+    /** A ball between the side frames is reached along y and collected; one next to it behind the left bar is left alone. */
+    @Test fun `teleop auto dog collects a ball between the side frames`() {
+        teleOp("teleop-dog-between", "TeleOp: auto dog, ball between the side frames", dogText,
+            SimPose(70.75, 20.0, Math.PI / 2), 10.0, ballCamera = true,
+            params = SimParams(preload = 0),
+            balls = listOf(SimBall(1, 'Y', 70.75, 60.0), SimBall(2, 'Y', 30.0, 70.0)),
+            script = { t -> g2.a = t > 0.5 }) { trace ->
+            trace.check("Collected the ball between the frames", world.pickups == 1, "${world.pickups}")
+            trace.check("Left the ball behind the bar alone", world.balls.any { it.id == 2 }, "ball 2")
         }
     }
 

@@ -85,6 +85,12 @@ The speed caps start low (forward 0.35, turn 0.40).
   `groupRangeM` (1.0 m) a group is chased at its center. Closer, the aim is the one ball of
   the group nearest the robot.
 - **No jumping.** The aim changes only for something closer by `switchMarginM` (0.25 m).
+- **The HIVE frame.** A ball is not chosen when the straight drive to it would pass within the
+  robot's half width and a margin (`robotHalfWidthM` 0.23 m plus `frameMarginM` 0.03 m) of one of
+  the frame's two floor bars (`HiveFrame.kt`, from the manual, TU15 9.6.1). A ball between the two
+  side frames can be reached along y, one behind a bar cannot. This holds in the autos, the main
+  TeleOp and the standalone chase; `avoidFrame = false` turns it off. The bars are measured from
+  the middle of the FIELD, like the FLOWER zones.
 - **Piles.** Touching balls merge into one blob that is not round. For `AutoDogVision.clumpColors`
   ("Y") the detector keeps such a blob as one detection at its center.
 
@@ -148,6 +154,7 @@ section has run on a robot.
 | `commands/DriveToPoseCommand` | Follows a Pedro path that is built when the command starts, from wherever the robot is then to a given pose. `FollowPathCommand` takes a finished path, which is no use after a chase. |
 | `autodog/AutoDogCamera`, `AutoDogPipeline` | The ball camera, and everything from a frame to the point to drive at. The two auto dog TeleOps and the main TeleOp run on the same two classes. |
 | `autodog/PedroDogEyes` | Feeds the pipeline the follower's pose and lets only balls inside the chase area be the aim. |
+| `autodog/HiveFrame.kt` | The HIVE frame's bars, "does a straight drive hit a bar", and the way around one (waypoints). The simulator takes its frame from here. |
 | `autodog/ChasePlan.kt` | The limits and the decisions (`ChaseLimits`, `ChaseArea`, `ChaseSession`, `ChaseBudget`, `PickupCounter`, `PedroFrame`). No robot classes; tested on a laptop. |
 | `autos/AutoDogTestAuto.kt` | "Auto Dog TEST: red preload, chase, park" and the blue one: the preload shot of the preload-park autos, a chase, then a new path to the close parking spot. A test routine, not a match routine. |
 
@@ -198,10 +205,23 @@ which one ended the chase)
 | It ends when the robot's center is this far outside the area of the balls | 0.15 m | `autoRobotSlackM` |
 | A ball this close to the robot's center counts as at the intake | 0.35 m | `autoPickupDistanceM` |
 | Turn power while there is nothing to chase; 0 to stand still | 0.25 | `autoSearchTurn` |
+| It ends (`STALLED`, "robot blocked") when it drives at a ball and the robot has not moved this far, or turned about 9 degrees, for `autoStallS`; 0 for never | 0.05 m, 1.5 s | `autoStallMoveM`, `autoStallS` |
 
 The speed caps, the gains and the intake power are the chase's own (`maxForward` and the rest
 of `AutoDogTuning`). The FLOWER zones and the checks for balls that are not on the floor apply
 as in TeleOp.
+
+**Blocked.** A chase or a drive that cannot get anywhere must not push for the rest of the period.
+The chase ends when it commands power toward a ball and the robot has hardly moved for 1.5 s.
+`DriveToPoseCommand` is done, with `blocked` set and the follower stopped, when it is following and
+the robot has moved less than 1 in (and turned less than 5 degrees) for 2 s. It does not count when
+the robot is within 3 in of the target (Pedro settling) or when the follower is no longer busy.
+
+**The way to the parking spot.** The test autos drive to the parking spot with `pathAroundFrame`:
+the same straight line as before when it keeps `robotHalfWidthM + frameMarginM` from the HIVE
+frame's bars, otherwise lines through one or two waypoints at the bars' corners. It works for both
+alliances, from anywhere on the own half, also from between the side frames. The frame is measured
+from the middle of 141.5 in, as the autos mirror it.
 
 **The area.** `ChaseArea.ownHalf` takes red's half to be the low-x half of Pedro's FIELD and
 blue's the high-x half, because the team's autos start and park red at x = 58.5 in and 11.3 in
@@ -217,7 +237,9 @@ Treat the count as an estimate; the time budget is the limit to rely on.
 is meters from a FIELD corner, so `PedroFrame` only changes the unit. The auto dog TeleOps are
 different: they set the Pinpoint to the team's center-origin frame and shift by half a FIELD.
 The autos mirror blue about 141.5 in and the tracker takes the FIELD as 144 in wide, so the
-FLOWER zones sit up to 3 cm off in an auto; the zones are 25 cm in radius.
+test autos build the pipeline with 141.5 in (`fromTuning(..., fieldSize)`): the FLOWER zones and
+the HIVE frame's bars then stand where the auto's own frame puts the middle. The TeleOps keep 144 in,
+where they are up to 3 cm off; the FLOWER zones are 25 cm in radius.
 
 **Not tested, and to check on the robot in this order**
 

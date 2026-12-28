@@ -26,7 +26,8 @@ import java.util.function.DoubleSupplier
  * from which the next `follow(path)` starts cleanly.
  *
  * It ends when the time budget is used up, enough balls were collected, there was nothing to
- * chase for a while, or the robot left its area (see ChaseLimits). [why] says which.
+ * chase for a while, the robot left its area, or it is blocked: driven at a ball and not moving
+ * (see ChaseLimits). [why] says which.
  */
 class ChaseBallsCommand @JvmOverloads constructor(
     private val follower: Follower,
@@ -70,7 +71,7 @@ class ChaseBallsCommand @JvmOverloads constructor(
         if (!s.running) return
         val now = nanoTime() / 1e9
         val look = eyes.look(now)
-        if (s.step(now, look.x, look.y, look.aim != null, look.balls) != ChaseEnd.RUNNING) {
+        if (s.step(now, look.x, look.y, look.aim != null, look.balls, look.theta, power) != ChaseEnd.RUNNING) {
             halt()
             return
         }

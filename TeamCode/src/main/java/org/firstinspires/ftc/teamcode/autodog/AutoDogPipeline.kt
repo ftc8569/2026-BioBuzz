@@ -152,12 +152,15 @@ class AutoDogPipeline(
     private var dpadWasDown = false
 
     companion object {
-        /** The pipeline as AutoDogTuning describes it now, on the frames of [frames]. */
-        fun fromTuning(frames: () -> FrameBalls?, startAfterSeq: Long = 0L): AutoDogPipeline {
+        /**
+         * The pipeline as AutoDogTuning describes it now, on the frames of [frames]. The FLOWERS and the HIVE
+         * frame stand where [fieldSize] (m) puts the middle of the FIELD: the tracker's, or an auto's 141.5 in.
+         */
+        fun fromTuning(frames: () -> FrameBalls?, startAfterSeq: Long = 0L, fieldSize: Double? = null): AutoDogPipeline {
             val tune = AutoDogTuning
             val cfg = TrackerConfig.biobuzz().apply { gateField = tune.gateField }
             return AutoDogPipeline(
-                tune.intrinsics(), tune.mount(), cfg, tune.targeting(cfg.fieldWidth),
+                tune.intrinsics(), tune.mount(), cfg, tune.targeting(fieldSize ?: cfg.fieldWidth),
                 ChaseMode.of(tune.chaseMode), frames, startAfterSeq = startAfterSeq)
         }
     }

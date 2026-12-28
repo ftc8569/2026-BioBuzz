@@ -252,4 +252,62 @@ class ChasePlanTest {
         assertNull("the same frame, a second later", scene.dog.update(11.5, 0.9, 1.0, 0.0))
         assertFalse(scene.dog.visionFresh)
     }
+
+    // ------------------------------------------------------ a blocked robot
+    private val push = DrivePower(0.3, 0.0, 0.0)
+    private fun session(): ChaseSession = ChaseSession(limits(budgetS = 30.0)).also { it.start(0.0) }
+
+    @Test
+    fun `a blocked robot that faces 180 degrees is blocked too, although its heading flips sign`() {
+        val s = session()
+        var end = ChaseEnd.RUNNING
+        for (i in 1..60) if (end == ChaseEnd.RUNNING) end = s.step(i * 0.05, 0.5, 1.0, true, emptyList(), if (i % 2 == 0) 3.14 else -3.14, push)
+        assertEquals(ChaseEnd.STALLED, end)
+    }
+
+    @Test
+    fun `a robot driven at a ball that does not move for 1_5 s is blocked`() {
+        val s = session()
+        var end = ChaseEnd.RUNNING
+        var t = 0.0
+        while (end == ChaseEnd.RUNNING && t < 5.0) {
+            t += 0.05
+            end = s.step(t, 0.5 + 0.001 * t, 1.0, true, emptyList(), 0.0, push)
+        }
+        assertEquals(ChaseEnd.STALLED, end)
+        assertEquals(1.5, t, 0.06)
+    }
+
+    @Test
+    fun `a robot that keeps moving, or turns, is not blocked`() {
+        val s = session()
+        for (i in 1..200) assertEquals(ChaseEnd.RUNNING, s.step(i * 0.05, 0.5 + 0.04 * i * 0.05, 1.0, true, emptyList(), 0.0, push))
+        val turning = session()
+        for (i in 1..100) assertEquals(ChaseEnd.RUNNING, turning.step(i * 0.05, 0.5, 1.0, true, emptyList(), 0.5 * i * 0.05, DrivePower(0.0, 0.0, 0.4)))
+    }
+
+    @Test
+    fun `no power, or no aim, is not blocked`() {
+        val still = session()
+        for (i in 1..100) assertEquals(ChaseEnd.RUNNING, still.step(i * 0.05, 0.5, 1.0, true, emptyList(), 0.0, DrivePower.STOP))
+        val looking = session()
+        for (i in 1..100) assertEquals(ChaseEnd.RUNNING, looking.step(i * 0.05, 0.5, 1.0, false, emptyList(), 0.0, DrivePower(0.0, 0.0, 0.25)).let {
+            if (it == ChaseEnd.NOTHING_TO_CHASE) ChaseEnd.RUNNING else it
+        })
+    }
+
+    @Test
+    fun `the clock starts again when the robot is let go and driven again`() {
+        val s = session()
+        for (i in 1..20) s.step(i * 0.05, 0.5, 1.0, true, emptyList(), 0.0, push)
+        // One second of rest, no power: the stall clock stands at zero.
+        for (i in 21..40) s.step(i * 0.05, 0.5, 1.0, true, emptyList(), 0.0, DrivePower.STOP)
+        for (i in 41..65) assertEquals(ChaseEnd.RUNNING, s.step(i * 0.05, 0.5, 1.0, true, emptyList(), 0.0, push))
+    }
+
+    @Test
+    fun `a limit of 0 never calls a robot blocked`() {
+        val s = ChaseSession(ChaseLimits(red, budgetS = 30.0, stallS = 0.0)).also { it.start(0.0) }
+        for (i in 1..400) assertEquals(ChaseEnd.RUNNING, s.step(i * 0.05, 0.5, 1.0, true, emptyList(), 0.0, push))
+    }
 }

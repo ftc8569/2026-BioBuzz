@@ -1,5 +1,7 @@
 package org.firstinspires.ftc.teamcode.autodog
 
+import kotlin.math.IEEErem
+import kotlin.math.abs
 import kotlin.math.hypot
 
 /**
@@ -71,9 +73,17 @@ class ChaseLimits(
     val pickupDistance: Double = 0.35,
     /** Turn rate while there is nothing to chase (the chase controller's units). 0: stand still. */
     val searchTurn: Double = 0.25,
+    /** The chase ends when it drives at a ball and the robot has not moved [stallMove] for this long. 0: never. */
+    val stallS: Double = 1.5,
+    /** Less than this much movement (m) of the robot, and less than [stallTurn] of turning, is no movement. */
+    val stallMove: Double = 0.05,
+    /** Turning by this much (rad) is movement too: the robot may turn on the spot to face a ball. */
+    val stallTurn: Double = 0.15,
+    /** The chase commands power when its forward or strafe power is above this, or its turn power. */
+    val stallPower: Double = 0.1,
 ) {
     init {
-        require(budgetS >= 0 && noBallS > 0 && robotSlack >= 0 && pickupDistance > 0 && maxBalls >= 0)
+        require(budgetS >= 0 && noBallS > 0 && robotSlack >= 0 && pickupDistance > 0 && maxBalls >= 0 && stallS >= 0)
     }
 
     /** Where the robot itself may be. */
@@ -87,6 +97,7 @@ enum class ChaseEnd(val label: String) {
     ENOUGH_BALLS("enough balls collected"),
     NOTHING_TO_CHASE("nothing to chase"),
     LEFT_AREA("robot left its area"),
+    STALLED("robot blocked"),
 }
 
 object ChaseBudget {
@@ -135,6 +146,10 @@ class ChaseSession(val limits: ChaseLimits, budgetS: Double = limits.budgetS) {
         private set
     private var startedAt = Double.NaN
     private var lastAimAt = Double.NaN
+    private var restAt = Double.NaN
+    private var restX = 0.0
+    private var restY = 0.0
+    private var restTheta = 0.0
 
     val running get() = end == ChaseEnd.RUNNING
     fun elapsed(now: Double) = if (startedAt.isNaN()) 0.0 else now - startedAt
@@ -142,19 +157,37 @@ class ChaseSession(val limits: ChaseLimits, budgetS: Double = limits.budgetS) {
     fun start(now: Double) {
         startedAt = now
         lastAimAt = now
+        restAt = Double.NaN
         end = if (budgetS <= 0.0) ChaseEnd.OUT_OF_TIME else ChaseEnd.RUNNING
     }
 
-    /** [hasAim]: there is a ball to chase now. [balls] is the ball map, for the pickup count. */
-    fun step(now: Double, rx: Double, ry: Double, hasAim: Boolean, balls: List<MapBall>): ChaseEnd {
+    /**
+     * [hasAim]: there is a ball to chase now. [balls] is the ball map, for the pickup count. [theta] is the
+     * robot's heading and [commanded] the power the chase gave it in the last loop, for the blocked check:
+     * a robot that is driven at a ball and has not moved for [ChaseLimits.stallS] is blocked.
+     */
+    fun step(
+        now: Double, rx: Double, ry: Double, hasAim: Boolean, balls: List<MapBall>,
+        theta: Double = 0.0, commanded: DrivePower = DrivePower.STOP,
+    ): ChaseEnd {
         check(!startedAt.isNaN()) { "ChaseSession.step before start" }
         if (!running) return end
         pickups.update(rx, ry, balls)
         if (hasAim) lastAimAt = now
+        val driving = hasAim && (hypot(commanded.forward, commanded.left) > limits.stallPower || abs(commanded.turn) > limits.stallPower)
+        val moved = hypot(rx - restX, ry - restY) > limits.stallMove || abs((theta - restTheta).IEEErem(2 * Math.PI)) > limits.stallTurn
+        if (!driving || moved || restAt.isNaN()) {
+            restAt = now
+            restX = rx
+            restY = ry
+            restTheta = theta
+        }
+        val blocked = limits.stallS > 0 && now - restAt >= limits.stallS
         end = when {
             now - startedAt >= budgetS -> ChaseEnd.OUT_OF_TIME
             !limits.robotArea.contains(rx, ry) -> ChaseEnd.LEFT_AREA
             limits.maxBalls > 0 && pickups.collected >= limits.maxBalls -> ChaseEnd.ENOUGH_BALLS
+            blocked -> ChaseEnd.STALLED
             now - lastAimAt >= limits.noBallS -> ChaseEnd.NOTHING_TO_CHASE
             else -> ChaseEnd.RUNNING
         }
