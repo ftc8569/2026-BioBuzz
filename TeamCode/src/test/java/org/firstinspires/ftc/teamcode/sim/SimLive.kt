@@ -67,6 +67,7 @@ class SimLive {
                 }
                 var wall = System.nanoTime()
                 while (page.restart == null && System.nanoTime() < until) {
+                    val before = world.nanos
                     if (failure == null) try {
                         page.gamepads.let { copy(it, "g1", op.g1); copy(it, "g2", op.g2) }
                         op.loop()
@@ -77,7 +78,7 @@ class SimLive {
                         publish()
                     }
                     if (world.t >= publishAt && failure == null) { publishAt = world.t + 0.03; publish() }
-                    wall += (LOOP_SECONDS * 1e9).toLong()
+                    wall += (world.nanos - before).coerceAtLeast(15_000_000)
                     val early = wall - System.nanoTime()
                     // Too slow for real time: carry on from here and do not race to catch up.
                     if (early > 0) Thread.sleep(early / 1_000_000, (early % 1_000_000).toInt()) else if (early < -250_000_000) wall = System.nanoTime()

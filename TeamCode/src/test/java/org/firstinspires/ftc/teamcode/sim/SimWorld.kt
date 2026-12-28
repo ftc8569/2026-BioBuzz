@@ -53,6 +53,12 @@ data class SimParams(
     val hopperCapacity: Int = 5,         // GUESS
     val feedSecondsPerBall: Double = 0.35, // GUESS: at full intake power
     val servoSeconds: Double = 0.15,     // GUESS: blocker travel
+    val loopSeconds: Double = 0.015,     // GUESS: one pass of the control loop, Pinpoint read included
+    val loopJitter: Double = 0.0,        // Each pass takes up to this share longer
+    val loopStallSeconds: Double = 0.0,  // One slow pass (camera, garbage collection, hub) ...
+    val loopStallEvery: Double = 1.0,    // ... this often, in s
+    /** Chooses the random numbers of a run. The same seed gives the same run. */
+    val seed: Long = 1,
     /** Odometry errors, as a share of the distance driven and in radians per radian turned. */
     val odometryScale: Double = 0.0,
     val odometryTurnScale: Double = 0.0,
@@ -167,6 +173,17 @@ class SimWorld(val params: SimParams, start: SimPose, balls: List<SimBall> = emp
     private fun extents(p: SimPose): Pair<Double, Double> {
         val c = abs(cos(p.h)); val s = abs(sin(p.h))
         return Pair((params.length * c + params.width * s) / 2, (params.length * s + params.width * c) / 2)
+    }
+
+    private val random = java.util.Random(params.seed)
+    private var stallAt = params.loopStallEvery
+
+    /** How long this pass of the control loop takes. */
+    fun loopTime(): Double {
+        val stalled = params.loopStallSeconds > 0 && t >= stallAt
+        if (stalled) stallAt = t + params.loopStallEvery
+        val jitter = if (params.loopJitter > 0) random.nextDouble() * params.loopJitter else 0.0
+        return if (stalled) params.loopStallSeconds else params.loopSeconds * (1 + jitter)
     }
 
     fun advance(seconds: Double) = repeat(Math.round(seconds / STEP).toInt()) { step() }

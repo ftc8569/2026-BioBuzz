@@ -30,8 +30,6 @@ import org.mockito.Mockito.mockStatic
 import org.mockito.Mockito.`when`
 import java.util.function.LongSupplier
 
-/** One pass of the robot's control loop, Pinpoint read included. */
-const val LOOP_SECONDS = 0.015
 private const val INCH = 0.0254
 
 private fun field(type: Class<*>, name: String, from: Any): Any? =
@@ -167,7 +165,7 @@ class SimAuto(
                 }
                 // Watch the robot come to rest, or be held at its parking spot.
                 if (finishedAt?.let { world.t > it + 1.0 } == true) break
-                world.advance(LOOP_SECONDS)
+                world.advance(world.loopTime())
             }
             auto.stop()
         }
@@ -246,7 +244,7 @@ class SimTeleOp(val world: SimWorld, hiveCamera: Boolean = false, ballCamera: Bo
         op.beginFrame()
         CommandManager.run()
         op.onUpdate()
-        world.advance(LOOP_SECONDS)
+        world.advance(world.loopTime())
     }
 
     val aim: Pair<Double, Double>? get() = dog?.aim?.let {
