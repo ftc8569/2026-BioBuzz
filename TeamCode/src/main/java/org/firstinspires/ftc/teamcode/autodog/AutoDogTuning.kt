@@ -101,6 +101,14 @@ object AutoDogTuning {
     /** Never chase a ball within flowerKeepOutM of a FLOWER's center. */
     @JvmField var avoidFlowers = true
     @JvmField var flowerKeepOutM = 0.25
+    /** Never chase a ball that a straight drive reaches only across a bar of the HIVE frame. */
+    @JvmField var avoidFrame = true
+    /** The robot's half width (m): the straight drive to a ball, and the way to the parking spot, keep this far from a bar. */
+    @JvmField var robotHalfWidthM = 0.23
+    /** Kept in addition to the half width (m). */
+    @JvmField var frameMarginM = 0.03
+    /** How far from a bar of the HIVE frame the robot's center keeps (m). */
+    val frameClearanceM get() = robotHalfWidthM + frameMarginM
     /** A ball that moves faster than this is not chased until it slows (a ball in the air). 0: off. */
     @JvmField var maxChaseSpeedMps = 2.5
 
@@ -109,6 +117,8 @@ object AutoDogTuning {
         groupRange = groupRangeM, switchMargin = switchMarginM,
         nectarColors = nectarColors.uppercase().toSet().ifEmpty { setOf('R', 'B') },
         keepOut = if (avoidFlowers) FlowerZones.of(fieldSize, flowerKeepOutM) else emptyList(),
+        bars = if (avoidFrame) HiveFrame.bars(fieldSize, FieldFrame.INCH) else emptyList(),
+        barClearance = frameClearanceM,
         maxChaseSpeed = maxChaseSpeedMps,
     )
 
@@ -132,6 +142,10 @@ object AutoDogTuning {
     @JvmField var autoRobotSlackM = 0.15
     /** A chased ball this close to the robot's center counts as at the intake (m). */
     @JvmField var autoPickupDistanceM = 0.35
+    /** The chase ends when it drives at a ball and the robot has not moved autoStallMoveM for this long (s). 0: never. */
+    @JvmField var autoStallS = 1.5
+    /** Movement of the robot's center below this counts as standing still (m). */
+    @JvmField var autoStallMoveM = 0.05
     /** Turn power while there is nothing to chase. 0: stand still. */
     @JvmField var autoSearchTurn = 0.25
 
@@ -140,6 +154,7 @@ object AutoDogTuning {
         area = ChaseArea.ownHalf(blue, autoCenterMarginM, autoWallMarginM),
         budgetS = autoChaseBudgetS, maxBalls = autoMaxBalls, noBallS = autoNoBallS,
         robotSlack = autoRobotSlackM, pickupDistance = autoPickupDistanceM, searchTurn = autoSearchTurn,
+        stallS = autoStallS, stallMove = autoStallMoveM,
     )
 
     /** Laptop tracker OpMode only: the Limelight pipeline whose stream the laptop reads. */

@@ -8,9 +8,12 @@ import org.firstinspires.ftc.teamcode.autodog.AutoDogCamera
 import org.firstinspires.ftc.teamcode.autodog.AutoDogPipeline
 import org.firstinspires.ftc.teamcode.autodog.AutoDogTuning
 import org.firstinspires.ftc.teamcode.autodog.ChaseBudget
+import org.firstinspires.ftc.teamcode.autodog.FieldFrame
+import org.firstinspires.ftc.teamcode.autodog.PedroFrame
 import org.firstinspires.ftc.teamcode.autodog.PedroDogEyes
 import org.firstinspires.ftc.teamcode.commands.ChaseBallsCommand
 import org.firstinspires.ftc.teamcode.commands.DriveToPoseCommand
+import org.firstinspires.ftc.teamcode.commands.pathAroundFrame
 import org.firstinspires.ftc.teamcode.hardware.attemptCleanup
 import java.util.function.DoubleSupplier
 import java.util.function.LongSupplier
@@ -18,7 +21,7 @@ import java.util.function.LongSupplier
 /**
  * A TEST routine, not a match routine: shoot the preload as the preload-park autos do, let the
  * auto dog chase balls on the own half of the FIELD, then drive a new path from wherever the
- * robot is to the close parking spot. It shows how a chase step sits between Pedro paths.
+ * robot is to the close parking spot, around the HIVE frame's bars when the straight line meets one. It shows how a chase step sits between Pedro paths.
  *
  * Nothing here has run on a robot. First run it with the wheels off the floor. See
  * docs/autodog.md, "In autonomous".
@@ -42,7 +45,7 @@ abstract class AutoDogTestAuto(private val blue: Boolean, private val nanoTime: 
         val drive = checkNotNull(follower)
         val limits = AutoDogTuning.autoLimits(blue)
         startedNanos = nanoTime.asLong
-        val look = PedroDogEyes({ drive.pose() }, AutoDogPipeline.fromTuning({ cam.processor.latest }), limits.area)
+        val look = PedroDogEyes({ drive.pose() }, AutoDogPipeline.fromTuning({ cam.processor.latest }, fieldSize = PedroFrame.FIELD_INCHES * FieldFrame.INCH), limits.area)
         eyes = look
         // The budget is worked out when the shot is over, from what is left of the 30 s.
         val budget = DoubleSupplier {
@@ -54,7 +57,10 @@ abstract class AutoDogTestAuto(private val blue: Boolean, private val nanoTime: 
         telemetry.addData("Ball camera") { "${cam.status}; ${cam.lock.status}" }
         return SequentialGroup(
             dog,
-            DriveToPoseCommand(drive, path.endPose(), beforeStart = { phase = "LOOP begin parking path" }))
+            DriveToPoseCommand(
+                drive, path.endPose(),
+                pathTo = { from, to -> pathAroundFrame(from, to, AutoDogTuning.frameClearanceM / FieldFrame.INCH, PedroFrame.FIELD_INCHES) },
+                beforeStart = { phase = "LOOP begin parking path" }))
     }
 
     override fun updateAuto() {

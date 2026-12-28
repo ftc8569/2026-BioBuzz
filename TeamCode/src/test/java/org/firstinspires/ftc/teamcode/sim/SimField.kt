@@ -1,6 +1,7 @@
 package org.firstinspires.ftc.teamcode.sim
 
 import org.firstinspires.ftc.teamcode.autodog.FlowerZones
+import org.firstinspires.ftc.teamcode.autodog.HiveFrame
 import org.firstinspires.ftc.teamcode.subsystems.ShooterSubsystem
 import kotlin.math.abs
 import kotlin.math.cos
@@ -50,21 +51,17 @@ object SimField {
 
     // ---- The HIVE (section 9.6.1, figure 9-8)
 
-    /** Half the 49.46 in width of the HIVE's base (x): the outer faces of the two side frames. */
-    const val FRAME_HALF_X = 24.73
-    /** Half the 38.95 in depth of the HIVE's base (y): the length of each side frame's floor bar. */
-    const val FRAME_HALF_Y = 19.475
-    /** GUESS: the width of a floor bar, in toward the middle. The manual draws the bar, not its thickness. */
-    const val FRAME_BAR = 2.0
+    /** The numbers are the robot code's ([HiveFrame]): the auto dog steers around the same bars it is tested against. */
+    const val FRAME_HALF_X = HiveFrame.HALF_X
+    const val FRAME_HALF_Y = HiveFrame.HALF_Y
+    const val FRAME_BAR = HiveFrame.BAR
 
     /**
      * The two floor bars of the HIVE frame. The crossbar is about 44 in up and the strips in the width
      * direction are under the TILES, so a robot (29 in at most) can drive along y between the side
      * frames and meets only these bars.
      */
-    val frame = listOf(
-        SimBox("HIVE frame", CENTER - FRAME_HALF_X, CENTER - FRAME_HALF_Y, CENTER - FRAME_HALF_X + FRAME_BAR, CENTER + FRAME_HALF_Y),
-        SimBox("HIVE frame", CENTER + FRAME_HALF_X - FRAME_BAR, CENTER - FRAME_HALF_Y, CENTER + FRAME_HALF_X, CENTER + FRAME_HALF_Y))
+    val frame = HiveFrame.bars(SIZE).map { SimBox("HIVE frame", it[0], it[2], it[1], it[3]) }
 
     // ---- The FLOWERS (section 9.7)
 

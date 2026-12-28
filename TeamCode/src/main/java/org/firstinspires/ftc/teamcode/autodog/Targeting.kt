@@ -48,6 +48,10 @@ class TargetingConfig(
     var keepOut: List<DoubleArray> = emptyList(),
     /** A ball that moves faster than this is not chased until it slows (m/s). 0 turns it off. */
     var maxChaseSpeed: Double = 0.0,
+    /** The HIVE frame's bars (xMin, xMax, yMin, yMax, tracker frame, m): a ball behind one is not chased. See [HiveFrame]. */
+    var bars: List<DoubleArray> = emptyList(),
+    /** A straight drive to a ball must keep this far from every bar (m): the robot's half width and a margin. */
+    var barClearance: Double = 0.0,
 )
 
 /**
@@ -206,9 +210,10 @@ class Selector(val cfg: TargetingConfig = TargetingConfig(), var mode: ChaseMode
         else -> null
     }
 
-    /** Not at a FLOWER, and not flying. */
-    private fun chaseable(b: MapBall): Boolean {
+    /** Not at a FLOWER, not flying, and in reach of a robot at (rx, ry) in a straight line that clears the HIVE frame. */
+    private fun chaseable(b: MapBall, rx: Double, ry: Double): Boolean {
         if (cfg.maxChaseSpeed > 0 && hypot(b.vx, b.vy) > cfg.maxChaseSpeed) return false
+        if (cfg.bars.isNotEmpty() && HiveFrame.blocked(cfg.bars, rx, ry, b.x, b.y, cfg.barClearance)) return false
         return cfg.keepOut.all { hypot(b.x - it[0], b.y - it[1]) > it[2] }
     }
 
@@ -236,7 +241,7 @@ class Selector(val cfg: TargetingConfig = TargetingConfig(), var mode: ChaseMode
     /** The aim point for a robot at (rx, ry), or null when there is nothing of the mode's kind. */
     fun select(balls: List<MapBall>, rx: Double, ry: Double): Aim? {
         val colors = colors()
-        val pool = balls.filter { (colors == null || it.color in colors) && chaseable(it) }
+        val pool = balls.filter { (colors == null || it.color in colors) && chaseable(it, rx, ry) }
         if (pool.isEmpty()) {
             ballId = null
             close = false
