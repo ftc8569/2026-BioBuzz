@@ -1,7 +1,5 @@
 package org.firstinspires.ftc.teamcode.sim
 
-import org.junit.Assume.assumeTrue
-import org.junit.Test
 import java.io.IOException
 import java.net.InetAddress
 import java.net.ServerSocket
@@ -12,10 +10,13 @@ import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 
 /**
- * Drives the match TeleOp from a browser: tools/sim/drive.sh. It runs only when SIM_DRIVE_S is set to
- * the number of seconds to stay up. The page is src/test/resources/sim/live.html.
+ * The match TeleOp on a simulated robot, in real time, and the web page that drives it
+ * (src/test/resources/sim/live.html). It listens on the loopback address only, so nobody else on the
+ * network can reach it. [port] 0 takes any free port, see [port]. Closing it stops the simulation
+ * and the server and waits for both. SimLiveDrive starts it for tools/sim/drive.sh and
+ * SimLivePageTest checks every answer it gives.
  */
-class SimLive {
+class SimLiveServer(port: Int = 0) : AutoCloseable {
     private class Page(
         @Volatile var gamepads: Map<String, Double> = emptyMap(),
         @Volatile var meta: String? = null,
@@ -24,23 +25,42 @@ class SimLive {
         @Volatile var restart: CountDownLatch? = null,
     )
 
-    @Test fun drive() {
-        val seconds = System.getenv("SIM_DRIVE_S")?.toDoubleOrNull()
-        assumeTrue("SIM_DRIVE_S is not set", seconds != null)
+    private val page = Page()
+    private val html = checkNotNull(SimLiveServer::class.java.getResource("/sim/live.html")).readBytes()
+    private val server = ServerSocket(port, 50, InetAddress.getLoopbackAddress())
+    @Volatile private var closed = false
+    private val accepting: Thread
+    private val simulation: Thread
+
+    /** What stopped the simulation before it was closed, if anything. The page then answers 503. */
+    @Volatile var failure: Throwable? = null; private set
+    val port get() = server.localPort
+    val isClosed get() = server.isClosed
+
+    init {
         nu.pattern.OpenCV.loadLocally()
-        val port = System.getenv("SIM_DRIVE_PORT")?.toInt() ?: 8569
-        val html = checkNotNull(javaClass.getResource("/sim/live.html")).readBytes()
-        val page = Page()
-        // Loopback only: nobody else on the network can reach it.
-        ServerSocket(port, 50, InetAddress.getLoopbackAddress()).use { server ->
-            serve(server, page, html)
-            val until = System.nanoTime() + (checkNotNull(seconds) * 1e9).toLong()
-            while (System.nanoTime() < until) session(page, until)
+        accepting = thread(isDaemon = true, name = "SimLive server") { serve() }
+        simulation = thread(isDaemon = true, name = "SimLive simulation") {
+            try {
+                while (!closed) session()
+            } catch (e: Throwable) {
+                failure = e
+            }
         }
     }
 
-    /** The simulation, in real time, until a restart or [until]. Everything here stays on one thread. */
-    private fun session(page: Page, until: Long) {
+    override fun close() {
+        closed = true
+        server.close()
+        // A browser that waits for a restart is told it did not happen.
+        synchronized(page) { page.restart?.countDown() }
+        accepting.join(10_000)
+        simulation.join(10_000)
+        check(!accepting.isAlive && !simulation.isAlive) { "SimLive did not stop" }
+    }
+
+    /** The simulation, in real time, until a restart or [close]. Everything here stays on one thread. */
+    private fun session() {
         val start = SimPose(30.0, 30.0, Math.PI / 4)
         val colors = "YYRYBYYRYB"
         val spots = listOf(60 to 55, 45 to 85, 30 to 60, 85 to 40, 75 to 85, 100 to 60, 110 to 100, 95 to 110, 60 to 110, 115 to 30)
@@ -66,7 +86,7 @@ class SimLive {
                     page.restart = null
                 }
                 var wall = System.nanoTime()
-                while (page.restart == null && System.nanoTime() < until) {
+                while (page.restart == null && !closed) {
                     val before = world.nanos
                     if (failure == null) try {
                         page.gamepads.let { copy(it, "g1", op.g1); copy(it, "g2", op.g2) }
@@ -99,16 +119,17 @@ class SimLive {
         to.dpad_up = on("up"); to.dpad_down = on("down"); to.dpad_left = on("left"); to.dpad_right = on("right")
     }
 
-    private fun serve(server: ServerSocket, page: Page, html: ByteArray) = thread(isDaemon = true, name = "SimLive") {
+    private fun serve() {
         while (!server.isClosed) {
             val client = try { server.accept() } catch (e: IOException) { break }
             thread(isDaemon = true) {
-                try { client.use { answer(it, page, html) } } catch (e: IOException) { /* The browser went away. */ }
+                // The browser went away, or sent something this server cannot read. Neither stops the server.
+                try { client.use { answer(it) } } catch (e: IOException) { } catch (e: RuntimeException) { }
             }
         }
     }
 
-    private fun answer(client: Socket, page: Page, html: ByteArray) {
+    private fun answer(client: Socket) {
         client.soTimeout = 3000
         val input = client.getInputStream().buffered()
         fun line() = buildString {
@@ -129,12 +150,15 @@ class SimLive {
             "GET /" -> Triple("200 OK", "text/html; charset=utf-8", html)
             "GET /meta.json" -> ready(page.meta)
             "GET /state.json" -> ready(page.state)
-            "POST /gamepad" -> {
+            "POST /gamepad" -> try {
                 page.gamepads = body.split('&').filter { '=' in it }.associate {
                     URLDecoder.decode(it.substringBefore('='), "UTF-8") to
                         (URLDecoder.decode(it.substringAfter('='), "UTF-8").toDoubleOrNull()?.takeIf(Double::isFinite) ?: 0.0)
                 }
                 Triple("200 OK", json, "{}".toByteArray())
+            } catch (e: IllegalArgumentException) {
+                // Bad percent-encoding. The pads stay as they were.
+                Triple("400 Bad Request", "text/plain", "Bad request".toByteArray())
             }
             "POST /reset" -> {
                 val done = synchronized(page) { page.restart ?: CountDownLatch(1).also { page.restart = it } }
