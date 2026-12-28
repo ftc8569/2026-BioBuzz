@@ -3,71 +3,113 @@
 Runs the team's real OpModes on a simulated robot, on the development computer. Nothing is sent to a robot.
 
 ```sh
-tools/sim/replay.sh       # every OpMode below, then opens the replay page
+tools/sim/replay.sh       # every scenario, then opens the replay page
 tools/sim/drive.sh        # drive the match TeleOp yourself at http://localhost:8569
+tools/sim/stress.sh       # 200 random runs of each auto; takes 5 to 15 minutes
 ```
 
-`replay.sh` writes one self-contained page, `TeamCode/build/sim/replay.html`: the field from above, a time slider, shooter speed, events, and the checks of each run. The same runs are part of the normal unit tests, so an auto that no longer ends at the parking spot written in the test fails the build. The robot is always set down where the OpMode says it starts, so a wrong start pose is not caught. `drive.sh 10` stays up for 10 minutes; Ctrl+C stops it. The page takes a keyboard or real gamepads and lists the keys.
+`replay.sh` writes one self-contained page, `TeamCode/build/sim/replay.html`: the field from above, a time slider, shooter speed, events, the checks of each run and the last stress result. The same scenarios are part of the normal unit tests, so an auto that no longer ends at the parking spot written in the test fails the build. The robot is always set down where the OpMode says it starts, so a wrong start pose is not caught.
+
+`drive.sh 10` stays up for 10 minutes; Ctrl+C stops it. The page takes a keyboard or real gamepads and lists the keys. `SimLivePageTest` checks its server in every test run.
 
 ## What is real and what is simulated
 
-Real: every autonomous OpMode, the match TeleOp's loop, their commands and subsystems, Pedro's follower and path math, the shooter controller, the ball detector and tracker, and the chase. Simulated: the motors, the blocker servo, the Pinpoint, the battery, the hub, the cameras' pictures, the balls, and the clock (also Pedro's).
+Real: every match autonomous OpMode, the match TeleOp from INIT to STOP, their commands and subsystems, Pedro's follower and path math, the shooter controller, the ball detector and tracker, the ball camera's exposure lock, and the chase. Simulated: the motors, the blocker servo, the Pinpoint, the battery, the hub, the cameras' pictures, the balls, the FIELD, and the clock (also Pedro's).
 
-Not run at all: the TeleOp's own INIT, opening and locking the ball camera, frame time stamps, the standalone Auto Dog TeleOps, and the diagnostic OpModes.
+Not run: the SDK's own OpMode thread, the Driver Station link, opening a real camera, Panels, the standalone Auto Dog TeleOps, and the diagnostic OpModes.
 
-The code is in [`TeamCode/src/test/java/.../sim`](../TeamCode/src/test/java/org/firstinspires/ftc/teamcode/sim). `SimWorld` is the physics, `SimOpModes` starts the OpModes, `SimulationTest` holds the scenarios.
+Not modelled: other robots, balls that roll or bounce, lighting, and walls that resist turning (a real robot rubs and may stall).
 
-Not modelled: other robots, the HIVE and FLOWERS as obstacles, where a shot lands, balls that roll or bounce, lighting, wheel slip in turns, walls that resist turning (a real robot rubs and may stall), a slow loop (each pass takes 15 ms), and device failures other than a stopped ball camera. **A shot in the simulator means a ball left the shooter, not that it scored.**
+The code is in [`TeamCode/src/test/java/.../sim`](../TeamCode/src/test/java/org/firstinspires/ftc/teamcode/sim). `SimWorld` is the physics, `SimField` the FIELD, `SimOpModes` starts the OpModes, `SimulationTest` holds the scenarios and `SimStress` the random runs.
+
+## The FIELD
+
+Sizes come from the *2026-2027 FIRST Tech Challenge Competition Manual, BIOBUZZ, version TU15* ([manual](https://ftc-resources.firstinspires.org/ftc/game/manual)).
+
+| From the manual | Value |
+| --- | --- |
+| HIVE base (9.6.1, figure 9-8) | 49.46 x 38.95 in. Two floor bars along y; a robot can drive between them, not across them |
+| Raised CELL opening | 53.5 to 65.6 in high, HIVEs 25.5 in apart |
+| HIVE tips at | 8 POLLEN, or 3 NECTAR and 3 POLLEN. Each raised CELL starts with 3 NECTAR |
+| LOADING ZONE | 23 x 11 in |
+| Balls | Exactly 4 POLLEN preloaded (10.3.4), at most 4 on board (G407) |
+| Points used (table 10-2) | LEAVE 3, PARK 5, TIP 20 |
+
+The manual does not give the thickness of a HIVE bar (we use 2 in) or how far a FLOWER stands out from the wall (4.7 in). Those are guesses. The robot code's `HiveFrame` and the simulator share the same bar sizes.
 
 ## What was guessed
 
-Top speeds and coasting come from the tuned values in `pedro/Constants`. These were never measured on the robot. They are marked `GUESS` in `SimParams`; replace them as they are measured. The [robot checklist](robot-checklist.md) says how to measure them.
+Top speeds and coasting come from the tuned values in `pedro/Constants`. Everything marked `GUESS` in `SimParams` was never measured on the robot. The [robot checklist](robot-checklist.md) says how to measure what matters.
 
-| Value | Assumed | Matters for |
-| --- | --- | --- |
-| Robot outline | 18 x 18 in | Every wall contact |
-| Speed-up time, turn radius | 0.22 s, 14 in | Path overshoot, how long the chase searches |
-| Flywheel spin-up time constant and drop per ball | 0.6 s, 10% | Time of the first shot, speed between shots |
-| Feed rate, preload, hopper | 0.35 s per ball, 3, 5 | Balls per shot |
-| Battery resistance, blocker travel, stiction, grip | see `SimParams` | Small effects |
+| Value | Assumed |
+| --- | --- |
+| Robot outline | 18 x 18 in |
+| Speed-up time, turn radius | 0.22 s, 14 in |
+| Grip before the wheels slip | see `gripAccel`; turning and strafing share it |
+| Flywheel spin-up and drop per ball | 0.6 s, 10% |
+| Feed | 0.35 s per ball at full intake power, slower at less |
+| Control loop | 15 ms per pass; stalls can be added |
+| Ball camera delay | 0.06 s |
+| Which way the shooter points | Out of the rear |
+| Launch height and angle | 14 in, 65° |
 
-Shooter speed per volt is the team's own estimate, so the simulated flywheel agrees with the controller by construction. It says nothing about the real shooter's accuracy.
+**Where a shot lands is an estimate.** The ball speed is not measured: it is set so that the team's preset scores from the far-park start. So "in the HIVE" tests the direction, the time and the order of the shots, not whether the preset is right.
+
+Shooter speed per volt is also the team's own estimate, so the simulated flywheel agrees with the controller by construction.
+
+## How sure are the autos?
+
+`stress.sh` runs each auto 200 times. Every run changes all the guesses at once, within the ranges on the replay page: where the robot is set down (1 in, 2 degrees), battery, flywheel strength and spin-up, feed time, grip, wheel strength, loop time and stalls, camera delay and tilt, and so on. The same seed gives the same runs. Result of 28 December 2026:
+
+| Auto (red) | Finished | Parked | Fired all 4 | Tipped a HIVE | No hard hit |
+| --- | --- | --- | --- | --- | --- |
+| Preload park close | 100% | 100% | 30% | 44% | 58% |
+| Preload park far | 100% | 97% | 30% | 42% | 78% |
+| Auto Dog TEST | 100% | 100% | 30% | 44% | 94% |
+| Backup | 100% | 100% | no shot | 0% | 100% |
+| Old shoot, collect, shoot | 73% | 73% | 47% | 18% | 5% |
+| Old basic red | 100% | 100% | 30% | 0% | 12% |
+| Old basic blue | 98% | 98% | 30% | 43% | 1% |
+
+With 200 runs a rate is good to about 7 points either way. A hard hit is a wall above 15 in/s, or the HIVE frame or a FLOWER above 5 in/s. The rates depend on how wide the ranges are: they show what is fragile, not how often it will work at an event.
+
+**Driving is solid; shooting is not.** Two unknowns decide it:
+
+1. **Feed time per ball.** The preload shot feeds for 2 s with the intake at 72%. Four balls fit only if one takes 0.36 s or less at full intake power, and the guess is 0.35 s. With a slower intake the robot parks with balls still on board.
+2. **Flywheel speed per volt.** In 24% of the runs nothing was fired. Most of those flywheels gave at least 4% less speed per volt than `kV` says; a few gave much more.
+
+Feeding for 4 s instead of 2 s, tried on the same 200 runs of preload park far:
+
+| `PRELOAD` time in `ShootCommand` | Fired all 4 | Tipped a HIVE | Latest finish |
+| --- | --- | --- | --- |
+| 2 s (now) | 30% | 42% | 11.0 s |
+| 4 s | 77% | 62% | 11.3 s |
+
+The code still has 2 s: it is a tuning value, for the team to change.
+
+For every other unknown the effect was close to what chance gives. The exception is the old collecting auto, which jams against the HIVE frame or a FLOWER when it is set down crooked.
+
+To look at one run again, take its number from `TeamCode/build/sim/stress-runs.csv`. `SIM_STRESS_ONLY=RedPreloadParkFar tools/sim/stress.sh 26` repeats runs 0 to 25 of that auto; it also overwrites `stress.json`, so restore that afterwards.
 
 ## What it found
 
 Changed in the code:
 
-- **Autos stopped 2 to 3 in short, in the simulator.** Pedro starts holding the end pose at 97.5% of a path and, after its default 100 ms, reports that it is done whether or not the robot has arrived. The autos then cut the motors. `timeoutConstraint` in `pedro/Constants` is now 1000 ms. Current autos then stop within 0.3 in and take up to 1 s longer. The distances depend on the guessed speed-up time: a quicker robot was hardly short before. The longer hold was better for every value tried (0.08 to 0.5 s), so check the size of the gain on the robot, not whether it helps. The Foresight tuner prints this line too, so that pasting new values keeps it.
-- **The auto dog autos collected nothing.** The robot shoots facing the wall and the chase gave up after 2 s without a ball, just before the turn brought one into view. `AutoDogTuning.autoNoBallS` is now 4 s, and all 3 balls are collected. The turn speed is partly a guess, so check this one on the robot.
+- **Autos stopped 2 to 3 in short, in the simulator.** Pedro reported a path as done before the robot had arrived. `timeoutConstraint` in `pedro/Constants` is now 1000 ms. Autos then stop within 0.3 in and take up to 1 s longer.
+- **The auto dog autos collected nothing.** The chase gave up before its turn brought a ball into view. `AutoDogTuning.autoNoBallS` is now 4 s.
+- **The auto dog drove into the HIVE frame** at 19 to 25 in/s and could stay stuck there until the end. It now ignores balls behind a bar, parks around the bars, and stops when it is blocked. See [Auto dog](autodog.md).
+- **A missing ball camera was silent.** The TeleOp now says so when the driver holds gamepad 2 A.
 
 Left alone, for the team to decide:
 
-- **The shooter may refuse to fire.** The blocker opens only within 1% of the target speed, and the controller cannot remove a steady error. With the present estimates, flywheels that give 8% fewer RPM per volt than `kV` says never get there: every auto that shoots waits 7 s, keeps its balls and parks. TeleOp's right bumper has the same gate (Y does not). Measuring `kV` and the spin-up time fixes it.
-- **Close-park autos start at y = 6.6 in facing the wall.** That fits only a robot up to 13.2 in long, and any robot rubs a corner on the wall as it turns away. In the auto dog autos that turn is at quarter power and may stall. The far-park autos use 9.04 in.
-- **The basic red and blue autos end 8.97 in from the wall**, 0.03 in less than half of an 18 in robot, and reach it at 12 to 14 in/s.
-- **The shoot-collect-shoot autos** turn `holdEnd` off, so each path ends while the robot is moving: they reach the corner at 24 in/s and stop about 3 in past the last pose.
-- **Being set down 2 degrees crooked** moves the far parking spot about 3 in and into the wall.
-- **A full hopper.** With 5 balls on board the auto dog in TeleOp pushes the next ball ahead of it instead of stopping.
-
-### How much the shooter's spin-up matters
-
-The controller's settings imply 0.06 s and the simulator assumes 0.6 s. For the preload park far auto:
-
-| Real spin-up (time to 63%) | First shot | Balls fired | Auto finished |
-| --- | --- | --- | --- |
-| 0.06 s | 0.95 s | 3 of 3 | 5.6 s |
-| 0.6 s | 1.4 s | 3 of 3 | 6.1 s |
-| 1.5 s | 2.5 s | 3 of 3 | 7.2 s |
-| 3 s | 4.4 s | 3 of 3 | 9.1 s |
-
-The preload auto dog and shoot-collect-shoot autos behave the same way. So the autos barely depend on the real spin-up time, but they do depend on the controller knowing it. A `kA` that is too small makes a weak controller:
-
-| Flywheels, RPM per volt | `kA` 0.00015 (now) | `kA` set from the real 0.6 s |
-| --- | --- | --- |
-| As estimated | 3 of 3 | 3 of 3 |
-| 7% weaker | 3 of 3 | 3 of 3 |
-| 8 to 20% weaker | **0 of 3** | 3 of 3 |
-| 10% stronger | 3 of 3, 2% too fast | 3 of 3 |
+- **Which way does the shooter point?** Every shooting auto starts with its rear toward its own HIVE, so the simulator shoots out of the rear. `HiveAimTuning.shooterYawLeftDegrees` is 0, which means out of the front. One of them is wrong. If the shooter fires backward, set it to 180.
+- **The basic red auto (`BioBuzzAuto`) starts facing the wrong way.** It starts at 90° but its path holds 270°, and its blue twin starts with the rear to the HIVE. In the simulator all its shots leave the FIELD.
+- **The 4th preload ball misses.** Three POLLEN and the 3 NECTAR already there tip the HIVE, so the 4th arrives when the other side is up.
+- **The old basic and collecting autos hit things.** Basic red and blue meet the HIVE frame at about 50 in/s, and the collecting ones a FLOWER at about 35 in/s. G417 forbids ramming the HIVE. Do not run them before their paths are changed.
+- **Close-park autos start at y = 6.6 in facing the wall.** That fits only a robot up to 13.2 in long. An 18 in robot also grazes the end of a HIVE bar.
+- **The shooter may refuse to fire.** The blocker opens only within 1% of the target speed, and the controller cannot remove a steady error. With flywheels that give 8% fewer RPM per volt than `kV` says, every auto waits 7 s, keeps its balls and parks. With `kA` set from the real spin-up time, the same flywheels shoot. TeleOp's right bumper has the same gate; Y does not.
+- **A full robot pushes the next ball.** With 4 balls on board the TeleOp's auto dog pushes a ball to the wall instead of stopping. The robot has no sensor that counts balls. Let go of A.
+- **Being set down 2 degrees crooked** moves the far parking spot about 3 in, sometimes out of the LOADING ZONE.
 
 Do not raise `kA` without measuring: a value too large for the real flywheel can make the controller overreact.
 
