@@ -43,8 +43,12 @@ class SimulationTest {
             val marker = "/*__RUNS__*/[]"
             check(page.split(marker).size == 2) { "replay.html must contain $marker once" }
             val runs = traces.sortedBy { it.title }.joinToString(",\n", "[", "]") { it.toJson() }
+            // The stress summary (tools/sim/stress.sh) is optional: without it the page has no "How sure" section.
+            val stressMarker = "/*__STRESS__*/{}"
+            check(page.split(stressMarker).size == 2) { "replay.html must contain $stressMarker once" }
+            val stress = SimulationTest::class.java.getResource("/sim/stress.json")?.readText()?.trim().orEmpty().ifEmpty { "{}" }
             File("build/sim").mkdirs()
-            File("build/sim/replay.html").writeText(page.replace(marker, runs))
+            File("build/sim/replay.html").writeText(page.replace(marker, runs).replace(stressMarker, stress.replace("</", "<\\/")))
         }
     }
 
