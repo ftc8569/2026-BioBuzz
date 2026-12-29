@@ -1,0 +1,17 @@
+test "dog bar routing and expanded footprint" {
+    let bars = dog_bars(144.0, 1.0)
+    let a = DogXY { x: 20.0, y: 70.0 }
+    let b = DogXY { x: 75.0, y: 70.0 }
+    assert dog_blocked(bars, a, b, 9.0)
+    let via = dog_detour(bars, a, b, 9.0)
+    assert !via.is_empty()
+    let p = a
+    for q in via {
+        assert !dog_blocked(bars, p, q, 9.0)
+        p = q
+    }
+    assert !dog_blocked(bars, p, b, 9.0)
+    let poly = dog_footprint(bars[0], DogPose {})
+    assert dog_near_polygon(DogXY { x: 47.0, y: 69.0 }, poly, 0.3)
+    assert !dog_inside(a, poly)
+}

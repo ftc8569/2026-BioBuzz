@@ -1,0 +1,219 @@
+// Field coordinates are meters from a corner. Heading is CCW from +x.
+// Camera axes are right, down, forward. Robot axes are forward, left, up.
+pub const DOG_INCH: f64 = 0.0254
+
+@derive(Copy)
+pub struct DogXY { pub x: f64, pub y: f64 }
+
+@derive(Copy)
+pub struct DogPose {
+    pub x: f64 = 0.0
+    pub y: f64 = 0.0
+    pub theta: f64 = 0.0
+}
+
+pub fn DogPose.xy(p: DogPose) -> DogXY { DogXY { x: p.x, y: p.y } }
+
+@derive(Copy)
+pub struct DogLens {
+    pub fx: f64 = 393.0838
+    pub fy: f64 = 393.0318
+    pub cx: f64 = 666.1668
+    pub cy: f64 = 440.4564
+    pub width: u64 = 1280
+    pub height: u64 = 720
+    pub k1: f64 = 0.0019424
+    pub k2: f64 = -0.0195761
+    pub p1: f64 = 0.0007091
+    pub p2: f64 = 0.0002034
+    pub k3: f64 = 0.0025904
+}
+
+pub fn DogLens.scaled(l: DogLens, width: u64, height: u64) -> DogLens {
+    let sx = width.to_f64() / l.width.to_f64()
+    let sy = height.to_f64() / l.height.to_f64()
+    DogLens { fx: l.fx * sx, fy: l.fy * sy, cx: l.cx * sx, cy: l.cy * sy, width, height, ..l }
+}
+
+@derive(Copy)
+pub struct DogMount {
+    pub x: f64 = 0.15
+    pub y: f64 = 0.0
+    pub z: f64 = 0.25
+    pub pitch: f64 = 0.3490658503988659
+    pub yaw: f64 = 0.0
+    pub roll: f64 = 0.0
+}
+
+@derive(Copy)
+pub struct DogCamera {
+    pub lens: DogLens
+    pub origin: [f64; 3]
+    pub rotation: [f64; 9]
+}
+
+priv fn dog_mul3(a: [f64; 9], b: [f64; 9]) -> [f64; 9] {
+    let out: [f64; 9] = [0.0; 9]
+    for i in 0..3 {
+        for j in 0..3 {
+            out[3*i+j] = a[3*i]*b[j] + a[3*i+1]*b[j+3] + a[3*i+2]*b[j+6]
+        }
+    }
+    out
+}
+
+priv fn dog_z(angle: f64) -> [f64; 9] {
+    let c = cosine(angle)
+    let s = sine(angle)
+    [c, -s, 0.0, s, c, 0.0, 0.0, 0.0, 1.0]
+}
+
+pub fn dog_camera(lens: DogLens, m: DogMount, pose: DogPose) -> DogCamera {
+    let cy = cosine(m.pitch)
+    let sy = sine(m.pitch)
+    let cx = cosine(m.roll)
+    let sx = sine(m.roll)
+    let yz = dog_mul3(dog_z(m.yaw), [cy, 0.0, sy, 0.0, 1.0, 0.0, -sy, 0.0, cy])
+    let xyz = dog_mul3(yz, [1.0, 0.0, 0.0, 0.0, cx, -sx, 0.0, sx, cx])
+    let robot = dog_mul3(xyz, [0.0, 0.0, 1.0, -1.0, 0.0, 0.0, 0.0, -1.0, 0.0])
+    let r = dog_z(pose.theta)
+    DogCamera {
+        lens, rotation: dog_mul3(r, robot),
+        origin: [r[0]*m.x + r[1]*m.y + pose.x, r[3]*m.x + r[4]*m.y + pose.y, m.z]
+    }
+}
+
+@derive(Copy)
+pub struct DogDetection {
+    pub u: f64
+    pub v: f64
+    pub color: u8 = 0
+    pub radius: f64 = 0.0
+}
+
+@derive(Copy)
+pub struct DogProjection {
+    pub x: f64
+    pub y: f64
+    pub range: f64
+    pub cov: [f64; 4]
+    pub detection: DogDetection
+}
+
+@derive(Copy)
+priv struct DogDistortion { pub radial: f64, pub dx: f64, pub dy: f64 }
+
+priv fn dog_distort(l: DogLens, x: f64, y: f64) -> DogDistortion {
+    let r = x*x + y*y
+    DogDistortion {
+        radial: 1.0 + ((l.k3*r + l.k2)*r + l.k1)*r,
+        dx: 2.0*l.p1*x*y + l.p2*(r + 2.0*x*x),
+        dy: l.p1*(r + 2.0*y*y) + 2.0*l.p2*x*y
+    }
+}
+
+// OpenCV's default five steps of inverse distortion.
+pub fn dog_normalized(l: DogLens, u: f64, v: f64) -> DogXY {
+    let x0 = (u - l.cx) / l.fx
+    let y0 = (v - l.cy) / l.fy
+    let x = x0
+    let y = y0
+    for _ in 0..5 {
+        let d = dog_distort(l, x, y)
+        if d.radial <= 0.0 { break }
+        x = (x0 - d.dx) / d.radial
+        y = (y0 - d.dy) / d.radial
+    }
+    DogXY { x, y }
+}
+
+pub fn dog_pixel(c: DogCamera, p: DogXY, z: f64) -> Option<DogXY> {
+    let x = p.x - c.origin[0]
+    let y = p.y - c.origin[1]
+    let h = z - c.origin[2]
+    let r = c.rotation
+    let fwd = r[2]*x + r[5]*y + r[8]*h
+    if fwd <= 1.0e-6 { return .None }
+    let a = (r[0]*x + r[3]*y + r[6]*h) / fwd
+    let b = (r[1]*x + r[4]*y + r[7]*h) / fwd
+    let d = dog_distort(c.lens, a, b)
+    .Some(DogXY {
+        x: c.lens.fx * (a*d.radial + d.dx) + c.lens.cx,
+        y: c.lens.fy * (b*d.radial + d.dy) + c.lens.cy
+    })
+}
+
+@derive(Copy)
+priv struct DogRay { pub x: f64, pub y: f64, pub range: f64 }
+
+priv fn dog_ray(c: DogCamera, n: DogXY, plane: f64, limit: f64) -> Option<DogRay> {
+    let r = c.rotation
+    let dz = r[6]*n.x + r[7]*n.y + r[8]
+    if dz == 0.0 { return .None }
+    let range = (plane - c.origin[2]) / dz
+    if !finite(range) || range <= 0.0 || range > limit { return .None }
+    .Some(DogRay {
+        x: c.origin[0] + range * (r[0]*n.x + r[1]*n.y + r[2]),
+        y: c.origin[1] + range * (r[3]*n.x + r[4]*n.y + r[5]), range
+    })
+}
+
+// The three camera transforms are shared by every detection in a frame.
+@derive(Copy)
+pub struct DogProjector {
+    pub center: DogCamera
+    pub plus: DogCamera
+    pub minus: DogCamera
+    pub limit: f64
+}
+
+pub fn dog_projector(l: DogLens, m: DogMount, pose: DogPose, limit: f64) -> DogProjector {
+    DogProjector {
+        center: dog_camera(l, m, pose),
+        plus: dog_camera(l, m, DogPose { theta: pose.theta + 0.001, ..pose }),
+        minus: dog_camera(l, m, DogPose { theta: pose.theta - 0.001, ..pose }),
+        limit
+    }
+}
+
+// Central differences propagate pixel and heading uncertainty to field coordinates.
+pub fn dog_project(p: DogProjector, det: DogDetection, plane: f64, sigma: f64, step: f64,
+                   xy_sigma: f64, theta_sigma: f64) -> Option<DogProjection> {
+    let l = p.center.lens
+    let u = det.u
+    let v = det.v
+    let n = dog_normalized(l, u, v)
+    let .Some(mid) = dog_ray(p.center, n, plane, p.limit) else { return .None }
+    let .Some(a) = dog_ray(p.center, dog_normalized(l, u+step, v), plane, p.limit) else { return .None }
+    let .Some(b) = dog_ray(p.center, dog_normalized(l, u-step, v), plane, p.limit) else { return .None }
+    let .Some(c) = dog_ray(p.center, dog_normalized(l, u, v+step), plane, p.limit) else { return .None }
+    let .Some(d) = dog_ray(p.center, dog_normalized(l, u, v-step), plane, p.limit) else { return .None }
+    let xu = (a.x - b.x) / (2.0*step)
+    let yu = (a.y - b.y) / (2.0*step)
+    let xv = (c.x - d.x) / (2.0*step)
+    let yv = (c.y - d.y) / (2.0*step)
+    let s2 = sigma*sigma
+    let xy2 = if xy_sigma > 0.0 { xy_sigma*xy_sigma } else { 0.0 }
+    let xx = s2 * (xu*xu + xv*xv) + xy2
+    let yy = s2 * (yu*yu + yv*yv) + xy2
+    let xy = s2 * (xu*yu + xv*yv)
+    if theta_sigma > 0.0 {
+        if dog_ray(p.plus, n, plane, p.limit) is .Some(plus) {
+            if dog_ray(p.minus, n, plane, p.limit) is .Some(minus) {
+                let dx = (plus.x - minus.x) / 0.002
+                let dy = (plus.y - minus.y) / 0.002
+                let var_theta = theta_sigma*theta_sigma
+                xx += var_theta*dx*dx
+                yy += var_theta*dy*dy
+                xy += var_theta*dx*dy
+            }
+        }
+    }
+    .Some(DogProjection { x: mid.x, y: mid.y, range: mid.range, cov: [xx, xy, xy, yy], detection: det })
+}
+
+pub fn dog_radius_px(l: DogLens, radius: f64, p: DogProjection) -> f64 {
+    let x = (p.detection.u - l.cx) / l.fx
+    let y = (p.detection.v - l.cy) / l.fx
+    l.fx * radius * (1.0 + x*x + y*y) / p.range
+}

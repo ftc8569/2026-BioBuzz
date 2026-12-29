@@ -1,0 +1,202 @@
+// Independent robust joint fit of robot x/y/yaw and the visible HIVE angles.
+// Up to five unknowns, six residual coordinates per observation.
+@derive(Copy)
+pub struct HiveObservation {
+    pub id: i32
+    pub robot_to_tag: HiveTransform
+}
+
+@derive(Copy)
+pub struct HiveEstimate {
+    pub robot: HivePose
+    pub red: Option<f64>
+    pub blue: Option<f64>
+    pub count: u64
+    pub residual: f64
+}
+
+@derive(Copy)
+priv struct HiveFitTag {
+    priv nominal: HiveTransform
+    priv observed: HiveTransform
+    priv red: bool
+}
+
+@derive(Copy)
+pub struct HiveFit {
+    priv red: bool
+    priv blue: bool
+    priv blue_index: u64
+    priv size: u64
+}
+
+priv fn hive_fit_pose(x: [f64; 5]) -> HivePose { HivePose { x: x[0], y: x[1], heading: x[2] } }
+
+priv fn HiveFit.residual(f: HiveFit, x: [f64; 5], tag: HiveFitTag) -> [f64; 6] {
+    let angle = x[if tag.red { 3 } else { f.blue_index }]
+    let predicted = hive_fit_pose(x).transform().compose(tag.observed)
+    let model = tag.nominal.tipped(angle)
+    let dp = predicted.p.sub(model.p)
+    let dr = predicted.r.transpose().mul(model.r).log().scale(0.5)
+    [dp.x, dp.y, dp.z, dr.x, dr.y, dr.z]
+}
+
+priv fn hive_dot6(a: [f64; 6], b: [f64; 6]) -> f64 {
+    let sum: f64 = 0.0
+    for i in 0..6 { sum += a[i] * b[i] }
+    sum
+}
+
+priv fn HiveFit.cost(f: HiveFit, x: [f64; 5], tags: [HiveFitTag]) -> f64 {
+    let cost: f64 = 0.0
+    for tag in tags {
+        let r = f.residual(x, tag)
+        let norm = root(hive_dot6(r, r))
+        cost += if norm <= 0.10 { norm * norm } else { 0.20 * norm - 0.01 }
+    }
+    cost
+}
+
+// Gauss-Jordan elimination with row pivoting. The right side holds the solution on success.
+priv fn hive_step(mut a: [[f64; 5]; 5], mut b: [f64; 5], n: u64) -> bool {
+    for i in 0..n {
+        let pivot = i
+        for j in i + 1..n {
+            if abs64(a[j][i]) > abs64(a[pivot][i]) { pivot = j }
+        }
+        if abs64(a[pivot][i]) < 1e-12 { return false }
+        let row = a[i]
+        a[i] = a[pivot]
+        a[pivot] = row
+        let value = b[i]
+        b[i] = b[pivot]
+        b[pivot] = value
+        let scale = a[i][i]
+        for k in i..n { a[i][k] /= scale }
+        b[i] /= scale
+        for j in 0..n {
+            if j == i { continue }
+            let factor = a[j][i]
+            for k in i..n { a[j][k] -= factor * a[i][k] }
+            b[j] -= factor * b[i]
+        }
+    }
+    true
+}
+
+priv fn HiveFit.optimize(f: HiveFit, mut x: [f64; 5], tags: [HiveFitTag]) -> f64 {
+    let damping: f64 = 1e-3
+    let cost: f64 = f.cost(x, tags)
+    for _ in 0..35 {
+        let h: [[f64; 5]; 5] = [[0.0; 5]; 5]
+        let step: [f64; 5] = [0.0; 5]
+        for tag in tags {
+            let r = f.residual(x, tag)
+            let norm = root(hive_dot6(r, r))
+            let weight = if norm <= 0.10 { 1.0 } else { 0.10 / norm }
+            let jac: [[f64; 6]; 5] = [[0.0; 6]; 5]
+            for j in 0..f.size {
+                let shifted = x
+                shifted[j] += 1e-5
+                let next = f.residual(shifted, tag)
+                for k in 0..6 { jac[j][k] = (next[k] - r[k]) / 1e-5 }
+            }
+            for j in 0..f.size {
+                step[j] -= weight * hive_dot6(jac[j], r)
+                for k in 0..=j {
+                    h[j][k] += weight * hive_dot6(jac[j], jac[k])
+                    h[k][j] = h[j][k]
+                }
+            }
+        }
+        for j in 0..f.size { h[j][j] += damping }
+        if !hive_step(mut h, mut step, f.size) { break }
+        let candidate = x
+        let max_step: f64 = 0.0
+        for i in 0..f.size {
+            candidate[i] += step[i]
+            max_step = max_step.max(abs64(step[i]))
+        }
+        if f.red { candidate[3] = candidate[3].clamp(-0.20, 1.30) }
+        if f.blue { candidate[f.blue_index] = candidate[f.blue_index].clamp(-1.30, 0.20) }
+        let next = f.cost(candidate, tags)
+        if next < cost {
+            x = candidate
+            cost = next
+            damping = (damping / 3.0).max(1e-8)
+            if max_step < 1e-7 { break }
+        } else {
+            damping = (damping * 10.0).min(1e8)
+        }
+    }
+    cost
+}
+
+priv fn hive_fit(tags: [HiveFitTag], may_drop: bool) -> Option<HiveEstimate> {
+    if tags.len() == 0 { return .None }
+    let red = false
+    let blue = false
+    for tag in tags {
+        if tag.red { red = true } else { blue = true }
+    }
+    let blue_index: u64 = if red { 4 } else { 3 }
+    let size: u64 = if red && blue { 5 } else { 4 }
+    let fit = HiveFit { red, blue, blue_index, size }
+    let best: [f64; 5] = [0.0; 5]
+    let cost: f64 = std.f64.INFINITY
+    let first = tags[0]
+    let inverse = first.observed.inverse()
+    for i in 0..2 {
+        if !red && i != 0 { continue }
+        let rq: f64 = if i == 0 { 0.0 } else { 1.05 }
+        for j in 0..2 {
+            if !blue && j != 1 { continue }
+            let bq: f64 = if j == 0 { -1.05 } else { 0.0 }
+            let initial = first.nominal.tipped(if first.red { rq } else { bq }).compose(inverse)
+            let x: [f64; 5] = [initial.p.x, initial.p.y, initial.r.yaw(), rq, bq]
+            if blue { x[blue_index] = bq }
+            let candidate = fit.optimize(mut x, tags)
+            if candidate < cost {
+                cost = candidate
+                best = x
+            }
+        }
+    }
+    if !finite(cost) { return .None }
+    if may_drop && tags.len() >= 3 {
+        let worst: u64 = 0
+        let max_error: f64 = 0.0
+        for i in 0..tags.len() {
+            let r = fit.residual(best, tags[i])
+            let norm = root(hive_dot6(r, r))
+            if norm > max_error {
+                max_error = norm
+                worst = i
+            }
+        }
+        if max_error > 0.15 {
+            let reduced: Vec<HiveFitTag> = []
+            for i in 0..tags.len() { if i != worst { reduced.push(tags[i]) } }
+            if hive_fit(reduced, false) is .Some(result) { return .Some(result) }
+        }
+    }
+    let residual = root(cost / tags.len().to_f64())
+    if !finite(residual) || residual > 0.18 || abs64(best[0]) > 2.0 || abs64(best[1]) > 2.0 { return .None }
+    best[2] = hive_wrap(best[2])
+    .Some(HiveEstimate {
+        robot: hive_fit_pose(best),
+        red: if red { .Some(best[3]) } else { .None },
+        blue: if blue { .Some(best[blue_index]) } else { .None },
+        count: tags.len(), residual
+    })
+}
+
+pub fn hive_solve(observations: [HiveObservation]) -> Option<HiveEstimate> {
+    let tags: Vec<HiveFitTag> = Vec.with_capacity(observations.len())
+    for o in observations {
+        if !o.robot_to_tag.p.valid() { continue }
+        let .Some(nominal) = hive_tag(o.id) else { continue }
+        tags.push(HiveFitTag { nominal, observed: o.robot_to_tag, red: hive_red(o.id) })
+    }
+    hive_fit(tags, true)
+}

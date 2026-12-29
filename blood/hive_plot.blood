@@ -1,0 +1,120 @@
+// Rendering commands use inches. The host supplies the Panels canvas and its refresh cadence.
+@derive(Copy, Eq)
+pub enum HiveLayer { Grid, Odometry, Limelight, Fused }
+
+pub fn HiveLayer.color(layer: HiveLayer) -> str {
+    match layer {
+        .Grid => "#777777",
+        .Odometry => "#00bfff",
+        .Limelight => "#ff00ff",
+        .Fused => "#00ff66"
+    }
+}
+
+@derive(Copy)
+pub struct HiveStroke {
+    pub layer: HiveLayer
+    pub width: f64
+    pub x: f64
+    pub y: f64
+    pub end_x: f64
+    pub end_y: f64
+    // Nonzero for markers, which start with a circle centered on (x,y).
+    pub radius: f64 = 0.0
+}
+
+pub struct HiveTrail {
+    priv samples: Vec<HivePose> = Vec.with_capacity(180)
+    priv first: u64 = 0
+}
+
+priv fn HiveTrail.add(mut trail: HiveTrail, pose: HivePose) {
+    if trail.samples.len() < 180 {
+        trail.samples.push(pose)
+    } else {
+        trail.samples[trail.first] = pose
+        trail.first = (trail.first + 1) % 180
+    }
+}
+
+priv fn HiveTrail.get(trail: HiveTrail, index: u64) -> HivePose {
+    trail.samples[(trail.first + index) % 180]
+}
+
+priv fn HiveTrail.fits(trail: HiveTrail, first: u64, last: u64) -> bool {
+    let a = trail.get(first)
+    let b = trail.get(last)
+    let dx = b.x - a.x
+    let dy = b.y - a.y
+    let length = dx * dx + dy * dy
+    let tolerance = 0.1 * HIVE_INCH
+    for i in first + 1..last {
+        let p = trail.get(i)
+        let x = p.x - a.x
+        let y = p.y - a.y
+        // Distance to the finite segment preserves reversals along a line.
+        let t = if length == 0.0 { 0.0 } else { ((x * dx + y * dy) / length).clamp(0.0, 1.0) }
+        let ex = x - t * dx
+        let ey = y - t * dy
+        if ex * ex + ey * ey > tolerance * tolerance { return false }
+    }
+    true
+}
+
+priv fn HiveTrail.draw(trail: HiveTrail, mut items: Vec<HiveStroke>, layer: HiveLayer) {
+    let first: u64 = 0
+    while first + 1 < trail.samples.len() {
+        let last = std.num.min(trail.samples.len() - 1, first + 8)
+        while last > first + 1 && !trail.fits(first, last) { last -= 1 }
+        let a = trail.get(first)
+        let b = trail.get(last)
+        if a.x != b.x || a.y != b.y {
+            items.push(HiveStroke { layer, width: 0.4, x: a.x / HIVE_INCH, y: a.y / HIVE_INCH,
+                end_x: b.x / HIVE_INCH, end_y: b.y / HIVE_INCH })
+        }
+        first = last
+    }
+}
+
+priv fn hive_marker(p: HivePose, layer: HiveLayer, radius: f64) -> HiveStroke {
+    let x = p.x / HIVE_INCH
+    let y = p.y / HIVE_INCH
+    HiveStroke { layer, width: 0.6, x, y, radius,
+        end_x: x + 8.0 * cosine(p.heading), end_y: y + 8.0 * sine(p.heading) }
+}
+
+pub struct HivePlot {
+    priv odometry: HiveTrail = HiveTrail {}
+    priv limelight: HiveTrail = HiveTrail {}
+    priv fused: HiveTrail = HiveTrail {}
+    priv last: f64 = std.f64.NAN
+}
+
+pub fn HivePlot.clear(mut plot: HivePlot) { plot = HivePlot {} }
+
+pub fn HivePlot.draw(mut plot: HivePlot, odometry: HivePose, vision: Option<HivePacket>, estimate: HivePose,
+    refresh: bool) -> Vec<HiveStroke> {
+    plot.odometry.add(odometry)
+    plot.fused.add(estimate)
+    if vision is .Some(p) && p.entry != plot.last {
+        plot.limelight.add(p.robot)
+        plot.last = p.entry
+    }
+    let items: Vec<HiveStroke> = []
+    if !refresh { return items }
+    let grid: [[f64; 4]; 6] = [
+        [-72.0, -72.0, 72.0, -72.0], [72.0, -72.0, 72.0, 72.0],
+        [72.0, 72.0, -72.0, 72.0], [-72.0, 72.0, -72.0, -72.0],
+        [-72.0, 0.0, 72.0, 0.0], [0.0, -72.0, 0.0, 72.0]
+    ]
+    for line in grid {
+        items.push(HiveStroke { layer: .Grid, width: 0.3, x: line[0], y: line[1], end_x: line[2], end_y: line[3] })
+    }
+    plot.odometry.draw(mut items, .Odometry)
+    plot.limelight.draw(mut items, .Limelight)
+    plot.fused.draw(mut items, .Fused)
+    items.push(hive_marker(odometry, .Odometry, 3.5))
+    if vision is .Some(p) { items.push(hive_marker(p.robot, .Limelight, 2.5)) }
+    items.push(hive_marker(estimate, .Fused, 1.5))
+    items
+}

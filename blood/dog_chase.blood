@@ -1,0 +1,230 @@
+pub fn dog_pedro_to_tracker(inches: DogPose) -> DogPose {
+    DogPose { x: inches.x*DOG_INCH, y: inches.y*DOG_INCH, theta: inches.theta }
+}
+
+pub fn dog_to_pedro(point: DogXY) -> DogXY {
+    DogXY { x: point.x/DOG_INCH, y: point.y/DOG_INCH }
+}
+
+pub fn dog_own_half(blue: bool, center_margin: f64, wall_margin: f64) -> DogRect {
+    let size = 141.5*DOG_INCH
+    let mid = size/2.0
+    DogRect {
+        x0: if blue { mid+center_margin } else { wall_margin },
+        x1: if blue { size-wall_margin } else { mid-center_margin },
+        y0: wall_margin, y1: size-wall_margin
+    }
+}
+
+@derive(Copy)
+pub struct DogLimits {
+    pub area: DogRect
+    pub budget: f64 = 8.0
+    pub max_balls: u64 = 3
+    pub no_ball: f64 = 2.0
+    pub slack: f64 = 0.15
+    pub pickup: f64 = 0.35
+    pub search_turn: f64 = 0.25
+    pub stall: f64 = 1.5
+    pub stall_move: f64 = 0.05
+    pub stall_turn: f64 = 0.15
+    pub stall_power: f64 = 0.1
+}
+
+pub fn dog_budget(elapsed: f64, reserve: f64, most: f64, period: f64) -> f64 {
+    (period - elapsed - reserve).clamp(0.0, std.f64.max(0.0, most))
+}
+
+@derive(Copy, Eq)
+pub enum DogEnd { Running, OutOfTime, EnoughBalls, NothingToChase, LeftArea, Stalled }
+
+pub struct DogSession {
+    pub limits: DogLimits
+    pub end: DogEnd = .Running
+    pub power: DogPower = DogPower {}
+    pub intake: f64 = 0.0
+    pub collected: u64 = 0
+    pub at_intake: Vec<u64> = []
+    pub started: f64 = std.f64.NAN
+    pub last_aim: f64 = std.f64.NAN
+    pub rest_at: f64 = std.f64.NAN
+    pub rest: DogPose = DogPose {}
+}
+
+pub fn dog_start(mut s: DogSession, now: f64) {
+    let l = s.limits
+    assert l.area.x0 < l.area.x1 && l.area.y0 < l.area.y1
+    assert l.no_ball > 0.0 && l.slack >= 0.0 && l.pickup > 0.0 && l.stall >= 0.0
+    let end: DogEnd = if l.budget <= 0.0 { .OutOfTime } else { .Running }
+    s = DogSession { limits: l, started: now, last_aim: now, end }
+}
+
+// Count a disappearance at the intake. Discard a ball if we first backed away.
+priv fn dog_pickups(mut s: DogSession, robot: DogXY, balls: [DogBall]) {
+    let near: Vec<u64> = []
+    for id in s.at_intake {
+        let seen = false
+        for b in balls {
+            if b.id == id {
+                seen = true
+                if dog_dist(b.point, robot) <= 2.0*s.limits.pickup { near.push(id) }
+                break
+            }
+        }
+        if !seen { s.collected += 1 }
+    }
+    for b in balls {
+        if dog_dist(b.point, robot) <= s.limits.pickup && !near.contains(b.id) { near.push(b.id) }
+    }
+    s.at_intake = move near
+}
+
+pub fn dog_step(mut s: DogSession, now: f64, pose: DogPose, has_aim: bool, balls: [DogBall], commanded: DogPower) -> DogEnd {
+    assert finite(s.started)
+    if s.end != .Running { return s.end }
+    dog_pickups(mut s, pose.xy(), balls)
+    if has_aim { s.last_aim = now }
+    let l = s.limits
+    let driving = has_aim && (hypot2(commanded.forward, commanded.left) > l.stall_power || abs64(commanded.turn) > l.stall_power)
+    let angle = pose.theta-s.rest.theta
+    let wrapped = angle - (angle/std.f64.TAU).round_ties_even()*std.f64.TAU
+    let moved = dog_dist(pose.xy(), s.rest.xy()) > l.stall_move || abs64(wrapped) > l.stall_turn
+    if !driving || moved || !finite(s.rest_at) {
+        s.rest_at = now
+        s.rest = pose
+    }
+    let r = l.area
+    let allowed = DogRect { x0: r.x0-l.slack, x1: r.x1+l.slack, y0: r.y0-l.slack, y1: r.y1+l.slack }
+    s.end = if now-s.started >= l.budget { .OutOfTime }
+        else if !dog_contains(allowed, pose.xy()) { .LeftArea }
+        else if l.max_balls > 0 && s.collected >= l.max_balls { .EnoughBalls }
+        else if l.stall > 0.0 && now-s.rest_at >= l.stall { .Stalled }
+        else if now-s.last_aim >= l.no_ball { .NothingToChase }
+        else { .Running }
+    s.end
+}
+
+pub fn dog_halt(mut s: DogSession) {
+    s.power = DogPower {}
+    s.intake = 0.0
+}
+
+// The follower consumes +left and +CCW. The SDK host stops follower,
+// drivetrain and intake together when this command ends or is interrupted.
+pub fn dog_auto(mut session: DogSession, now: f64, pose: DogPose, aim: Option<DogXY>,
+                balls: [DogBall], c: DogController, intake_power: f64) -> DogEnd {
+    let previous = session.power
+    let end = dog_step(mut session, now, pose, aim.is_some(), balls, previous)
+    if end != .Running {
+        dog_halt(mut session)
+        return end
+    }
+    session.power = match aim {
+        .Some(target) => dog_chase(c, pose, target)
+        .None => DogPower { turn: session.limits.search_turn }
+    }
+    session.intake = intake_power
+    end
+}
+
+pub fn dog_auto_frame(mut s: DogSession, mut p: DogPipeline, now: f64, inches: DogPose,
+                      frame: Option<DogFrame>, c: DogController, intake_power: f64) -> DogEnd {
+    if s.end != .Running { return s.end }
+    let pose = dog_pedro_to_tracker(inches)
+    p.area = .Some(s.limits.area)
+    dog_update(mut p, now, pose, frame)
+    let target: Option<DogXY> = match p.aim {
+        .Some(aim) => .Some(aim.point)
+        .None => .None
+    }
+    dog_auto(mut s, now, pose, target, p.map.balls, c, intake_power)
+}
+
+@derive(Copy)
+pub struct DogPush {
+    pub distance: f64 = 0.35
+    pub seconds: f64 = 2.0
+    pub ball_id: u64 = 0
+    pub since: f64 = 0.0
+    pub pushing: bool = false
+}
+
+pub fn dog_push(mut watch: DogPush, now: f64, id: u64, distance: f64) -> bool {
+    if watch.pushing || watch.seconds <= 0.0 || id == 0 { return watch.pushing }
+    if distance > watch.distance {
+        watch.ball_id = 0
+    } else if id != watch.ball_id {
+        watch.ball_id = id
+        watch.since = now
+    } else {
+        watch.pushing = now - watch.since >= watch.seconds
+    }
+    watch.pushing
+}
+
+pub struct DogTeleOp {
+    pub pipeline: DogPipeline
+    pub start_inches: DogPose = DogPose {}
+    pub robot: DogPose = DogPose {}
+    pub waiting: bool = false
+    pub saw_frame: bool = false
+    pub push: DogPush = DogPush {}
+}
+
+pub fn dog_release(mut tele: DogTeleOp) {
+    tele.push.ball_id = 0
+    tele.push.pushing = false
+    tele.push.since = 0.0
+}
+
+pub fn dog_teleop_update(mut tele: DogTeleOp, now: f64, pose: Option<DogPose>, frame: Option<DogFrame>) {
+    let .Some(local) = pose else {
+        if !tele.push.pushing { dog_release(mut tele) }
+        tele.waiting = true
+        tele.saw_frame = false
+        tele.pipeline.aim = .None
+        return
+    }
+    if tele.waiting {
+        let seq: u64 = match frame { .Some(f) => f.seq, .None => 0 }
+        dog_restart(mut tele.pipeline, seq)
+        tele.waiting = false
+    }
+    let initial = tele.start_inches
+    let c = cosine(initial.theta)
+    let s = sine(initial.theta)
+    tele.robot = DogPose {
+        x: (initial.x + c*local.x - s*local.y + 72.0)*DOG_INCH,
+        y: (initial.y + s*local.x + c*local.y + 72.0)*DOG_INCH,
+        theta: initial.theta + local.theta
+    }
+    dog_update(mut tele.pipeline, now, tele.robot, frame)
+    if tele.pipeline.last is .Some(tick) {
+        if tick.pose.is_some() { tele.saw_frame = true }
+    }
+}
+
+pub fn dog_teleop_power(mut tele: DogTeleOp, c: DogController, now: f64) -> Option<DogPower> {
+    let .Some(aim) = tele.pipeline.aim else { return .None }
+    if tele.waiting || dog_push(mut tele.push, now, aim.ball_id, aim.distance) { return .None }
+    .Some(dog_chase(c, tele.robot, aim.point))
+}
+
+@derive(Copy, Eq)
+pub enum DogDriveMode { Manual, Chase, Search, Hold }
+
+@derive(Copy)
+pub struct DogDriver { pub mode: DogDriveMode, pub power: DogPower = DogPower {}, pub intake: f64 = 0.0 }
+
+// Standalone chase, with A as the dead-man switch. Manual stick inputs
+// are converted to the same left/CCW convention as chase powers here.
+pub fn dog_driver(c: DogController, pose: DogPose, target: Option<DogXY>, a: bool, b: bool,
+                  sticks: DogPose, intake: f64, search_turn: f64) -> DogDriver {
+    if !a {
+        let power = DogPower { forward: -sticks.y, left: -sticks.x, turn: -sticks.theta }
+        return DogDriver { mode: .Manual, power }
+    }
+    if target is .Some(xy) { return DogDriver { mode: .Chase, power: dog_chase(c,pose,xy), intake } }
+    if b { return DogDriver { mode: .Search, power: DogPower { turn: search_turn } } }
+    DogDriver { mode: .Hold }
+}

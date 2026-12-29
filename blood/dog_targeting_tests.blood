@@ -1,0 +1,26 @@
+test "dog relinks a hidden track, groups by single linkage and cycles on button edges" {
+    let map = DogMap {}
+    let cfg = DogTargeting { relink: 0.1 }
+    let a = DogBall { point: DogXY { x: 1.7, y: 0.0 }, track: 2, color: 'Y' }
+    let b = DogBall { point: DogXY { x: 1.5, y: 0.0 }, track: 1, color: 'Y' }
+    let c = DogBall { point: DogXY { x: 1.9, y: 0.0 }, track: 3, color: 'R' }
+    dog_remember(mut map, cfg, 0.0, [a,b,c], { _ => false }, { _ => false })
+    dog_remember(mut map, cfg, 0.1, [a,c], { _ => false }, { _ => false })
+    assert map.balls[0].track == 0
+    dog_remember(mut map, cfg, 0.2, [a,c,DogBall { track: 4, ..b }], { _ => false }, { _ => false })
+    assert map.balls.len() == 3 && map.balls[0].track == 4 && map.balls[0].id == 1
+    let s = DogSelector { mode: .Group }
+    let .Some(group) = dog_select(mut s, cfg, map.balls, DogXY { x: 0.0, y: 0.0 }) else {
+        assert false
+        return
+    }
+    assert group.group && group.color == 0 && group.members.len() == 3
+    dog_cycle(mut s, true, true)
+    dog_cycle(mut s, true, true)
+    assert dog_label(s.mode) == "pollen_group" && s.mode == dog_mode("pollen_group")
+    let .Some(ball) = dog_select(mut s, cfg, map.balls, DogXY { x: 0.8, y: 0.0 }) else {
+        assert false
+        return
+    }
+    assert !ball.group && ball.ball_id == 1
+}

@@ -1,0 +1,296 @@
+// Host adapters decode HTTP forms. Whitelist only detector settings, validate
+// the whole batch and atomically replace the configuration on success.
+pub struct DogParam { pub key: str, pub value: str }
+
+pub fn dog_set_params(mut v: DogVision, changes: [DogParam]) -> bool {
+    if changes.len() == 0 { return false }
+    let next = v.clone()
+    for p in changes {
+        let integer = std.num.parse_u64(p.value) ?? std.u64.MAX
+        let number = std.num.parse_f64(p.value) ?? std.f64.NAN
+        if p.key == "shrink" && (integer < 1 || integer > 8) { return false }
+        if p.key == "openPx" && integer > 31 { return false }
+        match p.key {
+            "yellowHMin" if integer <= 2147483647 => { next.yellow_min = integer }
+            "yellowHMax" if integer <= 2147483647 => { next.yellow_max = integer }
+            "yellowSMin" if integer <= 2147483647 => { next.yellow_s = integer }
+            "yellowVMin" if integer <= 2147483647 => { next.yellow_v = integer }
+            "yellowSatHMin" if integer <= 2147483647 => { next.yellow_sat_min = integer }
+            "yellowSatSMin" if integer <= 2147483647 => { next.yellow_sat_s = integer }
+            "yellowPeakVMin" if integer <= 2147483647 => { next.yellow_peak = integer }
+            "redHLowMax" if integer <= 2147483647 => { next.red_low_max = integer }
+            "redHHighMin" if integer <= 2147483647 => { next.red_high_min = integer }
+            "redSMin" if integer <= 2147483647 => { next.red_s = integer }
+            "redVMin" if integer <= 2147483647 => { next.red_v = integer }
+            "redPeakVMin" if integer <= 2147483647 => { next.red_peak = integer }
+            "blueHMin" if integer <= 2147483647 => { next.blue_min = integer }
+            "blueHMax" if integer <= 2147483647 => { next.blue_max = integer }
+            "blueSMin" if integer <= 2147483647 => { next.blue_s = integer }
+            "blueVMin" if integer <= 2147483647 => { next.blue_v = integer }
+            "bluePeakVMin" if integer <= 2147483647 => { next.blue_peak = integer }
+            "openPx" if integer <= 2147483647 => { next.open_px = integer }
+            "shrink" if integer <= 2147483647 => { next.shrink = integer }
+            "minAreaPx" if finite(number) && number >= 0.0 => { next.min_area = number }
+            "maxAreaFraction" if finite(number) && number >= 0.0 => { next.max_area_fraction = number }
+            "minFill" if finite(number) && number >= 0.0 => { next.min_fill = number }
+            "clumpMinAreaPx" if finite(number) && number >= 0.0 => { next.clump_min_area = number }
+            "clumpMinSolidity" if finite(number) && number >= 0.0 => { next.clump_min_solidity = number }
+            "clumpMaxAspect" if finite(number) && number >= 0.0 => { next.clump_max_aspect = number }
+            "fitCutBalls" if p.value == "true" || p.value == "false" => { next.fit_cut_balls = p.value == "true" }
+            "dropStacked" if p.value == "true" || p.value == "false" => { next.drop_stacked = p.value == "true" }
+            "clumpColors" => { next.clump_colors = p.value.clone() }
+            _ => { return false }
+        }
+    }
+    v = move next
+    true
+}
+
+priv fn dog_params(mut w: std.json.Writer, v: DogVision) {
+    w.begin_object()
+    w.field_u64("yellowHMin",v.yellow_min)
+    w.field_u64("yellowHMax",v.yellow_max)
+    w.field_u64("yellowSMin",v.yellow_s)
+    w.field_u64("yellowVMin",v.yellow_v)
+    w.field_u64("yellowSatHMin",v.yellow_sat_min)
+    w.field_u64("yellowSatSMin",v.yellow_sat_s)
+    w.field_u64("yellowPeakVMin",v.yellow_peak)
+    w.field_u64("redHLowMax",v.red_low_max)
+    w.field_u64("redHHighMin",v.red_high_min)
+    w.field_u64("redSMin",v.red_s)
+    w.field_u64("redVMin",v.red_v)
+    w.field_u64("redPeakVMin",v.red_peak)
+    w.field_u64("blueHMin",v.blue_min)
+    w.field_u64("blueHMax",v.blue_max)
+    w.field_u64("blueSMin",v.blue_s)
+    w.field_u64("blueVMin",v.blue_v)
+    w.field_u64("bluePeakVMin",v.blue_peak)
+    w.field_u64("openPx",v.open_px)
+    w.field_u64("shrink",v.shrink)
+    w.field_f64("minAreaPx",v.min_area)
+    w.field_f64("maxAreaFraction",v.max_area_fraction)
+    w.field_f64("minFill",v.min_fill)
+    w.field_f64("clumpMinAreaPx",v.clump_min_area)
+    w.field_f64("clumpMinSolidity",v.clump_min_solidity)
+    w.field_f64("clumpMaxAspect",v.clump_max_aspect)
+    w.field_bool("fitCutBalls",v.fit_cut_balls)
+    w.field_bool("dropStacked",v.drop_stacked)
+    w.field_str("clumpColors",v.clump_colors)
+    w.end_object()
+}
+
+pub fn dog_params_json(v: DogVision) -> str {
+    let w = std.json.Writer.new()
+    dog_params(mut w,v)
+    std.json.Writer.finish(move w)
+}
+
+priv fn dog_number(mut w: std.json.Writer, x: f64, scale: f64) {
+    if finite(x) { w.f64((x*scale).round()/scale) } else { w.null() }
+}
+
+priv fn dog_color_json(mut w: std.json.Writer, color: u8) {
+    match color {
+        'Y' => w.str("Y")
+        'R' => w.str("R")
+        'B' => w.str("B")
+        _ => w.null()
+    }
+}
+
+priv fn dog_dets(mut w: std.json.Writer, frame: DogFrame) {
+    w.begin_array()
+    for d in frame.detections {
+        w.begin_array()
+        dog_number(mut w,d.u,10.0)
+        dog_number(mut w,d.v,10.0)
+        dog_color_json(mut w,d.color)
+        dog_number(mut w,d.radius,10.0)
+        w.end_array()
+    }
+    w.end_array()
+}
+
+priv fn dog_position(mut w: std.json.Writer, p: DogXY, id: u64, color: u8) {
+    w.field_u64("id",id)
+    w.key("x")
+    dog_number(mut w,p.x,10000.0)
+    w.key("y")
+    dog_number(mut w,p.y,10000.0)
+    w.key("color")
+    dog_color_json(mut w,color)
+}
+
+pub fn dog_tick_json(p: DogPipeline, frame: DogFrame, pose: DogPose, drive: str, power: DogPower) -> str {
+    let w = std.json.Writer.with_capacity(1024)
+    w.begin_object()
+    w.field_u64("n",frame.seq)
+    w.key("t")
+    dog_number(mut w,frame.time,10000.0)
+    w.key("pose")
+    w.begin_array()
+    dog_number(mut w,pose.x,10000.0)
+    dog_number(mut w,pose.y,10000.0)
+    dog_number(mut w,pose.theta,10000.0)
+    w.end_array()
+    w.key("dets")
+    dog_dets(mut w,frame)
+    w.key("accepted")
+    w.begin_array()
+    if p.last is .Some(tick) {
+        for d in tick.accepted {
+            w.begin_array()
+            dog_number(mut w,d.x,10000.0)
+            dog_number(mut w,d.y,10000.0)
+            w.end_array()
+        }
+    }
+    w.end_array()
+    w.key("rejected")
+    w.begin_object()
+    if p.last is .Some(tick) {
+        let names: [str; 5] = ["projection","field","ramp","robot","raised"]
+        for i in 0..5 {
+            if tick.rejected[i] > 0 { w.field_u64(names[i],tick.rejected[i]) }
+        }
+    }
+    w.end_object()
+    w.key("tracks")
+    w.begin_array()
+    for tr in p.tracker.tracks {
+        w.begin_object()
+        let x = tr.filter.x
+        dog_position(mut w, DogXY { x: x[0], y: x[1] }, tr.id, dog_color(tr))
+        w.key("vx")
+        dog_number(mut w,x[2],10000.0)
+        w.key("vy")
+        dog_number(mut w,x[3],10000.0)
+        w.field_bool("confirmed",tr.hits >= p.cfg.confirm)
+        w.end_object()
+    }
+    w.end_array()
+    w.field_null("target")
+    w.field_str("mode",dog_label(p.selector.mode))
+    w.key("balls")
+    w.begin_array()
+    for b in p.map.balls {
+        w.begin_object()
+        dog_position(mut w,b.point,b.id,b.color)
+        w.field_bool("live",b.track != 0)
+        w.end_object()
+    }
+    w.end_array()
+    w.key("aim")
+    if p.aim is .Some(a) {
+        w.begin_object()
+        w.field_str("kind",if a.group { "group" } else { "ball" })
+        w.key("x")
+        dog_number(mut w,a.point.x,10000.0)
+        w.key("y")
+        dog_number(mut w,a.point.y,10000.0)
+        w.key("dist")
+        dog_number(mut w,a.distance,1000.0)
+        w.field_u64("ball",a.ball_id)
+        w.field_u64("count",a.members.len())
+        w.key("color")
+        dog_color_json(mut w,a.color)
+        w.field("members",a.members)
+        w.end_object()
+    } else { w.null() }
+    w.field_str("drive",drive)
+    w.key("cmd")
+    w.begin_array()
+    dog_number(mut w,power.forward,1000.0)
+    dog_number(mut w,power.left,1000.0)
+    dog_number(mut w,power.turn,1000.0)
+    w.end_array()
+    w.key("latency_ms")
+    dog_number(mut w,1000.0*frame.latency,10.0)
+    w.key("process_ms")
+    dog_number(mut w,frame.process_ms,10.0)
+    w.key("fps")
+    dog_number(mut w,p.fps,10.0)
+    w.end_object()
+    std.json.Writer.finish(move w)
+}
+
+pub fn dog_meta(p: DogPipeline, v: DogVision, c: DogController, rotate: bool, latency: f64) -> str {
+    let w = std.json.Writer.new()
+    w.begin_object()
+    w.field_str("source","robot")
+    w.key("args")
+    w.begin_object()
+    w.field_str("game","biobuzz")
+    w.field_bool("rotate_180",rotate)
+    w.end_object()
+    let l = p.lens
+    w.key("intrinsics")
+    w.begin_object()
+    w.field_f64("fx",l.fx)
+    w.field_f64("fy",l.fy)
+    w.field_f64("cx",l.cx)
+    w.field_f64("cy",l.cy)
+    let dist: Vec<f64> = [l.k1,l.k2,l.p1,l.p2,l.k3]
+    w.field("dist",dist)
+    w.field_u64("width",l.width)
+    w.field_u64("height",l.height)
+    w.end_object()
+    w.key("mount")
+    w.begin_object()
+    w.field_f64("x",p.mount.x)
+    w.field_f64("y",p.mount.y)
+    w.field_f64("z",p.mount.z)
+    w.field_f64("pitch_rad",p.mount.pitch)
+    w.field_f64("yaw_rad",p.mount.yaw)
+    w.field_f64("roll_rad",p.mount.roll)
+    w.end_object()
+    w.key("vision")
+    dog_params(mut w,v)
+    w.key("tuning")
+    w.begin_object()
+    w.field_f64("kTurn",c.turn)
+    w.field_f64("kForward",c.forward)
+    w.field_f64("kStrafe",c.strafe)
+    w.field_f64("maxForward",c.max_forward)
+    w.field_f64("maxStrafe",c.max_strafe)
+    w.field_f64("maxTurn",c.max_turn)
+    w.field_f64("intakeOffset",c.intake_offset)
+    w.field_f64("captureLatencyS",latency)
+    w.field_bool("gateField",p.cfg.gate_field)
+    w.end_object()
+    w.end_object()
+    std.json.Writer.finish(move w)
+}
+
+// Keep the detections paired with the JPEG sequence, independent of tick rate.
+pub fn dog_web(p: DogPipeline, v: DogVision, meta: str, tick_json: str, jpeg_frame: Option<DogFrame>,
+               camera: str, active: bool) -> str fails { std.json.Bad } {
+    let w = std.json.Writer.new()
+    w.begin_object()
+    w.field_raw("meta",meta)?
+    if tick_json.is_empty() { w.field_null("tick") } else { w.field_raw("tick",tick_json)? }
+    w.key("frame")
+    w.begin_object()
+    let f = jpeg_frame.clone() ?? DogFrame { seq: 0, time: 0.0 }
+    w.field_u64("n",f.seq)
+    w.key("dets")
+    dog_dets(mut w,f)
+    w.end_object()
+    w.field_f64("field",p.cfg.width)
+    w.key("flowers")
+    w.begin_array()
+    for zone in p.targeting.keep_out {
+        w.begin_array()
+        dog_number(mut w,zone.x,10000.0)
+        dog_number(mut w,zone.y,10000.0)
+        dog_number(mut w,zone.radius,10000.0)
+        w.end_array()
+    }
+    w.end_array()
+    w.field_str("camera",camera)
+    w.field_str("phase",if active { "running" } else { "init" })
+    w.key("params")
+    dog_params(mut w,v)
+    w.end_object()
+    std.json.Writer.finish(move w)
+}

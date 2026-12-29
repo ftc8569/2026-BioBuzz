@@ -1,0 +1,5 @@
+test "dog camera replay" {
+    assert dog_bench(1) == 0.0
+    assert dog_bench(2) == 13.0
+    assert abs64(dog_bench(256) - 3576.9065738443787) < 1.0e-8
+}

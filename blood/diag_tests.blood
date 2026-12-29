@@ -1,0 +1,149 @@
+test "diagnostics bounded tail, full totals and interval reports" {
+    let p = DiagProfiler { last_report_ns: 0 }
+    for _ in 0..10 { p.record(DIAG_LOOP_WORK, 1_000_000_000) }
+    for i in 1..=1024 { p.record(DIAG_LOOP_WORK, i.to_i64() * 1_000_000) }
+    assert p.snapshot(999_999_999, true).is_none()
+    let samples = p.snapshot(1_000_000_000, true) ?? []
+    assert samples.len() == 1
+    assert samples[0].calls == 1034 && samples[0].percentile_calls == 1024
+    assert samples[0].p95_ms == 973.0 && samples[0].p99_ms == 1014.0
+    p.begin(1_000_000_000)
+    p.end(1_005_000_000)
+    p.begin(1_020_000_000)
+    p.end(1_027_000_000)
+    let cadence = p.snapshot(2_000_000_000, false) ?? []
+    assert cadence.len() == 1 && cadence[0].average_ms == 20.0
+    p.reset(2_000_000_000)
+    assert p.interval_ms == 0.0
+}
+
+test "diagnostics require a released reference before motor tests" {
+    let d = DiagControls { mode: .Shooter }
+    let bus = MechBus {}
+    let hubs: [MechHub; 1] = [MechHub {}]
+    let input = DiagInputs { positions: [100, 50] }
+    assert d.init(mut bus, mut hubs, [12, 0])
+    d.reference(Pad { y: true })
+    d.start(mut bus)
+    assert d.tick(mut bus, mut hubs, Pad { b: true }, input)
+    assert bus.output[MECH_FLYWHEEL] == 0.0
+    assert d.stop(mut bus, mut hubs)
+    assert d.init(mut bus, mut hubs, [12, 0])
+    d.reference(Pad {})
+    d.reference(Pad { y: true })
+    d.start(mut bus)
+    assert d.tick(mut bus, mut hubs, Pad { x: true, rt: 1.0 }, input)
+    assert bus.output[MECH_FLYWHEEL] == 0.80 && bus.output[MECH_FLYWHEEL + 1] == 0.0
+    assert d.moved[0] == 88 && hubs[0].mode == .Off
+    assert d.stop(mut bus, mut hubs) && hubs[0].mode == .Auto
+}
+
+test "diagnostics bounded jog needs release, intake cancels opposing bumpers" {
+    let bus = MechBus {}
+    let hubs: [MechHub; 1] = [MechHub {}]
+    let d = DiagControls { mode: .Turret }
+    let input = DiagInputs {
+        calibration: MechCalibration { ticks_per_turn: 360.0, encoder_sign: 1, min_degrees: -90.0, max_degrees: 90.0 },
+        left_sign: -1, right_sign: 1, levels: [.Some(false), .Some(true), .Some(true), .None],
+    }
+    assert d.init(mut bus, mut hubs, [0; 2])
+    d.start(mut bus)
+    assert d.tick(mut bus, mut hubs, Pad { x: true, rb: true }, input)
+    assert d.power == 0.12
+    bus.begin(250_000_000)
+    assert d.tick(mut bus, mut hubs, Pad { rb: true }, input)
+    assert d.power == 0.0
+    assert d.stop(mut bus, mut hubs)
+    d.mode = .Intake
+    assert d.init(mut bus, mut hubs, [0; 2])
+    d.start(mut bus)
+    assert d.tick(mut bus, mut hubs, Pad { rb: true }, input)
+    assert bus.output[MECH_INTAKE] == 0.20
+    bus.begin(300_000_000)
+    assert d.tick(mut bus, mut hubs, Pad { rb: true, lb: true }, input)
+    assert bus.output[MECH_INTAKE] == 0.0
+    assert diag_pollen_slots(d.pollen) == "[X] [ ] [ ] [?]"
+    assert d.stop(mut bus, mut hubs)
+}
+
+test "diagnostics bounded export, frozen tuning and held input" {
+    let bus = MechBus {}
+    let trial = DiagTrial { capacity: 2 }
+    let settings = DiagTrialSettings { target_rpm: 3240.25 }
+    let pad = Pad { rb: true }
+    trial.shooter.blocker.confirm(0.78)
+    trial.start(mut bus, pad)
+    assert trial.tick(mut bus, pad, settings) && trial.phase == .Ready
+    let _ = trial.tick(mut bus, Pad {}, settings)
+    let _ = trial.tick(mut bus, pad, settings)
+    assert trial.phase == .Capturing
+    bus.begin(20_000_000)
+    let _ = trial.tick(mut bus, pad, DiagTrialSettings { target_rpm: 3100.0 })
+    assert trial.shooter.target_rpm == 3240.25
+    bus.begin(30_000_000)
+    let _ = trial.tick(mut bus, pad, settings)
+    assert trial.end == .Some(.BufferFull) && trial.frames.len() == 2
+    assert trial.phase == .Writing && bus.output[MECH_FLYWHEEL] == 0.0
+    trial.frames[1].rpm = std.f64.NAN
+    provide { std.sys.MemFs } {
+        assert trial.export("test", "trial.json")?
+        let text = std.sys.Fs.read_text("trial.json")?
+        let cursor = std.json.Cursor.new(text)
+        assert cursor.field("end")?.as_str()? == "BUFFER_FULL"
+        assert cursor.field("stopped_seconds")?.as_f64()? == 0.03
+        assert cursor.field("settings")?.field("target_rpm")?.as_f64()? == 3240.25
+        assert cursor.field("settings")?.field("controller")?.field("kV")?.as_f64()? == 0.0024
+        let row = cursor.field("frames")?.index(1)?
+        row.index(1)?.as_null()?
+        assert !row.index(4)?.as_bool()?
+        assert row.index(7)?.as_f64()? == 0.02
+    }
+    assert trial.phase == .Saved
+    let _ = trial.tick(mut bus, pad, settings)
+    assert trial.phase == .Saved
+}
+
+test "diagnostics publish fresh poses and reset cadence on mode changes" {
+    let localizer = DiagLocalization {}
+    let tune = HiveTuning {}
+    assert localizer.update(HiveFrame {}, [1.0, 2.0, 0.0], [0.0; 3], true, 0.0, 0, tune)
+    assert localizer.pinpoint_ready && localizer.vision.odometry.x == 0.0254
+    assert !localizer.update(HiveFrame {}, [2.0, 2.0, 0.0], [0.0; 3], true, 20.0, 20_000_000, tune)
+    assert localizer.vision.odometry.x == 0.0508
+    let d = DiagDisplay {}
+    let p = DiagProfiler { last_report_ns: 0 }
+    let pollen = MechPollen {}
+    let shooter = MechShooter {}
+    d.select(true)
+    assert d.publish(20_000_000, mut p, pollen, shooter, [500, 10, 20, 30], localizer.vision)
+    assert d.drive_delta[0] == 0 && d.drive_delta[2] == 0
+    assert d.publish(70_000_000, mut p, pollen, shooter, [0, 20, 40, 60], localizer.vision)
+    assert d.drive_delta[0] == 10 && d.drive_delta[2] == 30
+    assert !d.strokes.is_empty()
+    d.select(false)
+    assert d.publish(71_000_000, mut p, pollen, shooter, [0; 4], localizer.vision)
+    assert d.strokes.is_empty()
+    assert !d.publish(270_000_000, mut p, pollen, shooter, [0; 4], localizer.vision)
+}
+
+test "diagnostics coast guard and failed encoder block a held trial" {
+    let t = DiagTrial {}
+    let bus = MechBus {}
+    t.shooter.blocker.confirm(0.78)
+    t.start(mut bus, Pad {})
+    let settings = DiagTrialSettings {}
+    let hold = Pad { rb: true }
+    t.shooter.sample(1512.0, .None, MechVoltage {})
+    let _ = t.tick(mut bus, hold, settings)
+    assert t.phase == .Coasting && t.frames.is_empty()
+    t.shooter.sample(0.0, .None, MechVoltage {})
+    let _ = t.tick(mut bus, hold, settings)
+    assert t.phase == .Coasting && t.frames.is_empty()
+    let _ = t.tick(mut bus, Pad {}, settings)
+    let _ = t.tick(mut bus, hold, settings)
+    assert t.phase == .Capturing && t.frames.len() == 1
+    t.shooter.sample(std.f64.NAN, .None, MechVoltage {})
+    let _ = t.tick(mut bus, hold, settings)
+    assert t.end == .Some(.Failed) && t.frames.len() == 1
+    assert bus.output[MECH_FLYWHEEL] == 0.0
+}

@@ -1,0 +1,112 @@
+// The chassis controller publishes a pose hold request to Pedro. Its response is a wheel vector.
+pub struct Driver {
+    pub aim: HiveAim = HiveAim {}
+    pub hold: Option<Pose2> = .None
+    pub saved: Option<Pose2> = .None
+    pub bearing: Option<f64> = .None
+    pub previous_save: bool = false
+    pub previous_aim: bool = false
+    pub takeover: bool = false
+    pub chasing: bool = false
+    pub collecting: bool = false
+}
+
+pub fn Driver.select(mut d: Driver, cfg: MatchConfig, s: Sensors) -> bool {
+    let g = s.g1
+    let shooting = if cfg.automatic { g.rb } else { (g.rb || g.y) && !g.lb }
+    d.chasing = cfg.camera && s.g2.a && !shooting && g.ly.abs() <= 0.05 && g.lx.abs() <= 0.05 && g.rx.abs() <= 0.05
+    d.collecting = false
+    if !cfg.automatic {
+        let tracking = d.aim.enabled
+        d.aim.buttons(g.right, g.left, g.rx)
+        if tracking && g.rx.abs() > 0.05 { d.takeover = true }
+        if d.aim.enabled { d.bearing = .None }
+        if d.aim.enabled || !shooting { d.takeover = false }
+        if s.located() && g.x && !d.previous_save {
+            d.saved = .Some(s.odometry)
+            d.bearing = .None
+        }
+        if s.located() && s.g2.y && !d.previous_aim {
+            d.aim.cancel()
+            if d.saved is .Some(target) {
+                d.bearing = .Some((target.y - s.odometry.y).atan2(target.x - s.odometry.x))
+            }
+        }
+        d.previous_save = g.x
+        d.previous_aim = s.g2.y
+    }
+    shooting
+}
+
+pub fn Driver.apply(mut d: Driver, mut drive: MechDrive, s: Sensors, cfg: MatchConfig, shooting: bool, full: bool) {
+    let g = s.g1
+    if d.chasing {
+        d.hold = .None
+        d.bearing = .None
+        if s.located() && !full && s.chase is .Some(power) {
+            drive.drive(power.forward, -power.left, -power.turn)
+            d.collecting = true
+        } else { drive.drive(0.0, 0.0, 0.0) }
+        return
+    }
+    if !s.located() {
+        d.hold = .None
+        d.bearing = .None
+        drive.drive(-g.ly, g.lx, g.rx)
+        return
+    }
+    let turn = g.rx
+    if turn.abs() > 0.05 { d.bearing = .None }
+    if d.bearing is .Some(goal) {
+        let error = angle_delta(goal - s.odometry.heading)
+        if error.abs() <= 0.035 { d.bearing = .None }
+        else { turn = -(0.8 * error.abs()).clamp(0.12, 0.35) * error.signum() }
+    }
+    let request = d.aim.request(s.packet, s.projected, s.odometry.heading, cfg.yaw_degrees)
+    if request.heading is .Some(target) {
+        turn = -cfg.lock.calculate(-g.ly, g.lx, target, s.odometry.heading).turn
+    }
+    if shooting && d.hold.is_none() { d.bearing = .None }
+    if shooting && !d.aim.enabled && !d.takeover {
+        if d.hold.is_none() { d.hold = .Some(s.odometry) }
+        drive.request(s.hold_powers, 0.0)
+    } else {
+        d.hold = .None
+        drive.drive(-g.ly, g.lx, turn)
+    }
+}
+
+pub fn pinpoint_pose(raw: Pose2) -> Pose2 {
+    Pose2 { x: raw.x, y: raw.y, heading: angle_delta(-raw.heading) }
+}
+
+pub fn pedro_wheels(p: DogPower) -> [f64; 4] {
+    [p.forward - p.left - p.turn, p.forward + p.left + p.turn,
+     p.forward + p.left - p.turn, p.forward - p.left + p.turn]
+}
+
+pub fn pedro_normalize(p: DogPower) -> [f64; 4] {
+    let wheels = pedro_wheels(p)
+    let scale: f64 = 1.0
+    for w in wheels { scale = scale.max(w.abs()) }
+    for i in 0..4 { wheels[i] /= scale }
+    wheels
+}
+
+pub fn pedro_scaling(p: DogPower, change: DogPower) -> f64 {
+    let a = pedro_wheels(p)
+    let b = pedro_wheels(change)
+    let scale: f64 = 1.0
+    for i in 0..4 {
+        if b[i].abs() < 1e-9 { continue }
+        let upper = (1.0 - a[i]) / b[i]
+        let lower = (-1.0 - a[i]) / b[i]
+        if upper >= 0.0 { scale = scale.min(upper) }
+        if lower >= 0.0 { scale = scale.min(lower) }
+    }
+    scale
+}
+
+pub fn pedro_velocity(x_radius: f64, y_radius: f64, theta: f64) -> f64 {
+    1.0 / (theta.cos().abs() / x_radius + theta.sin().abs() / y_radius)
+}

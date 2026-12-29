@@ -1,0 +1,51 @@
+// Keep the call opaque to the optimizer and do all text formatting outside the timed region.
+priv fn replay(name: str, count: u64) -> f64 {
+    let n = count.black_box()
+    match name {
+        "control" => control_bench(n)
+        "auto" => auto_bench(n)
+        "mech" => mech_bench(n)
+        "dog" => dog_bench(n)
+        "hive" => hive_bench(n)
+        "solver" => solver_bench(n)
+        _ => std.f64.NAN
+    }
+}
+
+pub fn main() -> u8 fails { std.sys.IoError } {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        if args.len() == 1 && args[0] == "match" {
+            std.sys.Stdio.write_out(match_replay())?
+            return 0
+        }
+        if args.len() != 4 { return 2 }
+        let n = std.num.parse_u64(args[1]) ?? 0
+        let warm = std.num.parse_u64(args[2]) ?? 0
+        let samples = std.num.parse_u64(args[3]) ?? 0
+        if n == 0 || n > 256 || samples == 0 || samples > 100_000 || warm > 100_000 { return 2 }
+        let trace = "trace"
+        let expected = 0.0
+        for i in 0..n {
+            expected = replay(args[0], i + 1)
+            if !expected.is_finite() { return 3 }
+            trace.push(" $expected")
+        }
+        for _ in 0..warm {
+            let v = replay(args[0], n).black_box()
+            if v != expected { return 4 }
+        }
+        let times: Vec<u64> = Vec.with_capacity(samples)
+        for _ in 0..samples {
+            let start = std.sys.Clock.now()
+            let v = replay(args[0], n).black_box()
+            times.push(std.sys.Clock.now() - start)
+            if v != expected { return 4 }
+        }
+        trace.push("\nns")
+        for elapsed in times { trace.push(" $elapsed") }
+        trace.push("\n")
+        std.sys.Stdio.write_out(trace)?
+        0
+    }
+}

@@ -1,0 +1,87 @@
+// A diagnostic consumes the same frame as match vision. Projection runs on each sample,
+// while cell lookup and display updates are limited to the selected telemetry rate.
+pub struct DiagLocalization {
+    pub vision: HiveTeleOp = HiveTeleOp {}
+    pub refresh: DiagRefresh = DiagRefresh {}
+    pub blue: Option<HiveTarget> = .None
+    pub red: Option<HiveTarget> = .None
+    pub pinpoint_ready: bool = false
+    pub velocity: [f64; 3] = [0.0; 3]
+}
+
+pub fn DiagLocalization.update(mut d: DiagLocalization, move frame: HiveFrame, inches: [f64; 3],
+    velocity: [f64; 3], ready: bool, sample_ms: f64, now_ns: i64, tune: HiveTuning) -> bool {
+    d.vision.update(move frame, inches[0], inches[1], inches[2], ready, sample_ms,
+        now_ns.to_f64() / 1_000_000.0, true, tune)
+    if !d.refresh.due(now_ns) { return false }
+    d.pinpoint_ready = ready
+    d.velocity = velocity
+    d.red = .None
+    d.blue = .None
+    if d.vision.frame.packet is .Some(packet) {
+        if packet.red is .Some(a) { d.red = hive_upper_cell(true, a) }
+        if packet.blue is .Some(a) { d.blue = hive_upper_cell(false, a) }
+    }
+    true
+}
+
+// Snapshot rows retain typed values for the host telemetry adapters. They are built
+// from sampled and committed state without any additional hardware reads.
+pub struct DiagDisplay {
+    pub detailed: bool = false
+    pub refresh: DiagRefresh = DiagRefresh { period_ns: DIAG_MATCH_NS }
+    pub plot: HivePlot = HivePlot {}
+    pub strokes: Vec<HiveStroke> = []
+    pub timings: Vec<DiagSample> = []
+    pub pollen: str = ""
+    pub drive_delta: [i64; 3] = [0; 3]
+    pub previous: Option<[i32; 4]> = .None
+    pub rpm: [f64; 2] = [0.0; 2]
+    pub target_rpm: f64 = 0.0
+    pub requested_volts: f64 = 0.0
+    pub feedback_gain: f64 = 0.0
+    pub model: Option<MechModel> = .None
+    pub interval_ms: f64 = 0.0
+    pub frequency_hz: f64 = 0.0
+    pub power: f64 = 0.0
+    pub trim_volts: f64 = 0.0
+    pub manual: bool = false
+    pub feed: MechFeed = .Off
+    pub blocker: MechBlockerStatus = .Off
+}
+
+pub fn DiagDisplay.select(mut display: DiagDisplay, detailed: bool) {
+    display.detailed = detailed
+    display.refresh.period_ns = if detailed { DIAG_DETAILED_NS } else { DIAG_MATCH_NS }
+    display.refresh.reset()
+    display.timings.clear()
+    display.previous = .None
+    display.strokes.clear()
+    display.plot.clear()
+}
+
+pub fn DiagDisplay.publish(mut d: DiagDisplay, now_ns: i64, mut profiler: DiagProfiler,
+    pollen: MechPollen, shooter: MechShooter, encoders: [i32; 4], vision: HiveTeleOp) -> bool {
+    if !d.refresh.due(now_ns) { return false }
+    if profiler.snapshot(now_ns, d.detailed) is .Some(samples) { d.timings = samples }
+    d.pollen = diag_pollen_slots(pollen)
+    if !d.detailed { return true }
+    // Front-left is the flywheel encoder.
+    let previous = d.previous ?? encoders
+    for i in 1..4 { d.drive_delta[i - 1] = encoders[i].to_i64() - previous[i].to_i64() }
+    d.previous = .Some(encoders)
+    d.rpm = [shooter.rpm, shooter.secondary_rpm]
+    d.target_rpm = shooter.target_rpm
+    d.requested_volts = shooter.requested_volts
+    d.feedback_gain = shooter.feedback_gain
+    d.model = shooter.last_model
+    d.interval_ms = shooter.interval_ms
+    d.frequency_hz = shooter.frequency_hz()
+    d.power = shooter.power
+    d.trim_volts = shooter.trim.volts
+    d.manual = shooter.manual
+    d.feed = shooter.feed
+    d.blocker = shooter.blocker_status
+    d.strokes = d.plot.draw(vision.odometry, vision.frame.packet, vision.fusion.field, true)
+    true
+}

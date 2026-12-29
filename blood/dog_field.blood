@@ -1,0 +1,164 @@
+// Rectangle coordinates use one common unit. The tracker and planner use meters.
+@derive(Copy)
+pub struct DogRect { pub x0: f64, pub x1: f64, pub y0: f64, pub y1: f64 }
+
+pub fn dog_dist(a: DogXY, b: DogXY) -> f64 { hypot2(a.x-b.x, a.y-b.y) }
+
+pub fn dog_inside(p: DogXY, polygon: [DogXY]) -> bool {
+    let inside = false
+    for i in 0..polygon.len() {
+        let a = polygon[i]
+        let b = polygon[(i+1) % polygon.len()]
+        if (a.y > p.y) != (b.y > p.y) {
+            if p.x < a.x + (p.y-a.y)*(b.x-a.x)/(b.y-a.y) { inside = !inside }
+        }
+    }
+    inside
+}
+
+priv fn dog_segment_distance(p: DogXY, a: DogXY, b: DogXY, eps: f64) -> f64 {
+    let dx = b.x - a.x
+    let dy = b.y - a.y
+    let sq = dx*dx + dy*dy
+    if sq == 0.0 || sq < eps { return dog_dist(p, a) }
+    let t = (((p.x-a.x)*dx + (p.y-a.y)*dy)/sq).clamp(0.0, 1.0)
+    hypot2(p.x - (a.x + t*dx), p.y - (a.y + t*dy))
+}
+
+pub fn dog_near_polygon(p: DogXY, polygon: [DogXY], margin: f64) -> bool {
+    if dog_inside(p, polygon) { return true }
+    if margin > 0.0 {
+        for i in 0..polygon.len() {
+            if dog_segment_distance(p, polygon[i], polygon[(i+1) % polygon.len()], 0.0) <= margin { return true }
+        }
+    }
+    false
+}
+
+pub fn dog_footprint(r: DogRect, pose: DogPose) -> [DogXY; 4] {
+    let corners: [DogXY; 4] = [
+        DogXY { x: r.x0, y: r.y0 }, DogXY { x: r.x1, y: r.y0 },
+        DogXY { x: r.x1, y: r.y1 }, DogXY { x: r.x0, y: r.y1 }
+    ]
+    let c = cosine(pose.theta)
+    let s = sine(pose.theta)
+    for p in mut corners {
+        p = DogXY { x: pose.x + c*p.x - s*p.y, y: pose.y + s*p.x + c*p.y }
+    }
+    corners
+}
+
+@derive(Copy)
+pub struct DogCircle { pub x: f64, pub y: f64, pub radius: f64 }
+
+pub fn dog_flowers(size: f64, radius: f64) -> Vec<DogCircle> {
+    let mid = size / 2.0
+    [
+        DogCircle { x: mid-0.5942, y: size-0.0647, radius },
+        DogCircle { x: mid+0.5942, y: 0.0647, radius },
+        DogCircle { x: 0.0647, y: mid-0.5942, radius },
+        DogCircle { x: size-0.0647, y: mid+0.5942, radius }
+    ]
+}
+
+pub fn dog_bars(size: f64, unit: f64) -> Vec<DogRect> {
+    let mid = size / 2.0
+    let y0 = mid - 19.475*unit
+    let y1 = mid + 19.475*unit
+    [
+        DogRect { x0: mid-24.73*unit, x1: mid-22.73*unit, y0, y1 },
+        DogRect { x0: mid+22.73*unit, x1: mid+24.73*unit, y0, y1 }
+    ]
+}
+
+priv fn dog_bar_distance(r: DogRect, p: DogXY) -> f64 {
+    hypot2(std.f64.max(0.0, std.f64.max(r.x0-p.x, p.x-r.x1)), std.f64.max(0.0, std.f64.max(r.y0-p.y, p.y-r.y1)))
+}
+
+priv fn dog_bar_path(r: DogRect, a: DogXY, b: DogXY) -> f64 {
+    let lo: f64 = 0.0
+    let hi: f64 = 1.0
+    let axes: [[f64; 4]; 2] = [[a.x, b.x-a.x, r.x0, r.x1], [a.y, b.y-a.y, r.y0, r.y1]]
+    for axis in axes {
+        if abs64(axis[1]) < 1.0e-12 {
+            if axis[0] < axis[2] || axis[0] > axis[3] {
+                lo = 2.0
+                break
+            }
+        } else {
+            let t = (axis[2]-axis[0])/axis[1]
+            let u = (axis[3]-axis[0])/axis[1]
+            lo = std.f64.max(lo, std.f64.min(t,u))
+            hi = std.f64.min(hi, std.f64.max(t,u))
+        }
+    }
+    if lo <= hi { return 0.0 }
+    let best = std.f64.min(dog_bar_distance(r, a), dog_bar_distance(r, b))
+    let xs: [f64; 2] = [r.x0, r.x1]
+    let ys: [f64; 2] = [r.y0, r.y1]
+    for x in xs {
+        for y in ys {
+            best = std.f64.min(best, dog_segment_distance(DogXY { x, y }, a, b, 1.0e-12))
+        }
+    }
+    best
+}
+
+pub fn dog_blocked(bars: [DogRect], a: DogXY, b: DogXY, clearance: f64) -> bool {
+    for bar in bars {
+        let near = dog_bar_path(bar, a, b)
+        // Starting against a bar still permits moving along it or away from it.
+        if near < clearance && near < dog_bar_distance(bar, a) - 0.05*clearance { return true }
+    }
+    false
+}
+
+// Dijkstra over the visible corners, keeping clearance on every segment.
+pub fn dog_detour(bars: [DogRect], a: DogXY, b: DogXY, clearance: f64) -> Vec<DogXY> {
+    if !dog_blocked(bars, a, b, clearance) { return [] }
+    let nodes: Vec<DogXY> = [a, b]
+    let off = 1.15*clearance
+    for bar in bars {
+        let xs: [f64; 2] = [bar.x0-off, bar.x1+off]
+        let ys: [f64; 2] = [bar.y0-off, bar.y1+off]
+        for x in xs {
+            for y in ys {
+                let p = DogXY { x, y }
+                let valid = true
+                for r in bars {
+                    if dog_bar_distance(r,p) < clearance { valid = false }
+                }
+                if valid { nodes.push(p) }
+            }
+        }
+    }
+    let n = nodes.len()
+    let done = Vec.filled(n, false)
+    let cost = Vec.filled(n, std.f64.INFINITY)
+    let prev = Vec.filled(n, n)
+    cost[0] = 0.0
+    loop {
+        let u = n
+        for i in 0..n {
+            if !done[i] && finite(cost[i]) && (u == n || cost[i] < cost[u]) { u = i }
+        }
+        if u == n || u == 1 { break }
+        done[u] = true
+        for v in 0..n {
+            if done[v] || dog_blocked(bars, nodes[u], nodes[v], clearance) { continue }
+            let next = cost[u] + dog_dist(nodes[u], nodes[v])
+            if next < cost[v] {
+                cost[v] = next
+                prev[v] = u
+            }
+        }
+    }
+    let path: Vec<DogXY> = []
+    let i = prev[1]
+    while i > 0 && i < n {
+        path.push(nodes[i])
+        i = prev[i]
+    }
+    path.reverse()
+    path
+}

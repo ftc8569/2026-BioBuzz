@@ -1,0 +1,43 @@
+// Compare every committed motor and blocker command with MatchReplay.kt, including retained values.
+priv fn record_ports(mut trace: str, bus: MechBus) {
+    trace.push("frame")
+    let ports: [u64; 9] = [0, 1, 2, 3, 6, 7, 4, 5, 10]
+    for port in ports {
+        let value = bus.output[port]
+        trace.push(" $value")
+    }
+    trace.push("\n")
+}
+
+pub fn match_replay() -> str {
+    let trace: str = ""
+    for automatic in [true, false] {
+        let m = Match { cfg: MatchConfig { automatic, turret: false } }
+        let bus = MechBus {}
+        m.init_sample(false)
+        m.init_sample(true)
+        m.start(false, mut bus)
+        for i in 0..220 {
+            let g = Pad {
+                ly: if i < 34 || i >= 200 { -0.75 } else { 0.0 },
+                lx: if i >= 5 && i <= 19 { 0.5 } else { 0.0 },
+                rx: if i >= 12 && i <= 18 { -0.25 } else { 0.0 },
+                ls: i == 19 || i == 205,
+                up: i >= 15 && i <= 18,
+                down: i == 35,
+                a: i >= 31 && i <= 33,
+                b: i >= 56 && i <= 60,
+                y: i >= 48 && i <= 185,
+                lb: i >= 190 && i <= 197,
+                rb: i >= 22 && i <= 40,
+                rt: if (i >= 8 && i <= 29) || (i >= 50 && i <= 69) { 0.625 } else { 0.0 },
+                lt: if (i >= 42 && i <= 44) || i == 194 { 0.75 } else { 0.0 }
+            }
+            m.tick(Sensors { now: i.to_i64() * 25_000_000, g1: g }, mut bus)
+            record_ports(mut trace, bus)
+        }
+        m.stop(mut bus)
+        record_ports(mut trace, bus)
+    }
+    trace
+}

@@ -1,0 +1,262 @@
+@derive(Copy)
+pub struct DogSample { pub t: f64, pub pose: DogPose }
+
+pub struct DogPoses {
+    pub capacity: u64 = 500
+    pub extrapolate: f64 = 0.05
+    pub samples: Vec<DogSample> = []
+}
+
+pub fn dog_wrap(angle: f64) -> f64 { atan_two(sine(angle), cosine(angle)) }
+
+pub fn DogPoses.add(mut poses: DogPoses, t: f64, pose: DogPose) {
+    let n = poses.samples.len()
+    if poses.capacity == 0 || (n > 0 && t <= poses.samples[n-1].t) { return }
+    if n >= poses.capacity { poses.samples.drop_front(1) }
+    poses.samples.push(DogSample { t, pose })
+}
+
+pub fn DogPoses.at(poses: DogPoses, t: f64) -> Option<DogPose> {
+    let n = poses.samples.len()
+    if n == 0 || t < poses.samples[0].t || t - poses.samples[n-1].t > poses.extrapolate { return .None }
+    if n == 1 { return .Some(poses.samples[0].pose) }
+    let lo: u64 = 1
+    let hi = n-1
+    while lo < hi {
+        let mid = (lo+hi) / 2
+        if poses.samples[mid].t <= t { lo = mid+1 } else { hi = mid }
+    }
+    let a = poses.samples[lo-1]
+    let b = poses.samples[lo]
+    let u = (t-a.t) / (b.t-a.t)
+    .Some(DogPose {
+        x: a.pose.x + u*(b.pose.x-a.pose.x),
+        y: a.pose.y + u*(b.pose.y-a.pose.y),
+        theta: dog_wrap(a.pose.theta + u*dog_wrap(b.pose.theta-a.pose.theta))
+    })
+}
+
+pub struct DogConfig {
+    pub width: f64 = 3.6576
+    pub height: f64 = 3.6576
+    pub margin: f64 = 0.1
+    pub gate_field: bool = true
+    pub ramps: Vec<Vec<DogXY>> = []
+    pub ramp_margin: f64 = 0.2
+    pub footprint: DogRect = DogRect { x0: -0.2286, x1: 0.2286, y0: -0.2286, y1: 0.2286 }
+    pub ball_radius: f64 = 0.035559999999999994
+    pub pollen: f64 = 0.035559999999999994
+    pub red: f64 = 0.04572
+    pub blue: f64 = 0.04572
+    pub max_range: f64 = 4.0
+    pub pixel_sigma: f64 = 1.5
+    pub per_radius: f64 = 0.04
+    pub size_ratio: f64 = 1.7
+    pub step: f64 = 0.5
+    pub xy_sigma: f64 = 0.005
+    pub theta_sigma: f64 = 0.005235987755982988
+    pub accel: f64 = 3.0
+    pub velocity_var: f64 = 1.0
+    pub chi2: f64 = 9.21
+    pub unseen: u64 = 15
+    pub tentative: u64 = 2
+    pub drop_under: bool = true
+    pub trace_limit: f64 = 1.0
+    pub confirm: u64 = 3
+    pub switch_margin: f64 = 0.2
+}
+
+@derive(Copy)
+pub struct DogVote { pub color: u8, pub count: u64 }
+
+pub struct DogTrack {
+    pub id: u64
+    pub filter: DogFilter
+    pub hits: u64 = 1
+    pub unseen: u64 = 0
+    pub age: u64 = 1
+    pub votes: Vec<DogVote> = []
+}
+
+priv fn dog_vote(mut track: DogTrack, color: u8) {
+    if color == 0 { return }
+    for v in mut track.votes {
+        if v.color == color {
+            v.count += 1
+            return
+        }
+    }
+    track.votes.push(DogVote { color, count: 1 })
+}
+
+// Votes stay in order of first observation, which breaks ties.
+pub fn dog_color(track: DogTrack) -> u8 {
+    let best = DogVote { color: 0, count: 0 }
+    for v in track.votes {
+        if v.count > best.count { best = v }
+    }
+    best.color
+}
+
+@derive(Copy)
+pub struct DogTarget {
+    pub id: u64
+    pub time: f64
+    pub state: [f64; 4]
+    pub distance: f64
+    pub color: u8
+}
+
+pub struct DogTracker {
+    pub poses: DogPoses = DogPoses {}
+    pub tracks: Vec<DogTrack> = []
+    pub next_id: u64 = 1
+    pub target_id: u64 = 0
+}
+
+pub struct DogTick {
+    pub time: f64
+    pub pose: Option<DogPose>
+    pub accepted: Vec<DogProjection> = []
+    // Projection, field, ramp, robot, raised.
+    pub rejected: [u64; 5] = [0; 5]
+    pub matches: u64 = 0
+    pub spawned: u64 = 0
+    pub deleted: u64 = 0
+    pub target: Option<DogTarget> = .None
+}
+
+pub fn dog_target(mut tracker: DogTracker, cfg: DogConfig, time: f64, pose: Option<DogPose>, color: u8) -> Option<DogTarget> {
+    let robot = pose
+    if robot.is_none() { robot = tracker.poses.at(time) }
+    let n = tracker.poses.samples.len()
+    if robot.is_none() && n > 0 { robot = .Some(tracker.poses.samples[n-1].pose) }
+    let .Some(origin) = robot else { return .None }
+    let best: Option<DogTarget> = .None
+    let current: Option<DogTarget> = .None
+    let nearest = std.f64.INFINITY
+    for track in tracker.tracks {
+        if track.hits < cfg.confirm { continue }
+        let actual = dog_color(track)
+        if color != 0 && color != actual { continue }
+        let f = track.filter
+        dog_predict(mut f, time, cfg.accel)
+        let distance = hypot2(f.x[0]-origin.x, f.x[1]-origin.y)
+        let target = DogTarget { id: track.id, time, state: f.x, distance, color: actual }
+        if distance < nearest {
+            nearest = distance
+            best = .Some(target)
+        }
+        if track.id == tracker.target_id { current = .Some(target) }
+    }
+    if current is .Some(selected) {
+        if selected.distance - nearest <= cfg.switch_margin { return current }
+    }
+    tracker.target_id = 0
+    if best is .Some(target) { tracker.target_id = target.id }
+    best
+}
+
+priv fn dog_gate(cfg: DogConfig, p: DogProjection, foot: [DogXY]) -> Option<u64> {
+    let m = cfg.margin
+    if cfg.gate_field && !(p.x >= m && p.x <= cfg.width-m && p.y >= m && p.y <= cfg.height-m) { return .Some(1) }
+    let point = DogXY { x: p.x, y: p.y }
+    for ramp in cfg.ramps {
+        if dog_near_polygon(point, ramp, cfg.ramp_margin) { return .Some(2) }
+    }
+    if dog_inside(point, foot) { return .Some(3) }
+    .None
+}
+
+priv fn dog_observe(mut result: DogTick, cfg: DogConfig, eye: DogProjector, detections: [DogDetection], foot: [DogXY]) {
+    for d in detections {
+        let r = match d.color {
+            'Y' => cfg.pollen
+            'R' => cfg.red
+            'B' => cfg.blue
+            _ => cfg.ball_radius
+        }
+        let sigma = std.f64.max(cfg.pixel_sigma, cfg.per_radius*d.radius)
+        let .Some(p) = dog_project(eye, d, r, sigma, cfg.step, cfg.xy_sigma, cfg.theta_sigma) else {
+            result.rejected[0] += 1
+            continue
+        }
+        if cfg.size_ratio > 0.0 && d.radius > cfg.size_ratio*dog_radius_px(eye.center.lens, r, p) {
+            result.rejected[4] += 1
+            continue
+        }
+        if dog_gate(cfg, p, foot) is .Some(reason) {
+            result.rejected[reason] += 1
+            continue
+        }
+        result.accepted.push(p)
+    }
+}
+
+@derive(Copy)
+priv struct DogMatch { pub cost: f64, pub track: u64, pub det: u64 }
+
+priv fn dog_associate(mut tracker: DogTracker, cfg: DogConfig, mut tick: DogTick) {
+    let pairs: Vec<DogMatch> = []
+    for i in 0..tracker.tracks.len() {
+        for j in 0..tick.accepted.len() {
+            let cost = dog_mahalanobis2(tracker.tracks[i].filter, tick.accepted[j])
+            if cost <= cfg.chi2 { pairs.push(DogMatch { cost, track: i, det: j }) }
+        }
+    }
+    // Stable sort preserves track and detection order at equal distance.
+    pairs.sort_by { a, b =>
+        if a.cost < b.cost { .Less } else if a.cost > b.cost { .Greater } else { .Equal }
+    }
+    let used = Vec.filled(tracker.tracks.len(), false)
+    let matched = Vec.filled(tick.accepted.len(), false)
+    for pair in pairs {
+        let i = pair.track
+        let j = pair.det
+        if used[i] || matched[j] { continue }
+        used[i] = true
+        matched[j] = true
+        let z = tick.accepted[j]
+        dog_correct(mut tracker.tracks[i].filter, z)
+        tracker.tracks[i].hits += 1
+        tracker.tracks[i].unseen = 0
+        dog_vote(mut tracker.tracks[i], z.detection.color)
+        tick.matches += 1
+    }
+    for i in 0..tracker.tracks.len() {
+        tracker.tracks[i].age += 1
+        if !used[i] { tracker.tracks[i].unseen += 1 }
+    }
+    for j in 0..tick.accepted.len() {
+        if matched[j] { continue }
+        let z = tick.accepted[j]
+        let track = DogTrack { id: tracker.next_id, filter: dog_filter(z, tick.time, cfg.velocity_var) }
+        dog_vote(mut track, z.detection.color)
+        tracker.next_id += 1
+        tracker.tracks.push(move track)
+        tick.spawned += 1
+    }
+}
+
+pub fn dog_tick(mut tracker: DogTracker, cfg: DogConfig, lens: DogLens, mount: DogMount,
+                time: f64, pose: Option<DogPose>, detections: [DogDetection]) -> DogTick {
+    let result = DogTick { time, pose }
+    for track in mut tracker.tracks { dog_predict(mut track.filter, time, cfg.accel) }
+    // Frames lacking a usable capture pose cannot age out tracks or refresh the map.
+    if pose is .Some(robot) {
+        let foot = dog_footprint(cfg.footprint, robot)
+        let eye = dog_projector(lens, mount, robot, cfg.max_range)
+        dog_observe(mut result, cfg, eye, detections, foot)
+        dog_associate(mut tracker, cfg, mut result)
+        let old_count = tracker.tracks.len()
+        tracker.tracks.retain { tr =>
+            let limit = if tr.hits >= cfg.confirm { cfg.unseen } else { cfg.tentative }
+            let point = DogXY { x: tr.filter.x[0], y: tr.filter.x[1] }
+            tr.unseen <= limit && tr.filter.p[0] + tr.filter.p[5] <= cfg.trace_limit &&
+                !(cfg.drop_under && dog_inside(point, foot))
+        }
+        result.deleted = old_count - tracker.tracks.len()
+    }
+    result.target = dog_target(mut tracker, cfg, time, pose, 0)
+    result
+}

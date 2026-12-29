@@ -1,0 +1,163 @@
+// Reuse the Python recordings exercised by BallTrackerGoldenTest and TargetingGoldenTest.
+// Run from the Blood package or repository root.
+priv fn dog_recording(name: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let path = "TeamCode/src/test/resources/autodog/${name}_golden.txt"
+    let file = if std.sys.Fs.exists(path)? { path.clone() } else { "../$path" }
+    std.sys.Fs.read_text(file)?.lines()
+}
+
+priv fn dog_char(token: str) -> u8 { if token == "-" { 0 } else { token.byte(0) } }
+
+priv fn dog_num(s: str) -> f64 { std.num.parse_f64(s) ?? std.f64.NAN }
+priv fn dog_id(s: str) -> u64 { std.num.parse_u64(s) ?? std.u64.MAX }
+
+priv fn dog_target_agrees(target: Option<DogTarget>, row: [str], start: u64) -> bool {
+    if row[start] == "none" { return target.is_none() }
+    let .Some(actual) = target else { return false }
+    if actual.id != dog_id(row[start]) || actual.color != dog_char(row[start+5]) { return false }
+    for k in 0..4 {
+        if !(abs64(actual.state[k] - dog_num(row[start+1+k])) < 1.0e-7) { return false }
+    }
+    abs64(actual.distance - dog_num(row[start+6])) < 1.0e-7
+}
+
+test "dog tracker reproduces recorded Python tracks and targets" {
+    let lines = provide { std.sys.Host } { dog_recording("tracker")? }
+    let cfg = DogConfig {}
+    let tracker = DogTracker {}
+    let mount = DogMount {}
+    let i: u64 = 0
+    let ticks: u64 = 0
+    let tracks: u64 = 0
+    let queries: u64 = 0
+    let tick = DogTick { time: 0.0, pose: .None }
+    let index: u64 = 0
+    while i < lines.len() {
+        let row = lines[i].trim().split(" ")
+        i += 1
+        match row[0] {
+            "MOUNT" => {
+                mount = DogMount {
+                    x: dog_num(row[1]), y: dog_num(row[2]), z: dog_num(row[3]),
+                    pitch: dog_num(row[4]), yaw: dog_num(row[5]), roll: dog_num(row[6])
+                }
+            }
+            "RAMP" => {
+                let poly: Vec<DogXY> = []
+                for j in 0..((row.len()-1)/2) {
+                    poly.push(DogXY { x: dog_num(row[2*j+1]), y: dog_num(row[2*j+2]) })
+                }
+                cfg.ramps.push(move poly)
+            }
+            "POSE" => {
+                tracker.poses.add(dog_num(row[1]), DogPose { x: dog_num(row[2]), y: dog_num(row[3]), theta: dog_num(row[4]) })
+            }
+            "TICK" => {
+                let t = dog_num(row[1])
+                let detections: Vec<DogDetection> = []
+                for _ in 0..dog_id(row[2]) {
+                    let d = lines[i].split(" ")
+                    assert d[0] == "DET"
+                    detections.push(DogDetection { u: dog_num(d[1]), v: dog_num(d[2]), color: dog_char(d[3]) })
+                    i += 1
+                }
+                let pose = tracker.poses.at(t)
+                tick = dog_tick(mut tracker, cfg, DogLens {}, mount, t, pose, detections)
+                index = 0
+                ticks += 1
+            }
+            "RES" => {
+                assert tick.accepted.len() == dog_id(row[1])
+                for k in 0..4 { assert tick.rejected[k] == dog_id(row[k+2]) }
+                assert tick.matches == dog_id(row[6]) && tick.spawned == dog_id(row[7])
+                assert tick.deleted == dog_id(row[8]) && tracker.tracks.len() == dog_id(row[9])
+            }
+            "TRK" => {
+                let f = tracker.tracks[index].filter
+                assert tracker.tracks[index].id == dog_id(row[1])
+                for k in 0..4 { assert abs64(f.x[k] - dog_num(row[2+k])) < 1.0e-7 }
+                assert abs64(f.p[0] - dog_num(row[6])) < 1.0e-7
+                assert abs64(f.p[5] - dog_num(row[7])) < 1.0e-7
+                assert tracker.tracks[index].hits == dog_id(row[8])
+                assert tracker.tracks[index].unseen == dog_id(row[9])
+                index += 1
+                tracks += 1
+            }
+            "TTGT" => { assert dog_target_agrees(tick.target, row, 1) }
+            "TGT" => {
+                let target = dog_target(mut tracker, cfg, dog_num(row[1]), .None, 0)
+                assert dog_target_agrees(target, row, 2)
+                if target.is_some() { queries += 1 }
+            }
+            // The recording uses the production lens and tracker defaults.
+            "CFG" | "INTR" | "RADIUS" | "#" | "" => ()
+            _ => { assert false }
+        }
+    }
+    assert ticks > 300 && tracks > 500 && queries > 100
+}
+
+test "dog map reproduces all 720 recorded Python selections" {
+    let lines = provide { std.sys.Host } { dog_recording("targeting")? }
+    let cfg = DogTargeting {}
+    let map = DogMap {}
+    let selector = DogSelector {}
+    let i: u64 = 0
+    let frames: u64 = 0
+    let aims: u64 = 0
+    while i < lines.len() {
+        if lines[i].is_empty() { break }
+        let row = lines[i].split(" ")
+        i += 1
+        assert row[0] == "F"
+        let robot = DogXY { x: dog_num(row[2]), y: dog_num(row[3]) }
+        let co = cosine(dog_num(row[4]))
+        let si = sine(dog_num(row[4]))
+        selector.mode = dog_mode(row[5])
+        assert dog_label(selector.mode) == row[5]
+        let confirmed: Vec<DogBall> = []
+        for _ in 0..dog_id(row[6]) {
+            let k = lines[i].split(" ")
+            i += 1
+            assert k[0] == "K"
+            confirmed.push(DogBall {
+                track: dog_id(k[1]), point: DogXY { x: dog_num(k[2]), y: dog_num(k[3]) },
+                vx: dog_num(k[4]), vy: dog_num(k[5]), color: dog_char(k[6])
+            })
+        }
+        dog_remember(mut map, cfg, dog_num(row[1]), move confirmed, { p =>
+            let f = (p.x-robot.x)*co + (p.y-robot.y)*si
+            let side = -(p.x-robot.x)*si + (p.y-robot.y)*co
+            f > 0.1 && abs64(side) < 1.2*f && hypot2(f,side) < 2.5
+        }, { p => dog_dist(p,robot) < 0.2 })
+        let b = lines[i].trim().split(" ")
+        i += 1
+        assert b[0] == "B" && map.balls.len()+1 == b.len()
+        for j in 0..map.balls.len() {
+            let e = b[j+1].split(":")
+            let actual = map.balls[j]
+            assert actual.id == dog_id(e[0]) && actual.track == dog_id(e[1])
+            assert abs64(actual.point.x-dog_num(e[2])) < 2.0e-6
+            assert abs64(actual.point.y-dog_num(e[3])) < 2.0e-6
+            assert actual.color == dog_char(e[4])
+        }
+        let a = lines[i].split(" ")
+        i += 1
+        assert a[0] == "A"
+        let aim = dog_select(mut selector, cfg, map.balls, robot)
+        if aim is .Some(actual) {
+            assert actual.group == (a[1] == "group")
+            assert abs64(actual.point.x-dog_num(a[2])) < 2.0e-6
+            assert abs64(actual.point.y-dog_num(a[3])) < 2.0e-6
+            assert abs64(actual.distance-dog_num(a[4])) < 2.0e-6
+            assert actual.ball_id == dog_id(a[5]) && actual.members.len() == dog_id(a[6])
+            assert actual.color == dog_char(a[7])
+            let members = a[8].split(",")
+            assert members.len() == actual.members.len()
+            for j in 0..members.len() { assert actual.members[j] == dog_id(members[j]) }
+            aims += 1
+        } else { assert a[1] == "none" }
+        frames += 1
+    }
+    assert frames == 720 && aims > 500
+}

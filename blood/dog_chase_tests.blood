@@ -1,0 +1,56 @@
+test "dog chase counts a pickup, stops on limits, and can search again" {
+    let limits = DogLimits { area: dog_own_half(false,0.30,0.15), max_balls: 1 }
+    let s = DogSession { limits }
+    let c = dog_controller()
+    let pose = DogPose { x: 0.5, y: 0.5 }
+    let near = DogXY { x: 0.8, y: 0.5 }
+    let balls: Vec<DogBall> = [DogBall { id: 1, track: 1, point: near }]
+    let empty: Vec<DogBall> = []
+    dog_start(mut s, 0.0)
+    assert dog_auto(mut s, 0.0, pose, .Some(near), balls, c, 1.0) == .Running
+    assert s.power.forward > 0.0 && s.intake == 1.0
+    assert dog_auto(mut s, 0.1, pose, .None, empty, c, 1.0) == .EnoughBalls
+    assert s.power.forward == 0.0 && s.intake == 0.0 && s.collected == 1
+    dog_start(mut s, 1.0)
+    let p = DogPipeline {}
+    let inches = DogPose { x: 20.0, y: 20.0 }
+    assert dog_auto_frame(mut s, mut p, 1.1, inches, .None, c, 1.0) == .Running
+    assert s.power.turn == limits.search_turn && s.collected == 0
+    assert dog_auto_frame(mut s, mut p, 3.0, inches, .None, c, 1.0) == .NothingToChase
+    assert dog_budget(21.0,8.0,8.0,30.0) == 1.0
+    dog_start(mut s, 0.0)
+    assert dog_auto(mut s, 0.0, pose, .Some(near), balls, c, 1.0) == .Running
+    assert dog_auto(mut s, 1.5, pose, .Some(near), balls, c, 1.0) == .Stalled
+    dog_start(mut s, 0.0)
+    assert dog_auto(mut s, 1.0, DogPose { x: 2.0 }, .None, empty, c, 1.0) == .LeftArea
+    dog_start(mut s, 0.0)
+    assert dog_auto(mut s, 8.0, pose, .None, empty, c, 1.0) == .OutOfTime
+}
+
+test "dog held chase skips old frames after pose loss, preserves a latched push stop" {
+    let tele = DogTeleOp {
+        pipeline: DogPipeline { cfg: DogConfig { confirm: 1 } },
+        push: DogPush { distance: 3.0, seconds: 1.0 }
+    }
+    let d = DogDetection { u: 620.0, v: 370.0, color: 'Y' }
+    let frame = DogFrame { seq: 1, time: 0.0, detections: [d] }
+    let c = dog_controller()
+    dog_teleop_update(mut tele, 0.0, .Some(DogPose {}), .Some(frame.clone()))
+    assert dog_teleop_power(mut tele, c, 0.0).is_some()
+    dog_teleop_update(mut tele, 0.8, .None, .None)
+    assert !tele.saw_frame && !tele.push.pushing
+    dog_teleop_update(mut tele, 1.0, .Some(DogPose {}), .Some(move frame))
+    assert dog_teleop_power(mut tele, c, 1.0).is_none()
+    for i in 0..2 {
+        let now = 1.2 + i.to_f64()*1.1
+        let fresh = DogFrame { seq: i+2, time: now, detections: [d] }
+        dog_teleop_update(mut tele, now, .Some(DogPose {}), .Some(move fresh))
+        assert dog_teleop_power(mut tele,c,now).is_some() == (i == 0)
+    }
+    dog_teleop_update(mut tele, 2.4, .None, .None)
+    assert tele.push.pushing
+    dog_release(mut tele)
+    assert !tele.push.pushing
+    let search = dog_driver(c, DogPose {}, .None, true, true, DogPose {}, 1.0, 0.3)
+    assert search.mode == .Search && search.power.turn == 0.3 && search.intake == 0.0
+}

@@ -1,0 +1,126 @@
+@derive(Copy)
+pub struct MechBeam {
+    pub raw: Option<bool> = .None
+    pub occupied: Option<bool> = .None
+    pub changed_ms: i64 = 0
+}
+
+pub fn MechBeam.update(mut beam: MechBeam, blocked: Option<bool>, now_ms: i64, delay_ms: i64) {
+    if blocked != beam.raw {
+        beam.raw = blocked
+        beam.changed_ms = now_ms
+    }
+    if blocked.is_none() || now_ms - beam.changed_ms >= delay_ms { beam.occupied = blocked }
+}
+
+pub struct MechPollen {
+    pub beams: [MechBeam; 4] = [MechBeam {}; 4]
+    pub fourth_enabled: bool = true
+    pub installed: bool = false
+}
+
+pub fn MechPollen.sample(mut p: MechPollen, levels: [Option<bool>; 4], now_ms: i64) {
+    p.installed = true
+    for i in 0..4 {
+        if i == 3 && !p.fourth_enabled { continue }
+        if levels[i].is_none() && i < 3 { p.installed = false }
+        let blocked: Option<bool> = if levels[i] is .Some(high) { .Some(!high) } else { .None }
+        p.beams[i].update(blocked, now_ms, if i == 3 { 120 } else { 40 })
+    }
+}
+
+pub fn MechPollen.sampled(p: MechPollen) -> bool {
+    for i in 0..3 {
+        if p.beams[i].occupied.is_none() { return false }
+    }
+    true
+}
+
+pub fn MechPollen.occupied(p: MechPollen) -> u64 {
+    let count: u64 = 0
+    for beam in p.beams {
+        if beam.occupied == .Some(true) { count += 1 }
+    }
+    count
+}
+
+pub fn MechPollen.full(p: MechPollen) -> bool {
+    for i in 0..3 {
+        if p.beams[i].occupied != .Some(true) { return false }
+    }
+    !p.fourth_enabled || p.beams[3].occupied != .Some(false)
+}
+
+@derive(Copy)
+pub struct MechCalibration {
+    pub ticks_per_turn: f64
+    pub encoder_sign: i64
+    pub min_degrees: f64
+    pub max_degrees: f64
+}
+
+pub fn MechCalibration.valid(c: MechCalibration) -> bool {
+    mech_positive(c.ticks_per_turn) && (c.encoder_sign == 1 || c.encoder_sign == -1) &&
+        c.min_degrees >= -180.0 && c.min_degrees <= -5.0 &&
+        c.max_degrees >= 5.0 && c.max_degrees <= 180.0
+}
+
+@derive(Copy)
+pub struct MechTurret {
+    pub center_ticks: Option<i32> = .None
+    pub ready: bool = false
+    pub faulted: bool = false
+    pub motion_ms: i64 = 0
+    pub motion_angle: f64 = 0.0
+    pub direction: i64 = 0
+}
+
+pub fn MechTurret.center(mut t: MechTurret, ticks: i32) {
+    t = MechTurret { center_ticks: .Some(ticks) }
+}
+
+pub fn MechTurret.angle(t: MechTurret, ticks: i32, c: MechCalibration) -> Option<f64> {
+    let .Some(center) = t.center_ticks else { return .None }
+    if !c.valid() { return .None }
+    let angle = ((ticks.to_i64() - center.to_i64()) * c.encoder_sign).to_f64() * 360.0 / c.ticks_per_turn
+    if finite(angle) { .Some(angle) } else { .None }
+}
+
+pub fn MechTurret.jog(t: MechTurret, ticks: i32, direction: i64, c: MechCalibration) -> f64 {
+    let .Some(angle) = t.angle(ticks, c) else { return 0.0 }
+    if t.faulted { return 0.0 }
+    if direction < 0 && angle > c.min_degrees { return -0.12 }
+    if direction > 0 && angle < c.max_degrees { return 0.12 }
+    0.0
+}
+
+pub fn MechTurret.track(mut t: MechTurret, ticks: i32, target: Option<f64>, c: MechCalibration, now_ms: i64) -> f64 {
+    t.ready = false
+    let .Some(angle) = t.angle(ticks, c) else { return 0.0 }
+    let .Some(goal) = target else {
+        t.direction = 0
+        return 0.0
+    }
+    if t.faulted || !finite(goal) || goal < c.min_degrees || goal > c.max_degrees ||
+        angle < c.min_degrees || angle > c.max_degrees {
+        t.direction = 0
+        return 0.0
+    }
+
+    let error = goal - angle
+    t.ready = abs64(error) <= 2.0
+    if t.ready {
+        t.direction = 0
+        return 0.0
+    }
+    let sign: i64 = if error > 0.0 { 1 } else { -1 }
+    if sign != t.direction || (angle - t.motion_angle) * sign.to_f64() >= 0.75 {
+        t.direction = sign
+        t.motion_ms = now_ms
+        t.motion_angle = angle
+    } else if now_ms - t.motion_ms >= 400 {
+        t.faulted = true
+        return 0.0
+    }
+    sign.to_f64() * (abs64(error) * 0.015).clamp(0.08, 0.25)
+}

@@ -1,0 +1,188 @@
+// Field coordinates are meters, with +X toward blue, +Y away from the audience, +Z up.
+pub const HIVE_INCH: f64 = 0.0254
+pub fn hive_radians(degrees: f64) -> f64 { degrees * (std.f64.PI / 180.0) }
+pub fn hive_wrap(angle: f64) -> f64 { atan_two(sine(angle), cosine(angle)) }
+
+@derive(Copy)
+pub struct HivePose {
+    pub x: f64 = 0.0
+    pub y: f64 = 0.0
+    pub heading: f64 = 0.0
+}
+
+pub fn HivePose.valid(p: HivePose) -> bool { finite(p.x) && finite(p.y) && finite(p.heading) }
+pub fn HivePose.transform(p: HivePose) -> HiveTransform {
+    HiveTransform { p: hive_xyz(p.x, p.y, 0.0), r: HiveMatrix.z(p.heading) }
+}
+
+@derive(Copy)
+pub struct HiveVec {
+    pub x: f64
+    pub y: f64
+    pub z: f64
+}
+
+pub fn hive_xyz(x: f64, y: f64, z: f64) -> HiveVec { HiveVec { x, y, z } }
+pub fn HiveVec.valid(a: HiveVec) -> bool { finite(a.x) && finite(a.y) && finite(a.z) }
+pub fn HiveVec.add(a: HiveVec, b: HiveVec) -> HiveVec { hive_xyz(a.x + b.x, a.y + b.y, a.z + b.z) }
+pub fn HiveVec.sub(a: HiveVec, b: HiveVec) -> HiveVec { hive_xyz(a.x - b.x, a.y - b.y, a.z - b.z) }
+pub fn HiveVec.scale(a: HiveVec, k: f64) -> HiveVec { hive_xyz(a.x * k, a.y * k, a.z * k) }
+pub fn HiveVec.dot(a: HiveVec, b: HiveVec) -> f64 { a.x * b.x + a.y * b.y + a.z * b.z }
+pub fn HiveVec.norm(a: HiveVec) -> f64 { root(a.dot(a)) }
+
+@derive(Copy)
+pub struct HiveMatrix {
+    pub m: [f64; 9]
+}
+
+pub fn HiveMatrix.x(a: f64) -> HiveMatrix {
+    let c = cosine(a)
+    let s = sine(a)
+    HiveMatrix { m: [1.0, 0.0, 0.0, 0.0, c, -s, 0.0, s, c] }
+}
+
+pub fn HiveMatrix.y(a: f64) -> HiveMatrix {
+    let c = cosine(a)
+    let s = sine(a)
+    HiveMatrix { m: [c, 0.0, s, 0.0, 1.0, 0.0, -s, 0.0, c] }
+}
+
+pub fn HiveMatrix.z(a: f64) -> HiveMatrix {
+    let c = cosine(a)
+    let s = sine(a)
+    HiveMatrix { m: [c, -s, 0.0, s, c, 0.0, 0.0, 0.0, 1.0] }
+}
+
+pub fn HiveMatrix.apply(a: HiveMatrix, v: HiveVec) -> HiveVec {
+    let m = a.m
+    hive_xyz(m[0] * v.x + m[1] * v.y + m[2] * v.z,
+        m[3] * v.x + m[4] * v.y + m[5] * v.z,
+        m[6] * v.x + m[7] * v.y + m[8] * v.z)
+}
+
+pub fn HiveMatrix.mul(a: HiveMatrix, b: HiveMatrix) -> HiveMatrix {
+    let m: [f64; 9] = [0.0; 9]
+    for i in 0..m.len() {
+        let row = i / 3 * 3
+        let col = i % 3
+        m[i] = a.m[row] * b.m[col] + a.m[row + 1] * b.m[col + 3] + a.m[row + 2] * b.m[col + 6]
+    }
+    HiveMatrix { m }
+}
+
+pub fn HiveMatrix.transpose(a: HiveMatrix) -> HiveMatrix {
+    let m = a.m
+    HiveMatrix { m: [m[0], m[3], m[6], m[1], m[4], m[7], m[2], m[5], m[8]] }
+}
+
+pub fn HiveMatrix.yaw(a: HiveMatrix) -> f64 { atan_two(a.m[3], a.m[0]) }
+
+/// SO(3) logarithm. Near a half turn, the skew-symmetric part alone cannot identify the axis.
+pub fn HiveMatrix.log(r: HiveMatrix) -> HiveVec {
+    let m = r.m
+    let c = ((m[0] + m[4] + m[8] - 1.0) / 2.0).clamp(-1.0, 1.0)
+    let skew = hive_xyz(m[7] - m[5], m[2] - m[6], m[3] - m[1]).scale(0.5)
+    let s = skew.norm()
+    let angle = atan_two(s, c)
+    if c < -0.9999 {
+        let i: u64 = if m[0] >= m[4] && m[0] >= m[8] { 0 } else if m[4] >= m[8] { 4 } else { 8 }
+        let a = root(((m[i] + 1.0) / 2.0).max(0.0))
+        if a < 1e-10 { return hive_xyz(std.f64.PI, 0.0, 0.0) }
+        let d = 4.0 * a
+        let axis = match i {
+            0 => hive_xyz(a, (m[1] + m[3]) / d, (m[2] + m[6]) / d),
+            4 => hive_xyz((m[1] + m[3]) / d, a, (m[5] + m[7]) / d),
+            _ => hive_xyz((m[2] + m[6]) / d, (m[5] + m[7]) / d, a)
+        }
+        return axis.scale(angle / axis.norm())
+    }
+    if s < 1e-10 { skew } else { skew.scale(angle / s) }
+}
+
+@derive(Copy)
+pub struct HiveTransform {
+    pub p: HiveVec
+    pub r: HiveMatrix
+}
+
+pub fn HiveTransform.compose(a: HiveTransform, b: HiveTransform) -> HiveTransform {
+    HiveTransform { p: a.p.add(a.r.apply(b.p)), r: a.r.mul(b.r) }
+}
+
+pub fn HiveTransform.inverse(a: HiveTransform) -> HiveTransform {
+    let r = a.r.transpose()
+    HiveTransform { p: r.apply(a.p.scale(-1.0)), r }
+}
+
+@derive(Copy)
+pub struct HiveMount {
+    pub configured: bool = false
+    pub forward: f64 = 0.0
+    pub left: f64 = 0.0
+    pub height: f64 = 12.0
+    pub yaw: f64 = 0.0
+    pub pitch: f64 = 50.0
+    pub roll: f64 = 180.0
+}
+
+pub fn HiveMount.transform(m: HiveMount) -> HiveTransform {
+    let level = HiveMatrix { m: [0.0, 0.0, 1.0, -1.0, 0.0, 0.0, 0.0, -1.0, 0.0] }
+    let r = HiveMatrix.z(hive_radians(m.yaw)).mul(HiveMatrix.y(-hive_radians(m.pitch)))
+    HiveTransform {
+        p: hive_xyz(m.forward, m.left, m.height).scale(HIVE_INCH),
+        r: r.mul(level).mul(HiveMatrix.z(hive_radians(m.roll)))
+    }
+}
+
+pub fn hive_red(id: i32) -> bool { id >= 30 && id <= 37 }
+pub fn hive_blue(id: i32) -> bool { id >= 38 && id <= 45 }
+
+// Sticker corners and rotations from the 2026-27 STEP model, converted from Y-up CAD axes.
+priv fn hive_nominal(cluster: u64, inches: f64) -> HiveTransform {
+    let t = root(3.0) / 2.0
+    let (origin, rotation) = match cluster {
+        0 => (hive_xyz(-0.53954, 0.8737950292, -0.3444707674),
+            HiveMatrix { m: [1.0, 0.0, 0.0, 0.0, 0.5, -t, 0.0, t, 0.5] }),
+        1 => (hive_xyz(-0.10774, 1.29338, 0.38227),
+            HiveMatrix { m: [-1.0, 0.0, 0.0, 0.0, -0.5, -t, 0.0, -t, 0.5] }),
+        2 => (hive_xyz(0.5399623190, 0.8737950292, 0.3444707674),
+            HiveMatrix { m: [-1.0, 0.0, 0.0, 0.0, 0.5, -t, 0.0, -t, -0.5] }),
+        _ => (hive_xyz(0.10816, 1.29338, -0.38227),
+            HiveMatrix { m: [1.0, 0.0, 0.0, 0.0, -0.5, -t, 0.0, t, -0.5] })
+    }
+    let field = HiveMatrix { m: [1.0, 0.0, 0.0, 0.0, 0.0, -1.0, 0.0, 1.0, 0.0] }
+    let axes = HiveMatrix { m: [-1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, -1.0] }
+    let sticker = hive_xyz(inches * HIVE_INCH, 2.75 * HIVE_INCH, 0.0)
+    HiveTransform { p: field.apply(origin.add(rotation.apply(sticker))), r: field.mul(rotation).mul(axes) }
+}
+
+pub fn HiveTransform.tipped(nominal: HiveTransform, angle: f64) -> HiveTransform {
+    let pivot = hive_xyz(0.0, 0.0, 43.95 * HIVE_INCH)
+    let r = HiveMatrix.x(angle)
+    HiveTransform { p: pivot.add(r.apply(nominal.p.sub(pivot))), r: r.mul(nominal.r) }
+}
+
+pub fn hive_tag(id: i32) -> Option<HiveTransform> {
+    if !hive_red(id) && !hive_blue(id) { return .None }
+    let positions: [f64; 4] = [15.0, 11.25, 5.75, 2.0]
+    let n = (id - 30).to_u64()
+    .Some(hive_nominal(n / 4, positions[n % 4]))
+}
+
+/// Audience and opposite cell centers, in that order.
+pub fn hive_cells(red: bool, angle: f64) -> (HiveVec, HiveVec) {
+    let first: u64 = if red { 1 } else { 2 }
+    let second: u64 = if red { 0 } else { 3 }
+    (hive_nominal(first, 8.5).tipped(angle).p, hive_nominal(second, 8.5).tipped(angle).p)
+}
+
+@derive(Copy, Eq)
+pub enum HiveTip { AudienceDown, OppositeDown, Transition, Unknown }
+
+pub fn hive_tip(red: bool, angle: Option<f64>) -> HiveTip {
+    let .Some(a) = angle else { return .Unknown }
+    if !finite(a) { return .Unknown }
+    let (front, back) = hive_cells(red, a)
+    if abs64(front.z - back.z) < 0.03 { .Transition }
+    else if front.z < back.z { .AudienceDown } else { .OppositeDown }
+}

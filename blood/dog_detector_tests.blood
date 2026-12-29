@@ -1,0 +1,32 @@
+test "dog detector handles color wrap, highlights, partly visible circles and stacked detections" {
+    let v = DogVision {}
+    assert dog_hsv(v,'R',177,200,90) && dog_hsv(v,'Y',22,195,95) && !dog_hsv(v,'Y',22,175,95)
+    let pixels: Vec<u8> = [1,2,100, 1,2,200, 1,2,255]
+    let mask: Vec<u8> = [255,255,0]
+    assert dog_peak(pixels,mask) == 190.0
+    let points: Vec<DogXY> = [DogXY { x: 0.0, y: 19.0 }]
+    for i in 0..16 {
+        let a = (i.to_f64()-8.0)*0.12
+        points.push(DogXY { x: 10.0*cosine(a), y: 30.0+10.0*sine(a) })
+    }
+    let .Some(c) = dog_cut(points, 100.0, 80.0, 8.0) else {
+        assert false
+        return
+    }
+    assert abs64(c.radius-10.0) < 1.0e-8
+    assert dog_visible_area(c, 100, 80) > 140.0
+    let out = DogBlobs {}
+    for i in 0..2 {
+        let y = 40.0+20.0*i.to_f64()
+        let contour = DogContour {
+            area: 300.0, peak: 220.0, enclosing: DogCircle { x: 50.0, y, radius: 10.0 },
+            box: DogStack { x: 40.0, y: y-10.0, width: 20.0, height: 20.0, color: 'Y' }
+        }
+        dog_collect(mut out,v,contour,100,80,mask)
+    }
+    dog_mark(mut out)
+    let f = dog_frame(out,1,100,80,false,true,1100000000,1000000000,1110000000,0.01)
+    assert f.detections.is_empty() && f.stamped && abs64(f.time-0.99) < 1.0e-9
+    let all = dog_frame(out,2,100,80,true,false,2000000000,1000000000,2010000000,0.0)
+    assert !all.stamped && all.detections.len() == 2 && all.detections[1].v == 19.0
+}

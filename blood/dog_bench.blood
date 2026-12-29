@@ -1,0 +1,36 @@
+// Mirror DogBench.kt, including the frame that predates our first pose.
+pub fn dog_bench(count: u64) -> f64 {
+    let pipeline = DogPipeline {
+        mount: DogMount { z: 0.28, pitch: 0.4886921905584123 },
+        targeting: dog_targeting(144.0 * DOG_INCH),
+        selector: DogSelector { mode: .Group }
+    }
+    let controller = DogController {}
+    let sum: f64 = 0.0
+    for i in 0..count {
+        let now = i.to_f64()/30.0
+        let robot = DogPose { x: 0.38 + i.to_f64()*0.002, y: 0.79, theta: i.to_f64()*0.0005 }
+        let drift = ((i%11).to_f64() - 5.0)*0.35
+        let ds: Vec<DogDetection> = Vec.with_capacity(5)
+        ds.push(DogDetection { u: 610.0+drift, v: 336.0+0.3*i.to_f64(), color: 'Y', radius: 14.0 })
+        ds.push(DogDetection { u: 688.0-drift, v: 343.0+0.3*i.to_f64(), color: 'Y', radius: 15.0 })
+        if i%64 < 44 { ds.push(DogDetection { u: 876.0+drift, v: 389.0, color: 'R', radius: 29.0 }) }
+        ds.push(DogDetection { u: 403.0+drift, v: 354.0, color: 'B', radius: 22.0 })
+        ds.push(DogDetection { u: 680.0, v: 22.0, color: 'Y', radius: 8.0 })
+        let frame = DogFrame { seq: i+1, time: now-0.012, latency: 0.012, process_ms: 6.0, detections: move ds }
+        dog_cycle(mut pipeline.selector, i%32 == 16, true)
+        dog_update(mut pipeline, now, robot, .Some(move frame))
+        let .Some(tick) = pipeline.last else { return std.f64.NAN }
+        let rejected: u64 = 0
+        for n in tick.rejected { rejected += n }
+        sum += tick.matches.to_f64() + 3.0*tick.spawned.to_f64() + 5.0*tick.deleted.to_f64() + rejected.to_f64()
+        let distance = 0.0
+        if tick.target is .Some(target) { distance = target.distance }
+        sum += pipeline.map.balls.len().to_f64() + distance
+        if pipeline.aim is .Some(aim) {
+            let power = dog_chase(controller, robot, aim.point)
+            sum += (aim.ball_id + aim.members.len()).to_f64() + aim.distance + power.forward + 2.0*power.left + 3.0*power.turn
+        }
+    }
+    sum
+}

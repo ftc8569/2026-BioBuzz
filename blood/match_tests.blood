@@ -1,0 +1,94 @@
+test "chase yields to manual input then stops immediately on pose loss" {
+    let m = Match { cfg: MatchConfig { camera: true } }
+    let bus = MechBus {}
+    m.init_sample(false)
+    m.init_sample(true)
+    m.start(false, mut bus)
+    let s = Sensors { now: 0, g2: Pad { a: true }, chase: .Some(DogPower { forward: 0.5 }) }
+    m.tick(s, mut bus)
+    assert bus.output[4] == 1.0 && bus.output[10] == 0.78
+    s.now += 20_000_000
+    m.tick(s, mut bus)
+    assert bus.output[0] == 0.45 && bus.output[4] == 1.0
+    s.g1.ly = 1.0
+    s.now += 20_000_000
+    m.tick(s, mut bus)
+    assert bus.output[0] == -0.9 && bus.output[4] == 0.0
+    s.g1.ly = 0.0
+    s.pinpoint = false
+    s.now += 20_000_000
+    m.tick(s, mut bus)
+    assert bus.output[0] == 0.0 && bus.output[4] == 0.0
+    s.pinpoint = true
+    s.beams = [.Some(false); 4]
+    for _ in 0..4 {
+        s.now += 20_000_000
+        m.tick(s, mut bus)
+    }
+    assert m.pollen.full() && bus.output[0] == 0.0 && bus.output[4] == 0.0
+}
+
+test "pulse requires another close after a delayed roller commit" {
+    let p = Pulse {}
+    assert !p.update(true, true, true, 0.05, 0)
+    assert p.update(true, true, true, 0.05, 100)
+    assert p.update(true, true, false, 0.05, 450)
+    p.committed(1.0, 450)
+    assert p.update(true, false, false, 0.05, 499)
+    assert !p.update(true, true, false, 0.05, 500)
+    assert !p.update(true, true, false, 0.05, 620)
+    assert !p.update(true, true, true, 0.05, 650)
+    assert p.update(true, true, true, 0.05, 750)
+}
+
+test "unconfirmed INIT suppresses servo, failure forces stops on all other ports" {
+    let m = Match {}
+    let bus = MechBus {}
+    m.init_sample(true)
+    m.start(false, mut bus)
+    let s = Sensors { now: 0, g1: Pad { ly: -1.0, rt: 0.8 } }
+    m.tick(s, mut bus)
+    assert bus.attempts[10] == 0 && bus.output[5] == 1.0
+    bus.offline[0] = true
+    s.g1.ly = 0.0
+    m.tick(s, mut bus)
+    assert !m.running && bus.first_failure == .Some(0)
+    for i in 1..10 { assert bus.output[i] == 0.0 }
+}
+
+test "chassis mode remembers manual turn takeover until shot release" {
+    let m = Match { cfg: MatchConfig { automatic: false } }
+    let bus = MechBus {}
+    m.start(false, mut bus)
+    let s = Sensors { now: 0, g1: Pad { right: true, rb: true } }
+    m.tick(s, mut bus)
+    assert m.driver.aim.enabled
+    s.g1.rx = 0.6
+    m.tick(s, mut bus)
+    s.g1.rx = 0.0
+    m.tick(s, mut bus)
+    assert m.driver.hold.is_none()
+    s.g1.rb = false
+    m.tick(s, mut bus)
+    s.g1.rb = true
+    m.tick(s, mut bus)
+    assert m.driver.hold.is_some()
+}
+
+test "idle odometry skips a frame, shot resamples and missing camera never authorizes feed" {
+    let op = TeleOp {}
+    let bus = MechBus {}
+    op.controls.init_sample(false)
+    op.controls.init_sample(true)
+    op.start(false, 0, mut bus)
+    let input = Sensors { now: 0 }
+    op.step(input, HiveFrame {}, .None, [0; 4], mut bus)
+    assert op.controls.read_pose && op.controls.telemetry
+    input.now = 1_000_000
+    op.step(input, HiveFrame {}, .None, [0; 4], mut bus)
+    assert !op.controls.read_pose && !op.controls.telemetry
+    input.g1.rb = true
+    input.now += 1_000_000
+    op.step(input, HiveFrame {}, .None, [0; 4], mut bus)
+    assert op.controls.read_pose && !op.controls.automatic.pulse.feeding
+}

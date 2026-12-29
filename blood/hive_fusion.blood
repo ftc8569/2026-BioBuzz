@@ -1,0 +1,169 @@
+@derive(Copy)
+pub struct HiveTimedPose {
+    pub pose: HivePose
+    pub capture: f64
+    pub id: f64
+    pub uncertainty: f64 = 0.0
+    pub received: Option<f64> = .None
+}
+
+pub fn HiveTimedPose.same(v: HiveTimedPose, p: HiveTimedPose) -> bool {
+    v.id == p.id && v.capture == p.capture && v.uncertainty == p.uncertainty &&
+        v.pose.x == p.pose.x && v.pose.y == p.pose.y && v.pose.heading == p.pose.heading &&
+        v.received == p.received
+}
+
+@derive(Copy)
+priv struct HiveSample {
+    priv time: f64
+    priv pose: HivePose
+}
+
+/// Ring of odometry samples plus the rigid alignment from odometry coordinates to the field.
+pub struct HiveFusion {
+    priv samples: Vec<HiveSample> = Vec.with_capacity(1024)
+    priv oldest: u64 = 0
+    priv count: u64 = 0
+    priv cached: Option<HiveSample> = .None
+    priv offset: HivePose = HivePose {}
+    priv c: f64 = 1.0
+    priv s: f64 = 0.0
+    priv previous: Option<HiveTimedPose> = .None
+    priv accepted: bool = false
+    pub field: HivePose = HivePose {}
+    pub aim: Option<HivePose> = .None
+    pub rejection: str = ""
+}
+
+pub fn HiveFusion.reset(mut f: HiveFusion) {
+    // Keep the last good field pose on the display during odometry outages.
+    f.samples.clear()
+    f.oldest = 0
+    f.count = 0
+    f.cached = .None
+    f.offset = HivePose {}
+    f.c = 1.0
+    f.s = 0.0
+    f.previous = .None
+    f.accepted = false
+    f.aim = .None
+    f.rejection = ""
+}
+
+priv fn HiveFusion.index(f: HiveFusion, i: u64) -> u64 { (f.oldest + i) % 1024 }
+
+priv fn HiveFusion.record(mut f: HiveFusion, time: f64, pose: HivePose) {
+    if f.count > 0 && time < f.samples[f.index(f.count - 1)].time { f.reset() }
+    while f.count == 1024 || (f.count > 0 && f.samples[f.oldest].time < time - 2000.0) {
+        f.oldest = f.index(1)
+        f.count -= 1
+        if f.cached is .Some(c) && (f.count == 0 || f.samples[f.oldest].time >= c.time) { f.cached = .None }
+    }
+    let slot = f.index(f.count)
+    let sample = HiveSample { time, pose }
+    if slot == f.samples.len() { f.samples.push(sample) } else { f.samples[slot] = sample }
+    f.count += 1
+}
+
+priv fn HiveFusion.at(mut f: HiveFusion, time: f64) -> Option<HivePose> {
+    if !finite(time) || f.count == 0 || time < f.samples[f.oldest].time ||
+        time > f.samples[f.index(f.count - 1)].time { return .None }
+    if f.cached is .Some(c) && c.time == time { return .Some(c.pose) }
+    // Lower bound retains the first of equal timestamps, including after ring wrap.
+    let lo: u64 = 0
+    let hi = f.count - 1
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if f.samples[f.index(mid)].time < time { lo = mid + 1 } else { hi = mid }
+    }
+    let a = f.samples[f.index(if lo == 0 { 0 } else { lo - 1 })]
+    let b = f.samples[f.index(lo)]
+    let t = if lo == 0 { 0.0 } else { (time - a.time) / (b.time - a.time) }
+    let pose = HivePose {
+        x: a.pose.x + t * (b.pose.x - a.pose.x),
+        y: a.pose.y + t * (b.pose.y - a.pose.y),
+        heading: hive_wrap(a.pose.heading + t * hive_wrap(b.pose.heading - a.pose.heading))
+    }
+    f.cached = .Some(HiveSample { time, pose })
+    .Some(pose)
+}
+
+priv fn HiveFusion.aligned(f: HiveFusion, p: HivePose) -> HivePose {
+    HivePose {
+        x: f.c * p.x - f.s * p.y + f.offset.x,
+        y: f.s * p.x + f.c * p.y + f.offset.y,
+        heading: hive_wrap(p.heading + f.offset.heading)
+    }
+}
+
+priv fn hive_project(current: HivePose, vision: HivePose, capture: HivePose) -> HivePose {
+    let c = cosine(vision.heading - capture.heading)
+    let s = sine(vision.heading - capture.heading)
+    let x = current.x - capture.x
+    let y = current.y - capture.y
+    HivePose {
+        x: vision.x + c * x - s * y,
+        y: vision.y + s * x + c * y,
+        heading: hive_wrap(vision.heading + current.heading - capture.heading)
+    }
+}
+
+priv fn HiveFusion.correct(mut f: HiveFusion, p: HivePose, v: HiveTimedPose, tune: HiveTuning) {
+    f.previous = .Some(v)
+    let predicted = f.aligned(p)
+    let dx = v.pose.x - predicted.x
+    let dy = v.pose.y - predicted.y
+    let dh = hive_wrap(v.pose.heading - predicted.heading)
+    f.accepted = hypot2(dx, dy) <= tune.max_distance && abs64(dh) <= hive_radians(tune.max_heading_degrees)
+    if !f.accepted { return }
+    let gain = tune.gain.clamp(0.0, 1.0)
+    // Rotate about the capture position rather than the field origin.
+    let heading = hive_wrap(f.offset.heading + gain * dh)
+    f.c = cosine(heading)
+    f.s = sine(heading)
+    f.offset = HivePose {
+        x: predicted.x + gain * dx - (f.c * p.x - f.s * p.y),
+        y: predicted.y + gain * dy - (f.s * p.x + f.c * p.y), heading
+    }
+}
+
+priv fn HiveFusion.observe(mut f: HiveFusion, odometry: HivePose, v: HiveTimedPose, tune: HiveTuning,
+    project: bool, now: f64) -> str {
+    let age = now - v.capture
+    let received = v.received ?? now
+    if !finite(age) || !finite(received) || !v.pose.valid() || !finite(v.id) || !finite(tune.gain) ||
+        !finite(v.uncertainty) || v.uncertainty < 0.0 || !(v.uncertainty <= tune.max_uncertainty) {
+        return "Invalid capture or clock estimate"
+    }
+    if age > 250.0 { return "Stale capture" }
+    if v.capture - received > v.uncertainty { return "Capture is in the future" }
+    let repeat_frame = false
+    if f.previous is .Some(prev) {
+        repeat_frame = v.same(prev)
+        if v.capture < prev.capture || (v.id == prev.id && !repeat_frame) { return "Out-of-order capture" }
+    }
+    if !repeat_frame || project {
+        let .Some(history) = f.at(v.capture) else { return "Waiting for odometry at capture" }
+        if !repeat_frame { f.correct(history, v, tune) }
+        if project && f.accepted { f.aim = .Some(hive_project(odometry, v.pose, history)) }
+    }
+    if f.accepted { "" } else { "Camera pose disagrees with odometry" }
+}
+
+pub fn HiveFusion.update(mut f: HiveFusion, sample_time: f64, odometry: Option<HivePose>, vision: Option<HiveTimedPose>,
+    tune: HiveTuning, project: bool, now: f64) -> HivePose {
+    f.aim = .None
+    f.rejection = ""
+    if odometry is .Some(pose) && pose.valid() && finite(sample_time) {
+        f.record(sample_time, pose)
+        if vision is .Some(v) {
+            let reason = f.observe(pose, v, tune, project, now)
+            f.rejection = reason
+        }
+        f.field = f.aligned(pose)
+    } else {
+        if f.count > 0 { f.reset() }
+        f.rejection = "Odometry unavailable"
+    }
+    f.field
+}

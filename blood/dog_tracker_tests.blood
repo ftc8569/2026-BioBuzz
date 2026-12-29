@@ -1,0 +1,36 @@
+test "dog pose interpolation along the short arc, expiry and bounded history" {
+    let poses = DogPoses { capacity: 2 }
+    poses.add(0.0, DogPose { theta: 3.1 })
+    poses.add(0.2, DogPose { x: 2.0, theta: -3.1 })
+    poses.add(0.1, DogPose {})
+    let .Some(mid) = poses.at(0.1) else {
+        assert false
+        return
+    }
+    assert mid.x == 1.0 && abs64(mid.theta) > 3.14
+    assert poses.at(0.24).is_some() && poses.at(0.26).is_none()
+    poses.add(0.4, DogPose {})
+    assert poses.at(0.1).is_none()
+}
+
+test "dog tracker confirms, coasts without pose, rejects large blobs, drops stale track" {
+    let tracker = DogTracker {}
+    let cfg = DogConfig { unseen: 1 }
+    let pose = DogPose { x: 0.6, y: 0.6 }
+    let d = DogDetection { u: 610.0, v: 336.0, color: 'Y' }
+    let ds: Vec<DogDetection> = [d, DogDetection { radius: 1000.0, ..d }]
+    let lens = DogLens {}
+    let m = DogMount { pitch: 0.4886921905584123, z: 0.28 }
+    for i in 0..3 {
+        let tick = dog_tick(mut tracker, cfg, lens, m, i.to_f64()*0.03, .Some(pose), ds)
+        assert tick.accepted.len() == 1 && tick.rejected[4] == 1
+        assert tick.target.is_some() == (i == 2)
+    }
+    let coast = dog_tick(mut tracker, cfg, lens, m, 0.09, .None, ds)
+    assert coast.target.is_none() && tracker.tracks[0].unseen == 0
+    let empty: Vec<DogDetection> = []
+    let loss = dog_tick(mut tracker, cfg, lens, m, 0.12, .Some(pose), empty)
+    assert loss.deleted == 0
+    let stale = dog_tick(mut tracker, cfg, lens, m, 0.15, .Some(pose), empty)
+    assert stale.deleted == 1 && stale.target.is_none()
+}

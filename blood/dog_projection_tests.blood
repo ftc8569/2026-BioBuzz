@@ -1,0 +1,21 @@
+test "dog camera roundtrip, noise and horizon" {
+    let lens = DogLens {}
+    let mount = DogMount { pitch: 0.4886921905584123, z: 0.28, yaw: 0.05, y: 0.02 }
+    let p = dog_projector(lens, mount, DogPose { x: 1.0, y: 2.0, theta: 0.7 }, 4.0)
+    let r = 1.8 * DOG_INCH
+    let .Some(px) = dog_pixel(p.center, DogXY { x: 1.8, y: 2.6 }, r) else {
+        assert false
+        return
+    }
+    let det = DogDetection { u: px.x, v: px.y }
+    let .Some(back) = dog_project(p, det, r, 1.5, 0.5, 0.005, 0.004) else {
+        assert false
+        return
+    }
+    assert abs64(back.x - 1.8) < 0.002
+    assert abs64(back.y - 2.6) < 0.002
+    assert back.cov[0] > 0.000025 && back.cov[3] > 0.000025 && back.cov[1] == back.cov[2]
+    assert dog_project(p, DogDetection { u: 640.0, v: 5.0 }, r, 1.5, 0.5, 0.0, 0.0).is_none()
+    assert dog_radius_px(lens, r, back) > 0.0
+    assert lens.scaled(640, 360).cx == lens.cx * 0.5
+}
