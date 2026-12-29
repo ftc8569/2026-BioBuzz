@@ -37,7 +37,8 @@ object AutoDogTuning {
      * so that the picture does not change with what is in view (see CameraLock). Point the robot
      * at the FIELD in init. A value of 0 below keeps what the camera chose; set one to force it.
      */
-    @JvmField var camLock = true
+    // TEMPORARY, off for a test: with the lock on (15.6 ms, gain 0) the picture on the robot was almost black.
+    @JvmField var camLock = false
     @JvmField var camSettleS = 1.5
     @JvmField var camExposureMs = 0.0
     @JvmField var camGain = 0
