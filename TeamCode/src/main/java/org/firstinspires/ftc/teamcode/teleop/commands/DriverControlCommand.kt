@@ -81,9 +81,9 @@ internal class DriverControlCommand(
         if (!chasing) autoDog?.released()
     }
 
-    fun samplePose(pose: Pose, odometryReady: Boolean) {
+    fun samplePose(pose: Pose, odometryReady: Boolean, poseSeconds: Double? = null) {
         poseValid = odometryReady && pose.x().isFinite() && pose.y().isFinite() && pose.heading().isFinite()
-        autoDog?.update(pose.takeIf { poseValid })
+        autoDog?.update(pose.takeIf { poseValid }, poseSeconds)
     }
 
     val chaseStatus: String

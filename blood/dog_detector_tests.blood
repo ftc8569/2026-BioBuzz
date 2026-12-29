@@ -28,5 +28,6 @@ test "dog detector handles color wrap, highlights, partly visible circles and st
     let f = dog_frame(out,1,100,80,false,true,1100000000,1000000000,1110000000,0.01)
     assert f.detections.is_empty() && f.stamped && abs64(f.time-0.99) < 1.0e-9
     let all = dog_frame(out,2,100,80,true,false,2000000000,1000000000,2010000000,0.0)
+    assert !dog_fresh(2.0, all.time, 0.25)
     assert !all.stamped && all.detections.len() == 2 && all.detections[1].v == 19.0
 }

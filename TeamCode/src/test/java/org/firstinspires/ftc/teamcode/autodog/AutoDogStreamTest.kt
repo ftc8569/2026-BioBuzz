@@ -20,6 +20,17 @@ class AutoDogStreamTest {
         fun loadOpenCv() = nu.pattern.OpenCV.loadLocally()
     }
 
+    @Test fun `shutdown releases a blocked stream even when the client never reads`() {
+        val writing = java.util.concurrent.CountDownLatch(1)
+        AutoDogStream(0) { writing.countDown(); "x".repeat(8 shl 20) }.use { stream ->
+            Socket("127.0.0.1", stream.port).use {
+                assertTrue(writing.await(2, java.util.concurrent.TimeUnit.SECONDS))
+                stream.close()
+                assertTrue(stream.awaitStopped(2000))
+            }
+        }
+    }
+
     private fun read(input: DataInputStream): Pair<Char, ByteArray> {
         val kind = input.readByte().toInt().toChar()
         val payload = ByteArray(input.readInt())

@@ -10,6 +10,22 @@ import java.net.URL
 
 /** The diagnostics web page server, on the laptop JVM with made-up providers. */
 class AutoDogWebTest {
+    @Test fun `truncated and oversized bodies cannot commit a threshold prefix`() {
+        val writes = java.util.concurrent.atomic.AtomicInteger()
+        AutoDogWeb(0, { null }, { "{}" }, set = { writes.incrementAndGet(); null }).use { web ->
+            for (length in listOf("24", "65537", "-1", "bad")) {
+                java.net.Socket("127.0.0.1", web.port).use { socket ->
+                    socket.soTimeout = 2000
+                    val request = "POST /set HTTP/1.1\r\nContent-Length: $length\r\n\r\nyellowHMin=19"
+                    socket.getOutputStream().write(request.toByteArray())
+                    socket.shutdownOutput()
+                    socket.getInputStream().readBytes()
+                }
+            }
+            assertEquals(0, writes.get())
+        }
+    }
+
     private val jpeg = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 1, 2, 3, 0xFF.toByte(), 0xD9.toByte())
 
     private class Answer(val code: Int, val type: String, val body: ByteArray, val frameN: String?) {

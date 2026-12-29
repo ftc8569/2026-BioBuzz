@@ -53,7 +53,7 @@ internal class AsyncSdkReads(
     private val profiler: LoopProfiler,
     private val visionMillis: () -> Double
 ) : AutoCloseable {
-    class PoseSample(val started: Long, val millis: Double, val state: MotionState)
+    class PoseSample(val started: Long, val millis: Double, val state: MotionState, val acquiredSeconds: Double)
     class ReadFailure(message: String) : IllegalStateException(message)
 
     @Volatile private var frame: HubFrame? = null
@@ -80,9 +80,7 @@ internal class AsyncSdkReads(
         val started = profiler.nanoTime()
         val packets = Array(hubs.size) { i ->
             if (stopping) throw InterruptedException("SDK reads stopped")
-            val packet = hubs[i].bulkData
-            if (packet.isFake) throw ReadFailure("Bulk read failed on hub ${hubs[i].moduleAddress}")
-            packet
+            hubs[i].checkedBulkData()
         }
         if (!stopping) {
             frame = HubFrame(started, packets)
@@ -98,6 +96,7 @@ internal class AsyncSdkReads(
         poseAttempted = true
         val sample = try {
             localizer.update()
+            val acquiredSeconds = profiler.nanoTime() / 1e9
             val millis = visionMillis()
             if (driver.deviceStatus == GoBildaPinpointDriver.DeviceStatus.READY) {
                 val state = localizer.state()
@@ -105,7 +104,7 @@ internal class AsyncSdkReads(
                 val v = state.velocity()
                 if (p.x().isFinite() && p.y().isFinite() && p.heading().isFinite() &&
                     v.vx.isFinite() && v.vy.isFinite() && v.omega.isFinite()
-                ) PoseSample(started, millis, state) else null
+                ) PoseSample(started, millis, state, acquiredSeconds) else null
             } else null
         } catch (_: RuntimeException) {
             null

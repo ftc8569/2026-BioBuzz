@@ -88,15 +88,25 @@ class AutoDogChaseTeleOp : LinearOpMode() {
         }
 
         // The mount, the field gate and the chase mode are read here, when START is pressed.
-        val dog = AutoDogPipeline.fromTuning({ processor.latest }, startAfterSeq = processor.latest?.seq ?: 0L)
-        val tracker = dog.tracker
-        val selector = dog.selector
+        var dog = AutoDogPipeline.fromTuning({ processor.latest }, startAfterSeq = processor.latest?.seq ?: 0L)
+        var recovering = false
         var lastLog = 0.0
         try {
             while (opModeIsActive()) {
                 val pose = odometry.readTracker()
                 val now = System.nanoTime() / 1e9
                 cameraLock.update(now) // in case START came before the camera had settled
+                if (pose == null) {
+                    if (!recovering) driver.stop()
+                    recovering = true
+                    out.addLine("Pinpoint unavailable, chase stopped")
+                    out.update()
+                    continue
+                }
+                if (recovering) dog = dog.restartTracking()
+                val tracker = dog.tracker
+                val selector = dog.selector
+                recovering = false
                 val (rx, ry, theta) = pose
 
                 dog.stepMode(gamepad1.dpad_left || gamepad1.dpad_right, gamepad1.dpad_right)

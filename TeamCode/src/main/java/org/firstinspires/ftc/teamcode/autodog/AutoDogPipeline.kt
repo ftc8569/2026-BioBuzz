@@ -118,10 +118,10 @@ class AutoDogPipeline(
     ).also { it.allowed = allowed }
 
     /** [now] is on the System.nanoTime clock in seconds, as the frames' capture times are. */
-    fun update(now: Double, rx: Double, ry: Double, theta: Double): Aim? {
+    fun update(now: Double, rx: Double, ry: Double, theta: Double, poseSeconds: Double = now): Aim? {
         tookFrame = false
         if (now.isFinite()) {
-            tracker.poses.add(now, rx, ry, theta)
+            tracker.poses.add(poseSeconds, rx, ry, theta)
             val frame = frames()
             if (frame != null && frame.seq != lastSeq) {
                 // Consume a bad sequence exactly once. Never feed an invalid time to pose lookup or prediction.

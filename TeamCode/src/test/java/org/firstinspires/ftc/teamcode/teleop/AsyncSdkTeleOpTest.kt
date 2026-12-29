@@ -58,13 +58,13 @@ class AsyncSdkTeleOpTest {
         doReturn(stream).`when`(chase.op).createReader(listOf(chase.hub))
         val pose = Pose(1.0, 2.0, 0.0)
         val state = MotionState.zero().withPose(pose)
-        doReturn(AsyncSdkReads.PoseSample(0L, 1.0, state), null, AsyncSdkReads.PoseSample(0L, 22.0, state))
+        doReturn(AsyncSdkReads.PoseSample(0L, 1.0, state, 4.001), null, AsyncSdkReads.PoseSample(0L, 22.0, state, 4.022))
             .`when`(stream).fresh()
         chase.runLoops({ chase.op.gamepad2.a = true }, {}, {})
         val order = inOrder(dog)
-        order.verify(dog).update(pose)
+        order.verify(dog).update(pose, 4.001)
         order.verify(dog).update(null)
-        order.verify(dog).update(pose)
+        order.verify(dog).update(pose, 4.022)
     }
 
     @Test fun `stop during bulk read abandons the frame and closes the reader without reporting a fault`() {

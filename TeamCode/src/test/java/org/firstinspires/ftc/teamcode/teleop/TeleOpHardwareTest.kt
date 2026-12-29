@@ -23,6 +23,17 @@ import org.mockito.ArgumentMatchers.doubleThat
 import org.mockito.Mockito.*
 
 class TeleOpHardwareTest {
+    @Test fun `synchronous stop discards a fake beam packet and forces safe outputs`() {
+        val rig = TeleOpTestRig(runFrameworkLoop = true, useMatchDefault = true)
+        val beam = mock(DigitalChannel::class.java)
+        `when`(rig.hardware.tryGet(DigitalChannel::class.java, "pollen1")).thenReturn(beam)
+        `when`(rig.packet.isFake).thenReturn(true)
+        rig.runLoops({ doReturn(true).`when`(rig.op).isStopRequested })
+        verify(rig.hub).bulkData
+        verify(beam, never()).state
+        rig.motors.forEach { verify(it, atLeastOnce()).power = 0.0 }
+    }
+
     @After fun cancelCommands() = CommandManager.cancelAll()
 
     @Test fun `flowers start retracted and first G1 Back press deploys them`() {
@@ -342,7 +353,7 @@ class TeleOpHardwareTest {
     @Test fun `bulk transaction time is recorded before feedback getter decoding`() {
         var now = 0L
         val r = TeleOpTestRig(nanoTime = { now }).apply { start() }
-        `when`(r.hub.bulkData).thenAnswer { now += 7_000_000; null }
+        `when`(r.hub.bulkData).thenAnswer { now += 7_000_000; r.packet }
         r.read()
         now += 1_000_000_000
         val samples = r.profiler.snapshotIfDue()!!.associateBy { it.stage }

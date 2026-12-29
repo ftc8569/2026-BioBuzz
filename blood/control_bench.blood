@@ -2,7 +2,7 @@
 pub fn control_bench(count: u64) -> f64 {
     let pivot = Pose2 { x: 0.09, y: -0.08, heading: 0.05 }
     let gate = FireGate {}
-    let presets = Presets {}
+    let presets = Presets { index: 145 } // Frozen 3240 RPM trace
     let delay = BlockerDelay {}
     let total = 0.0
     for i in 0..count {

@@ -2,8 +2,35 @@ package org.firstinspires.ftc.teamcode.vision
 
 import org.junit.Assert.*
 import org.junit.Test
+import com.qualcomm.hardware.limelightvision.Limelight3A
+import org.mockito.Mockito.*
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 class SnapScriptVisionTest {
+    @Test fun shutdownWaitsForLastCameraWriteBeforeReturning() {
+        val camera = mock(Limelight3A::class.java)
+        val clearing = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        `when`(camera.updatePythonInputs(any(DoubleArray::class.java))).thenAnswer {
+            clearing.countDown()
+            release.await(2, TimeUnit.SECONDS)
+        }
+        val vision = SnapScriptVision(camera)
+        vision.start()
+        val stopping = kotlin.concurrent.thread { vision.stop() }
+        try {
+            assertTrue(clearing.await(2, TimeUnit.SECONDS))
+            stopping.join(50)
+            assertTrue(stopping.isAlive)
+        } finally {
+            release.countDown()
+            stopping.join(2000)
+        }
+        assertFalse(stopping.isAlive)
+        verify(camera).stop()
+    }
+
     @Test fun paddedOutputDecodesCameraToRobotAndHiveVisibility() {
         val raw = DoubleArray(32)
         doubleArrayOf(5.0, 1.0, 2.0, .4, 90.0, 0.0, -50.0, 1000.0).copyInto(raw)

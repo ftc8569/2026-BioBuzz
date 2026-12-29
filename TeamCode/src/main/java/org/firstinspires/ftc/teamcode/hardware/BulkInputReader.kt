@@ -3,10 +3,19 @@ package org.firstinspires.ftc.teamcode.hardware
 import com.qualcomm.hardware.lynx.LynxModule
 import com.qualcomm.robotcore.hardware.DcMotor
 
+/** A synthetic SDK packet contains zeroes, which would look like blocked active-low beams. */
+internal fun LynxModule.checkedBulkData(): LynxModule.BulkData {
+    val packet = bulkData
+    if (packet.isFake) throw AsyncSdkReads.ReadFailure("Bulk read failed on hub $moduleAddress")
+    return packet
+}
+
 /** Resolve module ownership once. The active loop only follows a precomputed array. */
 internal class BulkInputReader(
-    hubs: List<LynxModule>, feedback: List<DcMotor>, diagnostics: List<DcMotor>
+    hubs: List<LynxModule>, feedback: List<DcMotor>, diagnostics: List<DcMotor>,
+    readAll: Boolean = false
 ) {
+    private val mechanismHubs = if (readAll) hubs.toTypedArray() else null
     private val feedbackOnly: Array<LynxModule>
     private val diagnosticsOnly: Array<LynxModule>
     private val both: Array<LynxModule>
@@ -24,13 +33,13 @@ internal class BulkInputReader(
     }
 
     fun read(includeDiagnostics: Boolean, readFeedback: Boolean = true) {
-        val plan = when {
+        val plan = mechanismHubs ?: when {
             readFeedback && includeDiagnostics -> both
             readFeedback -> feedbackOnly
             includeDiagnostics -> diagnosticsOnly
             else -> return
         }
         // getBulkData refreshes the cache used by subsequent MANUAL motor reads.
-        for (hub in plan) hub.bulkData
+        for (hub in plan) hub.checkedBulkData()
     }
 }

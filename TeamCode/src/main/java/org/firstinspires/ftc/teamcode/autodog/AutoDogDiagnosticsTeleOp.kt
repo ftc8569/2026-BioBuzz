@@ -59,7 +59,7 @@ class AutoDogDiagnosticsTeleOp : LinearOpMode() {
         val cameraLock = camera.lock
         try {
             while (!isStopRequested && (opModeInInit() || opModeIsActive())) {
-                val pose = odometry.readTracker()
+                val pose = odometry.readTracker() ?: continue
                 val now = System.nanoTime() / 1e9
                 cameraLock.update(now)
                 val (rx, ry, theta) = pose

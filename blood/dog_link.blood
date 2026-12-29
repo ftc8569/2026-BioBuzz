@@ -86,8 +86,12 @@ pub fn dog_receive(mut link: DogLink, packet: [u8], received: f64, sent: f64) ->
         return .Some(move response)
     }
     if packet.len() == 47 && packet[0] == 'T' {
+        let time = dog_read_double(packet,1)
+        let has = packet[9] != 0
+        if !finite(time) || time > received { return .None }
+        if link.latest is .Some(last) && (time < last.time || (time == last.time && has)) { return .None }
         link.latest = .Some(DogRemote {
-            time: dog_read_double(packet,1), received_at: received, has: packet[9] != 0,
+            time, received_at: received, has,
             id: std.bytes.load_u32_le(packet,10),
             point: DogXY { x: dog_read_double(packet,14), y: dog_read_double(packet,22) },
             velocity: DogXY { x: dog_read_double(packet,30), y: dog_read_double(packet,38) },

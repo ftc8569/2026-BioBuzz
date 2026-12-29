@@ -1,5 +1,6 @@
 package org.firstinspires.ftc.teamcode.teleop
 
+import org.firstinspires.ftc.teamcode.teleop.controls.ShooterControls
 import org.firstinspires.ftc.teamcode.hardware.BulkPorts
 import org.firstinspires.ftc.teamcode.hardware.HubFrame
 import org.firstinspires.ftc.teamcode.diagnostics.TelemetryRefresh
@@ -165,7 +166,8 @@ open class BioBuzzTeleOp @JvmOverloads internal constructor(
         createPinpoint: () -> Localizer,
         findCamera: () -> SnapScriptVision?,
         findBallCamera: () -> TeleOpAutoDog? = { null },
-        automaticMode: Boolean = MatchTeleOpTuning.enabled
+        automaticMode: Boolean = MatchTeleOpTuning.enabled,
+        shooterControls: ShooterControls = ShooterControls()
     ) {
         applyLoggingMode()
         drive = DriveSubsystem(hardwareMap)
@@ -181,7 +183,6 @@ open class BioBuzzTeleOp @JvmOverloads internal constructor(
         bulkCaching.enableManual(hubs)
         val shooterEncoders = listOf(shooter.primaryEncoder, shooter.flywheels[1])
         val diagnosticMotors = if (automaticMode) shooterEncoders else shooterEncoders + drive.motors.drop(1)
-        bulkInputReader = BulkInputReader(hubs, listOf(shooter.primaryEncoder), diagnosticMotors)
         vision = TeleOpVision(findCamera(), visionMillis)
         autoDog = findBallCamera()
         pollenSensors = PollenSensors(hardwareMap, MatchTeleOpTuning.useFourthBeam)
@@ -190,6 +191,10 @@ open class BioBuzzTeleOp @JvmOverloads internal constructor(
             shooter.trimGain = MatchTeleOpTuning.flywheelTrimGain
             shooter.permitBlocker(false)
         }
+        bulkInputReader = BulkInputReader(
+            hubs, listOf(shooter.primaryEncoder), diagnosticMotors,
+            readAll = pollenSensors.hasInputs || automaticMatch?.hasTurret == true
+        )
         reader = createReader(hubs)
         if (reader != null) {
             val ports = BulkPorts(hubs)
@@ -203,7 +208,7 @@ open class BioBuzzTeleOp @JvmOverloads internal constructor(
             drive, snapshotLocalizer, ShootingDriveHold(follower), PedroHiveHeadingLock(follower),
             vision, profiler, autoDog, automaticMode, pollenSensors
         )
-        mechanisms = ShooterIntakeCommand(shooter, intake, drive, profiler, automaticMatch, nanoTime) {
+        mechanisms = ShooterIntakeCommand(shooter, intake, drive, profiler, automaticMatch, nanoTime, shooterControls) {
             driver.chasingTarget
         }
         addComponents(SubsystemComponent(drive, intake, shooter))
@@ -253,18 +258,16 @@ open class BioBuzzTeleOp @JvmOverloads internal constructor(
         val velocityControl = mechanisms.needsVelocityFeedback
         // Fetch each required hub once, before decoding any cached motor feedback.
         val frame = profiler.measure(LoopStage.BULK_READ) {
-            val session = reader
-            if (session != null) {
-                try {
-                    session.beginFrame()
-                } catch (failure: AsyncSdkReads.ReadFailure) {
-                    if (isStopRequested) throw StopDuringBulkRead()
-                    throw failure
+            try {
+                val session = reader
+                if (session != null) session.beginFrame() else {
+                    bulkCaching.clear()
+                    bulkInputReader.read(includeDiagnostics, velocityControl)
+                    null
                 }
-            } else {
-                bulkCaching.clear()
-                bulkInputReader.read(includeDiagnostics, velocityControl)
-                null
+            } catch (failure: AsyncSdkReads.ReadFailure) {
+                if (isStopRequested) throw StopDuringBulkRead()
+                throw failure
             }
         }
         if (driver.directDrive && frame != null) driver.commitDirectDrive()
@@ -289,6 +292,7 @@ open class BioBuzzTeleOp @JvmOverloads internal constructor(
     }
 
     private fun sampleOdometryAndVision(projectForAim: Boolean) {
+        var poseSeconds: Double? = null
         val odometryMillis = profiler.measure(LoopStage.PINPOINT) {
             val stream = reader
             if (stream == null) {
@@ -299,7 +303,10 @@ open class BioBuzzTeleOp @JvmOverloads internal constructor(
             } else {
                 val sample = stream.fresh()
                 poseReady = sample != null
-                if (sample != null) snapshotLocalizer.capture(sample.state)
+                if (sample != null) {
+                    poseSeconds = sample.acquiredSeconds
+                    snapshotLocalizer.capture(sample.state)
+                }
                 sample?.millis ?: visionMillis()
             }
         }
@@ -310,7 +317,7 @@ open class BioBuzzTeleOp @JvmOverloads internal constructor(
             } ?: true
             val pose = snapshotLocalizer.pose()
             vision.update(pose, odometryMillis, projectForAim, odometryReady)
-            driver.samplePose(pose, odometryReady)
+            driver.samplePose(pose, odometryReady, poseSeconds)
         }
     }
 

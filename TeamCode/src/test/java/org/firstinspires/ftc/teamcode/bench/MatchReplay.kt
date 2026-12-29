@@ -1,5 +1,6 @@
 package org.firstinspires.ftc.teamcode.bench
 
+import org.firstinspires.ftc.teamcode.teleop.controls.ShooterControls
 import dev.nextftc.core.commands.CommandManager
 import org.firstinspires.ftc.teamcode.teleop.TeleOpTestRig
 import org.mockito.ArgumentMatchers.anyDouble
@@ -10,7 +11,8 @@ object MatchReplay {
     @JvmStatic fun main(args: Array<String>) {
         for (automatic in listOf(true, false)) {
             var now = 0L
-            val rig = TeleOpTestRig(nanoTime = { now }, useMatchDefault = automatic, showDetails = false)
+            val rig = TeleOpTestRig(nanoTime = { now }, useMatchDefault = automatic, showDetails = false,
+                shooterControls = ShooterControls(initialRpm = 3240.0))
             val outputs = DoubleArray(9)
             rig.motors.forEachIndexed { i, motor ->
                 doAnswer { outputs[i] = it.getArgument(0); null }.`when`(motor).power = anyDouble()

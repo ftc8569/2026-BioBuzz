@@ -53,7 +53,7 @@ class ChasePlanTest {
         }
         val odometry = ChaseOdometry(localizer)
         odometry.setStart(11.3267, 94.1791, Math.toRadians(90.0)) // the close parking spot of the red auto
-        val read = odometry.read()
+        val read = checkNotNull(odometry.read())
         val t = PedroFrame.toTracker(read.x(), read.y(), read.heading())
         assertEquals(0.2877, t.x, 1e-4)
         assertEquals(2.3921, t.y, 1e-4)

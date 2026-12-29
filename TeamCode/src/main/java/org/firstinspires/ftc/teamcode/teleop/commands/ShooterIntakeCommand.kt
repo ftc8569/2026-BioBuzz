@@ -22,6 +22,7 @@ internal class ShooterIntakeCommand(
     private val profiler: LoopProfiler,
     private val automaticMatch: AutomaticMatchControl?,
     nanoTime: () -> Long,
+    val shooterControls: ShooterControls,
     private val autoDogIntake: () -> Boolean
 ) : Command() {
     private val blockerFeedDelay = BlockerFeedDelay(useCommittedState = true, nanoTime = nanoTime)
@@ -29,7 +30,6 @@ internal class ShooterIntakeCommand(
     private var g1 = ControlSnapshot()
     private var g2 = ControlSnapshot()
 
-    val shooterControls = ShooterControls()
     private var shooterPower = 0.0
     var intakePower = 0.0
         private set

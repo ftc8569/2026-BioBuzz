@@ -22,6 +22,15 @@ test "dog link handles ping, fresh target, truncation and stream backpressure" {
         return
     }
     assert fresh.x == 1.125 && dog_laptop_target(link,1.25,0.25).is_none()
+    let clear = packet.clone()
+    let newer: f64 = 1.12
+    let stamp: Vec<u8> = []
+    stamp.push_u64_le(newer.to_bits())
+    for i in 0..8 { clear[i+1] = stamp[i] }
+    clear[9] = 0
+    assert dog_receive(mut link,clear,1.13,1.13).is_none()
+    assert dog_receive(mut link,packet,1.14,1.14).is_none()
+    assert dog_laptop_target(link,1.15,0.25).is_none()
     let pose = dog_pose_packet(dog_centered(DogPose {}),1.0)
     assert pose[0] == 'P' && pose.len() == 33
     let stream = DogStream {}

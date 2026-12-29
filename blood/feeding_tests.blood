@@ -35,3 +35,17 @@ test "bad power or a clock reset interrupts a shot" {
     let delay = BlockerDelay {}
     assert delay.apply(std.f64.NAN, false, false, 250) == 0.0
 }
+
+test "match starts at 1850 and keeps both adjacent presets and the frozen calibration" {
+    let p = Presets {}
+    assert p.rpm() == 1850.0
+    p.buttons(false,true,false)
+    assert p.rpm() == 1845.0
+    p.buttons(true,false,false)
+    assert p.rpm() == 1850.0
+    p.buttons(false,false,false)
+    p.buttons(true,false,false)
+    assert p.rpm() == 1867.5
+    let calibrated = Presets { index: 145 }
+    assert calibrated.rpm() == 3240.0
+}

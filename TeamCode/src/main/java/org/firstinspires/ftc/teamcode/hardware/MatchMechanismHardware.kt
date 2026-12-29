@@ -12,6 +12,7 @@ internal class PollenSensors(hardwareMap: HardwareMap, private val fourthEnabled
     }
     private val beams = Array(4) { PollenBeam(if (it == 3) 120 else 40) }
 
+    val hasInputs = inputs.any { it != null }
     val installed: Boolean = (0..2).all { inputs[it] != null }
     val sampled: Boolean get() = (0..2).all { beams[it].occupied != null }
     val occupied: Int get() = beams.count { it.occupied == true }

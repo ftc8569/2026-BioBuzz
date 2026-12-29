@@ -265,8 +265,8 @@ pub fn dog_mark(mut out: DogBlobs) {
 pub fn dog_frame(blobs: DogBlobs, seq: u64, width: u64, height: u64, upside_down: bool, drop_stacked: bool,
                  start_ns: i64, capture_ns: i64, end_ns: i64, extra_latency: f64) -> DogFrame {
     let stamped = capture_ns > 0 && capture_ns <= start_ns && start_ns-capture_ns <= 500000000
-    let base = if stamped { capture_ns } else { start_ns }
-    let time = base.to_f64()/1.0e9 - extra_latency
+    let base = if capture_ns == 0 { start_ns } else { capture_ns }
+    let time = if stamped || capture_ns == 0 { base.to_f64()/1.0e9 - extra_latency } else { std.f64.NEG_INFINITY }
     let detections: Vec<DogDetection> = []
     for blob in blobs.blobs {
         if blob.stacked && drop_stacked { continue }

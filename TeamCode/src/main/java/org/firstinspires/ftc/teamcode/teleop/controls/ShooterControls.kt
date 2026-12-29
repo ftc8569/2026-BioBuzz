@@ -4,7 +4,7 @@ import org.firstinspires.ftc.teamcode.subsystems.ShooterSubsystem.ControlMode
 import org.firstinspires.ftc.teamcode.subsystems.ShooterSubsystem
 
 /** Hold Y for manual shooting; preset adjustments happen once per D-pad press. */
-internal class ShooterControls {
+internal class ShooterControls(initialRpm: Double = DEFAULT_RPM) {
     private companion object {
         const val DEFAULT_RPM = 1850.0
         // Keep the existing 0.5% presets selectable, including the 3240 RPM calibration.
@@ -12,7 +12,7 @@ internal class ShooterControls {
             .distinct().sorted()
     }
 
-    private var selected = targets.indexOf(DEFAULT_RPM)
+    private var selected = targets.indexOf(initialRpm).also { require(it >= 0) }
     val preset: Double get() = targets[selected] / ShooterSubsystem.MAX_MOTOR_RPM
     var mode = ControlMode.VELOCITY_LQR
         private set

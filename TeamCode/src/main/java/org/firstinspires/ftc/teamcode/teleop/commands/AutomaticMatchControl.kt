@@ -53,6 +53,7 @@ internal class AutomaticMatchControl(
     private var shot: MovingShot? = null
     private var motionStatus = ""
     private var status = "Center turret with gamepad 2 X"
+    val hasTurret: Boolean get() = turret != null
     val feed: Boolean get() = pulse.feeding
 
     init { turret?.stop() }

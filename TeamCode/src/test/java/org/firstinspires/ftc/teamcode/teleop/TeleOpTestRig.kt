@@ -1,5 +1,6 @@
 package org.firstinspires.ftc.teamcode.teleop
 
+import org.firstinspires.ftc.teamcode.teleop.controls.ShooterControls
 import org.firstinspires.ftc.teamcode.diagnostics.TelemetryRefresh
 import com.pedropathing.localization.Localizer
 import com.pedropathing.localization.MotionState
@@ -30,7 +31,8 @@ internal class TeleOpTestRig(
     nanoTime: () -> Long = { 0L },
     private val runFrameworkLoop: Boolean = false,
     private val useMatchDefault: Boolean = false,
-    private val showDetails: Boolean = !useMatchDefault
+    private val showDetails: Boolean = !useMatchDefault,
+    private val shooterControls: ShooterControls = ShooterControls()
 ) {
     val profiler = LoopProfiler(nanoTime)
     var displayNanos = 0L
@@ -56,6 +58,7 @@ internal class TeleOpTestRig(
     }
     val servo = mock(ServoImplEx::class.java)
     val hub = mock(LynxModule::class.java)
+    val packet = mock(LynxModule.BulkData::class.java)
     val physical = mock(Localizer::class.java)
     var pose: Pose = Pose.zero()
 
@@ -64,6 +67,7 @@ internal class TeleOpTestRig(
         `when`(hardware.getAll(VoltageSensor::class.java)).thenReturn(emptyList())
         `when`(hardware.getAll(LynxModule::class.java)).thenReturn(listOf(hub))
         `when`(physical.state()).thenAnswer { MotionState.ofVelocity(pose, Velocity.zero()) }
+        `when`(hub.bulkData).thenReturn(packet)
         `when`(hub.connectionInfo).thenReturn("USB module 1")
         `when`(hub.bulkCachingMode).thenReturn(LynxModule.BulkCachingMode.AUTO)
         op.hardwareMap = hardware
@@ -77,9 +81,9 @@ internal class TeleOpTestRig(
             val pinpoint = mock(GoBildaPinpointDriver::class.java)
             `when`(pinpoint.deviceStatus).thenReturn(GoBildaPinpointDriver.DeviceStatus.READY)
             `when`(hardware.get(GoBildaPinpointDriver::class.java, "pinpoint")).thenReturn(pinpoint)
-            op.configureRobot({ physical }, { camera }, findBallCamera = { autoDog })
+            op.configureRobot({ physical }, { camera }, findBallCamera = { autoDog }, shooterControls = shooterControls)
         } else {
-            op.configureRobot({ physical }, { camera }, automaticMode = false, findBallCamera = { autoDog })
+            op.configureRobot({ physical }, { camera }, automaticMode = false, findBallCamera = { autoDog }, shooterControls = shooterControls)
         }
     }
 

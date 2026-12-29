@@ -77,20 +77,26 @@ class AutoDogWeb(
             val requestLine = readLine(input) ?: return
             val parts = requestLine.split(' ')
             if (parts.size < 2) return
-            var length = 0
+            var length: Int? = null
             while (true) {
-                val header = readLine(input) ?: break
+                val header = readLine(input) ?: return
                 if (header.isEmpty()) break
                 val colon = header.indexOf(':')
-                if (colon > 0 && header.substring(0, colon).trim().equals("Content-Length", ignoreCase = true)) {
-                    length = header.substring(colon + 1).trim().toIntOrNull() ?: 0
+                if (colon <= 0) return
+                when (header.substring(0, colon).trim().lowercase()) {
+                    "transfer-encoding" -> return
+                    "content-length" -> {
+                        if (length != null) return
+                        length = header.substring(colon + 1).trim().toIntOrNull()?.takeIf { it in 0..MAX_BODY } ?: return
+                    }
                 }
             }
-            val body = ByteArray(length.coerceIn(0, MAX_BODY))
+            if (parts[0] == "POST" && length == null) return
+            val body = ByteArray(length ?: 0)
             var got = 0
             while (got < body.size) {
                 val n = input.read(body, got, body.size - got)
-                if (n < 0) break
+                if (n < 0) return
                 got += n
             }
             requests++
@@ -164,7 +170,8 @@ class AutoDogWeb(
                 val c = input.read()
                 if (c < 0) return if (line.size() == 0) null else line.toString("UTF-8")
                 if (c == '\n'.code) return line.toString("UTF-8").trimEnd('\r')
-                if (line.size() < 8192) line.write(c)
+                if (line.size() >= 8192) return null
+                line.write(c)
             }
         }
     }

@@ -44,6 +44,8 @@ The raw-tag solver is an alternate localization path. The regular match path con
 
 ## Checks and interpretation
 
+The control and match replays explicitly start at the original 3,240 RPM in both languages. Live match controls start at 1,850 RPM. Keep replay inputs fixed when tuning match presets so the recorded motor outputs remain comparable.
+
 The JVM runners use the [production TeamCode algorithms](../../TeamCode/src/main/java/org/firstinspires/ftc/teamcode) and [fixed inputs](../../TeamCode/src/test/java/org/firstinspires/ftc/teamcode/bench). Blood independently implements those inputs and computations. Prefix checks compare the cumulative numeric result after each of 1,288 frame prefixes, with absolute tolerance 1e-8 and relative tolerance 1e-10. A checksum does not cover every intermediate value. Both final implementations passed. The largest absolute difference across all prefixes was 4.55e-13. The runner separately checks [recorded actuator values](actuators.json) from 220 control frames and one Stop frame in each of the two match modes. All 442 rows compare four drive motors, two flywheels, two intake motors and the blocker. Both implementations matched every recorded port. Camera tracking and turret motion have separate tests.
 
 | Workload | Contents | Frames per batch | Warmup batches | Timed batches |

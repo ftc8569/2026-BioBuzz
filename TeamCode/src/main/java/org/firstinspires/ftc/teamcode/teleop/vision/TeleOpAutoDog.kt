@@ -71,7 +71,7 @@ internal class TeleOpAutoDog(
     fun released() = push.reset()
 
     /** Feed this loop's pose (TeleOp inches/radians) and any new camera frame; then pick a target. */
-    fun update(pose: Pose?) {
+    fun update(pose: Pose?, poseSeconds: Double? = null) {
         if (pose == null) {
             // Ball IDs restart with the map. Only an already latched stop survives pose loss.
             if (!gaveUp) push.reset()
@@ -90,7 +90,7 @@ internal class TeleOpAutoDog(
 
         val placed = place(pose)
         robot = placed
-        pipeline.update(now, placed.x, placed.y, placed.theta)
+        pipeline.update(now, placed.x, placed.y, placed.theta, poseSeconds ?: now)
         if (pipeline.lastTick?.pose != null) sawFrame = true
     }
 

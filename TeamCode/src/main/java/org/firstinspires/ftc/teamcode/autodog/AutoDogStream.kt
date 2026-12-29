@@ -24,6 +24,7 @@ import java.util.concurrent.TimeUnit
 class AutoDogStream(port: Int, private val meta: () -> String) : AutoCloseable {
     private val server = ServerSocket(port).apply { reuseAddress = true }
     private val queue = ArrayBlockingQueue<ByteArray>(120)
+    @Volatile private var active: Socket? = null
     @Volatile private var running = true
     @Volatile var connected = false
         private set
@@ -44,6 +45,8 @@ class AutoDogStream(port: Int, private val meta: () -> String) : AutoCloseable {
                 break
             }
             try {
+                active = client
+                if (!running) break
                 client.tcpNoDelay = true
                 val out: OutputStream = client.getOutputStream().buffered(1 shl 16)
                 queue.clear()
@@ -65,6 +68,7 @@ class AutoDogStream(port: Int, private val meta: () -> String) : AutoCloseable {
                 break
             } finally {
                 connected = false
+                active = null
                 try {
                     client.close()
                 } catch (e: IOException) {
@@ -89,13 +93,23 @@ class AutoDogStream(port: Int, private val meta: () -> String) : AutoCloseable {
         offer(message.array())
     }
 
+    internal fun awaitStopped(timeoutMillis: Long): Boolean {
+        thread.join(timeoutMillis)
+        return !thread.isAlive
+    }
+
     override fun close() {
         running = false
         try {
             server.close()
         } catch (e: IOException) {
         }
+        try {
+            active?.close()
+        } catch (_: IOException) {
+        }
         thread.interrupt()
+        queue.clear()
     }
 
     companion object {

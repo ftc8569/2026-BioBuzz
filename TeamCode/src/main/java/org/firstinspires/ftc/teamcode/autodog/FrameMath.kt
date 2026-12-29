@@ -8,15 +8,11 @@ object FrameMath {
     /** Capture time of a frame in seconds on the System.nanoTime clock, and whether the camera's stamp was used. */
     class FrameTime(val t: Double, val stampUsed: Boolean, val stampAgeS: Double)
 
-    /**
-     * The SDK stamps webcam frames on the System.nanoTime clock. If a stamp is
-     * missing or implausible (in the future, or older than MAX_STAMP_AGE_S), fall
-     * back to the time the frame reached the processor. extraLatencyS is then
-     * subtracted either way: it is the tunable for delay the stamp does not cover.
-     */
+    /** Only a missing SDK stamp may fall back to arrival. Invalid captures must fail the freshness gate. */
     fun frameTime(nowNanos: Long, captureNanos: Long, extraLatencyS: Double): FrameTime {
         val age = (nowNanos - captureNanos) / 1e9
         val ok = captureNanos > 0 && captureNanos <= nowNanos && age <= MAX_STAMP_AGE_S
+        if (!ok && captureNanos != 0L) return FrameTime(Double.NEGATIVE_INFINITY, false, age)
         val base = if (ok) captureNanos else nowNanos
         return FrameTime(base / 1e9 - extraLatencyS, ok, age)
     }

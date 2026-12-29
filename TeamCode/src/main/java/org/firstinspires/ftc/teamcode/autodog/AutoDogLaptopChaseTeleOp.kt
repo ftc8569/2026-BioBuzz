@@ -50,15 +50,26 @@ class AutoDogLaptopChaseTeleOp : LinearOpMode() {
         limelight?.pipelineSwitch(tune.limelightPipeline)
         limelight?.start()
 
+        var acceptAfter = Double.NEGATIVE_INFINITY
+        var recovering = false
         var lastLog = 0.0
         try {
             while (opModeIsActive()) {
                 val pose = odometry.readTracker()
                 val now = link.clock()
+                if (pose == null) {
+                    if (!recovering) driver.stop()
+                    recovering = true
+                    out.addLine("Pinpoint unavailable, chase stopped")
+                    out.update()
+                    continue
+                }
+                if (recovering) acceptAfter = now
+                recovering = false
                 val (rx, ry, theta) = pose
                 link.sendPose(rx, ry, theta, now)
 
-                val target = link.latestTarget
+                val target = link.latestTarget?.takeIf { it.tRc > acceptAfter }
                 val prediction = target?.chasePoint(now, tune.maxTargetAgeS)
                 driver.step(gamepad1, rx, ry, theta, prediction)
 

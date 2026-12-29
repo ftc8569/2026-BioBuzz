@@ -21,6 +21,14 @@ import kotlin.math.abs
 
 class AutoDogTest {
 
+    @Test fun `reused Pinpoint samples retain the original pose history`() {
+        val dog = AutoDogPipeline.fromTuning({ null })
+        dog.update(1.0, 0.0, 0.0, 0.0, 1.0)
+        repeat(600) { dog.update(1.0 + it * 0.00001, 0.0, 0.0, 0.0, 1.0) }
+        dog.update(1.01, 0.01, 0.0, 0.0, 1.01)
+        assertEquals(0.005, dog.tracker.poses.at(1.005)!!.x, 1e-9)
+    }
+
     @Test
     fun `ball dead ahead drives straight with no turn`() {
         val p = ChaseController().compute(1.0, 1.0, 0.0, 2.0, 1.0)
@@ -150,6 +158,15 @@ class AutoDogTest {
             assertEquals(2.3, py, 1e-12)
             assertEquals(1, link.pingsAnswered)
             assertEquals(1, link.badPackets)
+
+            val clear = ByteBuffer.wrap(tgt.clone()).order(ByteOrder.LITTLE_ENDIAN)
+                .putDouble(1, 10.1).put(9, 0.toByte()).array()
+            fakePi.send(DatagramPacket(clear, clear.size, rc))
+            fakePi.send(DatagramPacket(tgt, tgt.size, rc))
+            // Pong confirms the receiver processed both preceding datagrams.
+            fakePi.send(DatagramPacket(ping, ping.size, rc))
+            receive(fakePi)
+            assertEquals(false, link.latestTarget?.hasTarget)
         } finally {
             link.close()
             fakePi.close()

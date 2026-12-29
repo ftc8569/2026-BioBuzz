@@ -125,6 +125,10 @@ class AutoDogLink(
                 if (len != TARGET_SIZE) return run { badPackets++ }
                 val tRc = buf.double
                 val has = buf.get().toInt() != 0
+                val last = latestTarget
+                if (!tRc.isFinite() || tRc > t1) return
+                // A cancellation wins ties, including retransmits of the same observation.
+                if (last != null && (tRc < last.tRc || (tRc == last.tRc && has))) return
                 val id = buf.int
                 val x = buf.double
                 val y = buf.double

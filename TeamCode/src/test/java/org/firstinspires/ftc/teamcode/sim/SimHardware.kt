@@ -47,9 +47,11 @@ class SimHardware(private val world: SimWorld, private val config: SimRobotConfi
     /** How many times the blocker servo was told to move. */
     var blockerWrites = 0; private set
 
+    private val packet: LynxModule.BulkData = device { Unlisted }
     private val hub: LynxModule = device {
         when (it.method.name) {
             "getConnectionInfo" -> "simulated hub"
+            "getBulkData" -> packet
             "getBulkCachingMode" -> LynxModule.BulkCachingMode.OFF
             else -> Unlisted
         }

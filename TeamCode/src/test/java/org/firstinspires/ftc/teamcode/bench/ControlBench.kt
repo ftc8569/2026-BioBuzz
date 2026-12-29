@@ -13,7 +13,7 @@ import org.firstinspires.ftc.teamcode.vision.Vec3
 internal fun controlBench(count: Int): Double {
     val launcher = LauncherGeometry(.09, -.08, .05)
     val gate = MatchFireGate()
-    val controls = ShooterControls()
+    val controls = ShooterControls(initialRpm = 3240.0) // Frozen competition trace
     val assist = DriveIntakeControls()
     var time = 0L
     val delay = BlockerFeedDelay(true) { time }

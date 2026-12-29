@@ -207,10 +207,11 @@ class OnRobotTrackerTest {
         assertTrue(good.stampUsed)
         assertEquals(4.96, good.t, 1e-9)
 
-        for (bad in listOf(0L, now + 1_000_000L, now - 2_000_000_000L)) {
+        assertEquals(5.0, FrameMath.frameTime(now, 0L, 0.0).t, 1e-9)
+        for (bad in listOf(-1L, now + 1_000_000L, now - 600_000_000L)) {
             val f = FrameMath.frameTime(now, bad, 0.0)
             assertFalse(f.stampUsed)
-            assertEquals(5.0, f.t, 1e-9)
+            assertFalse(freshDogSample(5.0, f.t, 0.25))
         }
         assertEquals(4.93, FrameMath.frameTime(now, now - 40_000_000L, 0.03).t, 1e-9)
     }

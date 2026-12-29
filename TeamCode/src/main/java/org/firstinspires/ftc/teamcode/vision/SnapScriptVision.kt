@@ -97,7 +97,7 @@ internal class SnapScriptReader(private val send: (DoubleArray) -> Boolean) {
     }
 }
 
-/** Input writes run on the camera worker, including the final clear on shutdown. */
+/** Serialize camera operations so shutdown cannot outlive this session. */
 class SnapScriptVision(private val camera: Limelight3A) {
     private val worker = Executors.newSingleThreadScheduledExecutor { r ->
         Thread(r, "HIVE vision").apply { isDaemon = true }
@@ -129,7 +129,7 @@ class SnapScriptVision(private val camera: Limelight3A) {
 
     fun read() = latest.at(SnapScriptBridge.monotonicMillis())
 
-    private fun poll() {
+    @Synchronized private fun poll() {
         if (!running) return
         val frame = try {
             val now = SnapScriptBridge.monotonicMillis()
@@ -148,21 +148,19 @@ class SnapScriptVision(private val camera: Limelight3A) {
         } catch (e: Exception) {
             SnapVisionFrame(status = "Limelight: ${e.message ?: e.javaClass.simpleName}")
         }
-        synchronized(this) { if (running) latest = frame }
+        latest = frame
     }
 
     @Synchronized fun stop() {
         if (!running) return
         running = false
         task?.cancel(false)
-        worker.execute {
-            try {
-                camera.updatePythonInputs(DoubleArray(13).apply { this[0] = 1.0 })
-            } finally {
-                camera.stop()
-            }
-        }
         worker.shutdown()
         latest = SnapVisionFrame(status = "Stopped")
+        try {
+            camera.updatePythonInputs(DoubleArray(13).apply { this[0] = 1.0 })
+        } finally {
+            camera.stop()
+        }
     }
 }
