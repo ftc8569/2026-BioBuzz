@@ -3,6 +3,7 @@ package org.firstinspires.ftc.teamcode.autos
 import com.pedropathing.follower.Follower
 import com.pedropathing.math.Pose
 import com.qualcomm.hardware.lynx.LynxModule
+import com.qualcomm.hardware.gobilda.GoBildaPinpointDriver
 import com.qualcomm.robotcore.eventloop.opmode.OpMode
 import com.qualcomm.robotcore.hardware.DcMotor
 import com.qualcomm.robotcore.util.RobotLog
@@ -10,7 +11,10 @@ import dev.nextftc.core.commands.Command
 import org.firstinspires.ftc.teamcode.subsystems.IntakeSubsystem
 import org.firstinspires.ftc.teamcode.subsystems.ShooterSubsystem
 import org.firstinspires.ftc.teamcode.hardware.HubBulkCaching
+import org.firstinspires.ftc.teamcode.hardware.BLOCKER_REFERENCE_PROMPT
+import org.firstinspires.ftc.teamcode.hardware.TurretHardware
 import org.firstinspires.ftc.teamcode.hardware.attemptCleanup
+import org.firstinspires.ftc.teamcode.commands.ShootCommand
 import org.firstinspires.ftc.teamcode.pedro.Constants
 import java.util.function.LongSupplier
 
@@ -31,6 +35,9 @@ abstract class GuardedAuto : OpMode() {
     private val driveMotors = mutableMapOf<String, DcMotor>()
     private var intakeSetupAttempted = false
     private var shooterSetupAttempted = false
+    private var pinpoint: GoBildaPinpointDriver? = null
+    private var startingPose: Pose? = null
+    private var turret: AutoTurret? = null
 
     protected abstract fun initializeAuto()
     protected abstract fun startAuto()
@@ -72,8 +79,15 @@ abstract class GuardedAuto : OpMode() {
         val config = Constants.drivetrainConfig
         driveMotorNames = arrayOf(config.frontLeftName.get(), config.frontRightName.get(),
             config.backLeftName.get(), config.backRightName.get())
-        follower = Constants.create(hardwareMap)
-        checkNotNull(follower).setPose(pose)
+        pinpoint = hardwareMap.get(GoBildaPinpointDriver::class.java, Constants.localizerConfig.name.get())
+        follower = Constants.create(hardwareMap, ::requirePinpointReady)
+        startingPose = pose
+    }
+
+    private fun requirePinpointReady() {
+        // Pedro has already read the bulk I²C frame; this getter decodes its cached status.
+        val status = pinpoint?.deviceStatus
+        check(status == GoBildaPinpointDriver.DeviceStatus.READY) { "Pinpoint status: $status" }
     }
 
     protected fun initializeIntake() {
@@ -86,7 +100,20 @@ abstract class GuardedAuto : OpMode() {
         phase = "INIT shooter"
         shooterSetupAttempted = true
         shooter = ShooterSubsystem(hardwareMap, clock::getAsLong)
+        phase = "INIT turret"
+        turret = TurretHardware.find(hardwareMap)?.let(::AutoTurret)
+        turret?.stop()
     }
+
+    protected fun autoShot(
+        clock: LongSupplier, onTimeout: Runnable, profile: ShootCommand.Profile,
+        aimDegrees: Double, shotPose: Pose
+    ): ShootCommand = ShootCommand(
+        checkNotNull(follower), checkNotNull(shooter), checkNotNull(intake),
+        nanoTime = clock::getAsLong, onTimeout = onTimeout, profile = profile,
+        aimReady = { turret?.aim(aimDegrees, shotPose, checkNotNull(follower).pose()) == true },
+        stopAim = { turret?.stop() }
+    )
 
     protected fun enableManualCaching() {
         phase = "INIT hub bulk cache"
@@ -102,12 +129,27 @@ abstract class GuardedAuto : OpMode() {
 
     final override fun init_loop() {
         failureMessage?.let(::displayFailure)
+        if (!ready) return
+        guarded("INIT turret reference") {
+            turret?.reference(gamepad2?.x == true, hubs::clear)
+            shooter?.let {
+                if (gamepad2?.y == true) it.confirmBlockerClosed()
+                telemetry.addData("Blocker reference", if (it.blockerReferenced) "Closed confirmed" else BLOCKER_REFERENCE_PROMPT)
+                telemetry.update()
+            }
+        }
     }
 
     final override fun start() {
         if (!ready) return
         ready = false
         guarded("START") {
+            startingPose?.let {
+                phase = "START Pedro / Pinpoint"
+                pinpoint?.update()
+                requirePinpointReady()
+                checkNotNull(follower).setPose(it)
+            }
             startAuto()
             running = true
         }
@@ -119,6 +161,7 @@ abstract class GuardedAuto : OpMode() {
             hubs.clear()
             phase = "LOOP routine"
             updateAuto()
+            shooter?.commitBlocker()
         }
     }
 
@@ -136,9 +179,11 @@ abstract class GuardedAuto : OpMode() {
         running = false
         ready = false
         if (released) return cause
+        shooter?.cancelBlockerMotion()
         var cleanup = attemptCleanup(null) { endRoutine(interrupted = true) }
         cleanup = attemptCleanup(cleanup) { shooter?.stopVoltagePolling() }
         cleanup = attemptCleanup(cleanup, ::stopShot)
+        cleanup = attemptCleanup(cleanup) { turret?.stop() }
         cleanup = attemptCleanup(cleanup) { follower?.stop() }
         cleanup = attemptCleanup(cleanup) { follower?.drivetrain?.stop() }
         // Pedro's cache can report zero even if the corresponding hardware write failed.

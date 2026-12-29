@@ -8,16 +8,16 @@ See [the LQR model and tuning guide](../docs/control/shooter-lqr.md).
 
 ## Controls
 
-- Hold gamepad 1 right bumper: LQR shooting.
-- Hold gamepad 1 Y: manual power, taking priority over right bumper.
-- Release both: stop the shooter and automatic transfer.
-- Left bumper: reverse at a normalized power of -0.8, taking priority over shooting.
-- Either D-pad up/down: adjust the preset by 0.005.
+- Hold G1 right bumper to request an LQR shot. Automatic match mode also checks aim and feed interlocks.
+- Hold G1 A to cancel shooting and intake in automatic match mode.
+- Tap D-pad up or down on either gamepad to adjust the preset by 0.005 (22.5 RPM in LQR mode).
+- With automatic match mode disabled, hold G1 Y for manual power or G1 left bumper to reverse the flywheels. Either gamepad's B button requests blocker opening in manual power mode.
 
 ## RPM and transfer
 
 Default preset: 0.72. Target: `0.72 * 4500 = 3240 RPM`.
-The confirmed goBILDA 1:1 gearbox uses 28 encoder counts per output revolution:
+The primary flywheel encoder plugs into the `driveFL` encoder jack. Its
+goBILDA 1:1 gearbox uses 28 encoder counts per output revolution:
 `actual RPM = abs(encoder ticks/second) * 60 / 28`.
 The active configuration selects `BioBuzzShooter1To1` for both shooters.
 

@@ -2,42 +2,52 @@ package org.firstinspires.ftc.teamcode.teleop.diagnostics
 
 import com.qualcomm.robotcore.eventloop.opmode.OpMode
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp
-import com.qualcomm.robotcore.hardware.Servo
+import org.firstinspires.ftc.teamcode.hardware.PositionalServo
+import org.firstinspires.ftc.teamcode.hardware.BLOCKER_REFERENCE_PROMPT
+import org.firstinspires.ftc.teamcode.hardware.positionalServo
 
-internal const val DIAGNOSTIC_BLOCKER_CLOSED = 0.24
+import org.firstinspires.ftc.teamcode.subsystems.ShooterSubsystem
+
+internal const val DIAGNOSTIC_BLOCKER_CLOSED = ShooterSubsystem.BLOCKER_CLOSED
 
 /** Tests the blocker servo without running the shooter or intake. Remove game pieces first. */
 @TeleOp(name = "Blocker Diagnostic", group = "Test")
 class BlockerDiagnosticTeleOp : OpMode() {
-    private lateinit var blocker: Servo
+    private lateinit var blocker: PositionalServo
     private var started = false
+    private var target = DIAGNOSTIC_BLOCKER_CLOSED
 
     override fun init() {
-        blocker = hardwareMap.get(Servo::class.java, "blocker")
+        blocker = hardwareMap.positionalServo("blocker")
         started = false
+        target = DIAGNOSTIC_BLOCKER_CLOSED
+    }
+
+    override fun init_loop() {
+        if (gamepad2.y) blocker.confirmPosition(DIAGNOSTIC_BLOCKER_CLOSED)
+        telemetry.addData("Blocker reference", if (blocker.referenced) "Closed confirmed" else BLOCKER_REFERENCE_PROMPT)
+        telemetry.update()
     }
 
     override fun start() {
         started = true
-        blocker.position = DIAGNOSTIC_BLOCKER_CLOSED
+        blocker.update(DIAGNOSTIC_BLOCKER_CLOSED)
     }
 
     override fun loop() {
         if (!started) return
         when {
-            gamepad1.a -> blocker.position = DIAGNOSTIC_BLOCKER_CLOSED
-            gamepad1.b -> blocker.position = OPEN
+            gamepad1.a -> target = DIAGNOSTIC_BLOCKER_CLOSED
+            gamepad1.b -> target = ShooterSubsystem.BLOCKER_OPEN
         }
-        telemetry.addData("A: close / B: open", "%.2f", blocker.position)
+        blocker.update(target)
+        telemetry.addData("A: close / B: open", blocker.lastIssued ?: BLOCKER_REFERENCE_PROMPT)
         telemetry.update()
     }
 
     override fun stop() {
-        if (started) blocker.position = DIAGNOSTIC_BLOCKER_CLOSED
+        if (::blocker.isInitialized) blocker.cancel()
         started = false
     }
 
-    companion object {
-        private const val OPEN = 0.45
-    }
 }

@@ -38,13 +38,22 @@ data class SnapScriptPacket(
     }
 }
 
-data class TimedVisionPose(val pose: RobotPose, val captureMillis: Double, val frameId: Double)
+internal data class TimedVisionPose(
+    val pose: RobotPose, val captureMillis: Double, val frameId: Double, val uncertaintyMillis: Double = 0.0,
+    val receivedMillis: Double? = null
+)
 
-/** Display-only field-from-odometry rigid transform; preserves the independent raw stream. */
-class VisionOdometryFusion {
+internal fun RobotPose.isFinite() = xMeters.isFinite() && yMeters.isFinite() && headingRadians.isFinite()
+
+/** Field-from-odometry alignment and motion compensation for a single accepted capture. */
+internal class VisionOdometryFusion(
+    private val maxPositionErrorMeters: Double = HiveVisionTuning.maxPositionErrorMeters,
+    private val maxHeadingErrorDegrees: Double = HiveVisionTuning.maxHeadingErrorDegrees
+) {
     private companion object {
         const val HISTORY_CAPACITY = 1024
         const val HISTORY_MILLIS = 2000.0
+        const val MAX_CAPTURE_AGE_MILLIS = 250.0
     }
 
     private val sampleTimes = DoubleArray(HISTORY_CAPACITY)
@@ -56,8 +65,13 @@ class VisionOdometryFusion {
     private var dx = 0.0; private var dy = 0.0; private var dh = 0.0
     private var fieldCos = 1.0
     private var fieldSin = 0.0
-    private var lastFrame = Double.NaN
-    private var lastCapture = Double.NEGATIVE_INFINITY
+    private var lastObservation: TimedVisionPose? = null
+    private var lastObservationAccepted = false
+    private var lastFieldPose = RobotPose(0.0, 0.0, 0.0)
+    var poseForAim: RobotPose? = null
+        private set
+    var rejection: String? = null
+        private set
 
     fun reset() {
         samplePoses.fill(null)
@@ -70,50 +84,96 @@ class VisionOdometryFusion {
         dh = 0.0
         fieldCos = 1.0
         fieldSin = 0.0
-        lastFrame = Double.NaN
-        lastCapture = Double.NEGATIVE_INFINITY
+        lastObservation = null
+        lastObservationAccepted = false
+        poseForAim = null
+        rejection = null
     }
 
-    fun update(now: Double, odometry: RobotPose, vision: TimedVisionPose?, gain: Double): RobotPose {
-        if (now.isFinite()) record(now, odometry)
-        if (vision != null && vision.frameId != lastFrame && vision.captureMillis >= lastCapture &&
-            vision.captureMillis.isFinite() && gain.isFinite() && vision.pose.xMeters.isFinite() &&
-            vision.pose.yMeters.isFinite() && vision.pose.headingRadians.isFinite()) {
-            val historical = at(vision.captureMillis)
-            if (historical != null) {
-                val w = gain.coerceIn(0.0,1.0)
-                // Blend the capture pose, then rebuild the rigid transform about that point.
-                // Rotating heading alone leaves future translation in the wrong field axes.
-                val predicted = fieldPose(historical)
-                val captureX = predicted.xMeters + w*(vision.pose.xMeters-predicted.xMeters)
-                val captureY = predicted.yMeters + w*(vision.pose.yMeters-predicted.yMeters)
-                dh = wrapAngle(dh+w*wrapAngle(vision.pose.headingRadians-predicted.headingRadians))
-                fieldCos = cos(dh)
-                fieldSin = sin(dh)
-                dx = captureX - (fieldCos * historical.xMeters - fieldSin * historical.yMeters)
-                dy = captureY - (fieldSin * historical.xMeters + fieldCos * historical.yMeters)
-                lastFrame=vision.frameId; lastCapture=vision.captureMillis
-            }
+    fun update(
+        sampleMillis: Double, odometry: RobotPose?, vision: TimedVisionPose?, gain: Double,
+        projectForAim: Boolean = false, nowMillis: Double = sampleMillis
+    ): RobotPose {
+        poseForAim = null
+        rejection = null
+        if (odometry == null || !odometry.isFinite() || !sampleMillis.isFinite()) {
+            // An interpolation must not bridge a period of invalid odometry.
+            if (sampleCount > 0) reset()
+            rejection = "Odometry unavailable"
+            return lastFieldPose
         }
-        return fieldPose(odometry)
+        record(sampleMillis, odometry)
+        if (vision != null) applyVision(odometry, vision, gain, projectForAim, nowMillis)
+        lastFieldPose = fieldPose(odometry)
+        return lastFieldPose
+    }
+
+    private fun applyVision(
+        odometry: RobotPose, vision: TimedVisionPose, gain: Double, projectForAim: Boolean, nowMillis: Double
+    ) {
+        val age = nowMillis - vision.captureMillis
+        val uncertainty = vision.uncertaintyMillis
+        val received = vision.receivedMillis ?: nowMillis
+        val previous = lastObservation
+        rejection = when {
+            !age.isFinite() || !received.isFinite() || !vision.pose.isFinite() || !vision.frameId.isFinite() ||
+                !gain.isFinite() || !uncertainty.isFinite() ||
+                uncertainty !in 0.0..HiveVisionTuning.maxClockUncertaintyMs -> "Invalid capture or clock estimate"
+            age > MAX_CAPTURE_AGE_MILLIS -> "Stale capture"
+            vision.captureMillis - received > uncertainty -> "Capture is in the future"
+            previous != null && (vision.captureMillis < previous.captureMillis ||
+                (vision.frameId == previous.frameId && vision != previous)) -> "Out-of-order capture"
+            else -> null
+        }
+        if (rejection != null) return
+
+        // Once classified, a frame cannot affect the transform again or become a different decision.
+        if (vision != previous || projectForAim) {
+            val historical = at(vision.captureMillis)
+            if (historical == null) {
+                rejection = "Waiting for odometry at capture"
+                return
+            }
+            if (vision != previous) {
+                lastObservation = vision
+                val predicted = fieldPose(historical)
+                val errorX = vision.pose.xMeters - predicted.xMeters
+                val errorY = vision.pose.yMeters - predicted.yMeters
+                val errorHeading = wrapAngle(vision.pose.headingRadians - predicted.headingRadians)
+                lastObservationAccepted = hypot(errorX, errorY) <= maxPositionErrorMeters &&
+                    abs(errorHeading) <= Math.toRadians(maxHeadingErrorDegrees)
+                if (lastObservationAccepted) {
+                    val weight = gain.coerceIn(0.0, 1.0)
+                    // Anchor heading corrections at the capture position.
+                    dh = wrapAngle(dh + weight * errorHeading)
+                    fieldCos = cos(dh)
+                    fieldSin = sin(dh)
+                    dx = predicted.xMeters + weight * errorX -
+                        (fieldCos * historical.xMeters - fieldSin * historical.yMeters)
+                    dy = predicted.yMeters + weight * errorY -
+                        (fieldSin * historical.xMeters + fieldCos * historical.yMeters)
+                }
+            }
+            if (projectForAim && lastObservationAccepted) poseForAim = project(odometry, vision.pose, historical)
+        }
+        if (!lastObservationAccepted) rejection = "Camera pose disagrees with odometry"
     }
 
     private fun fieldPose(odometry: RobotPose) = RobotPose(
         fieldCos * odometry.xMeters - fieldSin * odometry.yMeters + dx,
         fieldSin * odometry.xMeters + fieldCos * odometry.yMeters + dy,
-        wrapAngle(odometry.headingRadians+dh))
+        wrapAngle(odometry.headingRadians + dh)
+    )
 
-    /** Propagate one field-aligned vision pose using relative odometry, without moving odometry's origin. */
-    fun projectVisionToNow(currentOdometry: RobotPose, vision: TimedVisionPose): RobotPose? {
-        val capture=at(vision.captureMillis) ?: return null
-        val alignment = vision.pose.headingRadians - capture.headingRadians
+    private fun project(current: RobotPose, vision: RobotPose, capture: RobotPose): RobotPose {
+        val alignment = vision.headingRadians - capture.headingRadians
         val c = cos(alignment)
         val s = sin(alignment)
-        val dx=currentOdometry.xMeters-capture.xMeters
-        val dy=currentOdometry.yMeters-capture.yMeters
-        return RobotPose(vision.pose.xMeters + c * dx - s * dy,
-            vision.pose.yMeters + s * dx + c * dy,
-            wrapAngle(vision.pose.headingRadians+currentOdometry.headingRadians-capture.headingRadians))
+        val dx = current.xMeters - capture.xMeters
+        val dy = current.yMeters - capture.yMeters
+        return RobotPose(vision.xMeters + c * dx - s * dy,
+            vision.yMeters + s * dx + c * dy,
+            wrapAngle(vision.headingRadians + current.headingRadians - capture.headingRadians))
     }
 
     private fun index(offset: Int) = (oldest + offset) % HISTORY_CAPACITY

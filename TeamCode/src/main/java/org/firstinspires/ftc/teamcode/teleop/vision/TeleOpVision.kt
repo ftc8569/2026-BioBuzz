@@ -8,6 +8,7 @@ import org.firstinspires.ftc.teamcode.vision.SnapScriptVision
 import org.firstinspires.ftc.teamcode.vision.SnapVisionFrame
 import org.firstinspires.ftc.teamcode.vision.TimedVisionPose
 import org.firstinspires.ftc.teamcode.vision.VisionOdometryFusion
+import org.firstinspires.ftc.teamcode.vision.isFinite
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.sin
@@ -21,14 +22,13 @@ internal class TeleOpVision(private val camera: SnapScriptVision?) {
         private set
     var fusedFieldPose = odometryFieldPose
         private set
-    var poseForAim: RobotPose? = null
-        private set
+    val poseForAim: RobotPose? get() = fusion.poseForAim
 
     fun start() { camera?.start() }
     fun stop() { camera?.stop() }
     fun reset() = fusion.reset()
 
-    fun update(pose: Pose, projectForAim: Boolean) {
+    fun update(pose: Pose, sampleMillis: Double, projectForAim: Boolean, odometryReady: Boolean = true) {
         val heading = Math.toRadians(HiveVisionTuning.odometryStartHeadingDegrees)
         val x = pose.x() * METERS_PER_INCH
         val y = pose.y() * METERS_PER_INCH
@@ -38,23 +38,20 @@ internal class TeleOpVision(private val camera: SnapScriptVision?) {
             HiveVisionTuning.odometryStartYInches * METERS_PER_INCH + sin(heading) * x + cos(heading) * y,
             atan2(sin(fieldHeading), cos(fieldHeading))
         )
-        odometryFieldPose = odometry
-        val sample = camera?.read()
-        frame = sample ?: NO_CAMERA_FRAME
-        if (sample == null) {
-            fusedFieldPose = odometry
-            poseForAim = null
-            return
-        }
+        val validOdometry = odometry.takeIf { odometryReady && it.isFinite() }
+        if (validOdometry != null) odometryFieldPose = validOdometry
+        val sample = camera?.read() ?: NO_CAMERA_FRAME
         val packet = sample.packet
         val captureMillis = sample.captureMillis
         val uncertaintyMillis = sample.uncertaintyMillis
-        val timed = if (packet != null && captureMillis != null && uncertaintyMillis != null &&
-            uncertaintyMillis <= HiveVisionTuning.maxClockUncertaintyMs) {
-            TimedVisionPose(packet.robot, captureMillis, packet.cameraEntryMillis)
+        val timed = if (packet != null && captureMillis != null && uncertaintyMillis != null) {
+            TimedVisionPose(packet.robot, captureMillis, packet.cameraEntryMillis, uncertaintyMillis, sample.receivedMillis)
         } else null
-        fusedFieldPose = fusion.update(SnapScriptBridge.monotonicMillis(), odometry, timed, HiveVisionTuning.fusionGain)
-        poseForAim = if (projectForAim && timed != null) fusion.projectVisionToNow(odometry, timed) else null
+        fusedFieldPose = fusion.update(
+            sampleMillis, validOdometry, timed, HiveVisionTuning.fusionGain,
+            projectForAim, SnapScriptBridge.monotonicMillis()
+        )
+        frame = fusion.rejection?.let { sample.copy(status = it) } ?: sample
     }
 
     private companion object {

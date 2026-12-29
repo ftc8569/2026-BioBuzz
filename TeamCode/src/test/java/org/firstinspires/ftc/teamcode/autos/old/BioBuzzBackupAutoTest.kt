@@ -4,6 +4,8 @@ import com.pedropathing.follower.Follower
 import com.qualcomm.hardware.lynx.LynxModule
 import com.qualcomm.robotcore.hardware.HardwareMap
 import org.firstinspires.ftc.robotcore.external.Telemetry
+import org.firstinspires.ftc.teamcode.autos.stubAutoFollower
+import org.firstinspires.ftc.teamcode.autos.stubAutoPinpoint
 import org.firstinspires.ftc.teamcode.pedro.Constants
 import org.junit.Test
 import org.mockito.Mockito.*
@@ -14,6 +16,7 @@ class BioBuzzBackupAutoTest {
         val auto = BackupAutoRedLeft()
         val follower = mock(Follower::class.java)
         val hardware = mock(HardwareMap::class.java)
+        stubAutoPinpoint(hardware)
         val hub = mock(LynxModule::class.java)
         `when`(hardware.getAll(LynxModule::class.java)).thenReturn(listOf(hub))
         `when`(hub.bulkCachingMode).thenReturn(LynxModule.BulkCachingMode.AUTO)
@@ -22,7 +25,7 @@ class BioBuzzBackupAutoTest {
         auto.telemetry = mock(Telemetry::class.java)
 
         mockStatic(Constants::class.java).use { factory ->
-            factory.`when`<Follower> { Constants.create(hardware) }.thenReturn(follower)
+            stubAutoFollower(factory, hardware, follower)
             try {
                 auto.init()
                 auto.start()

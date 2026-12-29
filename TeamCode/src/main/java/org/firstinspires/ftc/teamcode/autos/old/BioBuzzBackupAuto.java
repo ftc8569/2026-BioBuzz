@@ -44,8 +44,6 @@ public abstract class BioBuzzBackupAuto extends GuardedAuto {
         Pose parkPose = p.of(parkX, parkY, endHeadingDeg);
 
         initializeFollower(startPose);
-        follower.update();
-
         setPhase("INIT path construction");
         toPark = Paths.line(startPose, parkPose)
                 .linear(Math.toRadians(startHeadingDeg), Math.toRadians(endHeadingDeg));

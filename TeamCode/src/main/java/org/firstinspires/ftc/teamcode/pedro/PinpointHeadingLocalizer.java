@@ -10,8 +10,16 @@ import com.pedropathing.math.Velocity;
  * heading in TeleOp, vision fusion, or dashboard code. */
 public final class PinpointHeadingLocalizer implements Localizer {
     private final Localizer sensor;
+    private final Runnable checkSample;
 
-    public PinpointHeadingLocalizer(Localizer sensor) { this.sensor = sensor; }
+    public PinpointHeadingLocalizer(Localizer sensor) {
+        this(sensor, () -> {});
+    }
+
+    public PinpointHeadingLocalizer(Localizer sensor, Runnable checkSample) {
+        this.sensor = sensor;
+        this.checkSample = checkSample;
+    }
 
     private static double wrap(double radians) {
         return Math.atan2(Math.sin(radians), Math.cos(radians));
@@ -22,7 +30,10 @@ public final class PinpointHeadingLocalizer implements Localizer {
     public static double toSensorHeading(double robotHeading) {
         return wrap(robotHeading / Constants.PINPOINT_HEADING_DIRECTION);
     }
-    @Override public void update() { sensor.update(); }
+    @Override public void update() {
+        sensor.update();
+        checkSample.run();
+    }
     @Override public void reset() { sensor.reset(); }
     @Override public void setPose(Pose pose) {
         sensor.setPose(new Pose(pose.x(), pose.y(), toSensorHeading(pose.heading())));

@@ -17,12 +17,14 @@ class ShootCommandTest {
         val intake = mock(IntakeSubsystem::class.java)
         var now = 0L
         var ready = false
+        var aligned = true
         var power = 0.0
-        val command = ShootCommand(follower, shooter, intake, nanoTime = { now })
+        val command = ShootCommand(follower, shooter, intake, nanoTime = { now }, aimReady = { aligned })
         init {
             `when`(follower.pose()).thenReturn(Pose(0.0, 0.0, 0.0))
             `when`(shooter.feedReady).thenAnswer { ready }
             `when`(shooter.blockerOpen).thenAnswer { ready }
+            `when`(shooter.blockerOpenIssued).thenAnswer { ready }
             doAnswer { power = it.getArgument(0); null }.`when`(intake).setPower(anyDouble())
             doAnswer { power = 0.0; null }.`when`(intake).forceStop()
             command.start()
@@ -98,5 +100,24 @@ class ShootCommandTest {
         assertFalse(rig.command.isDone)
         rig.step(2200)
         assertTrue(rig.command.isDone)
+    }
+
+    @Test fun `turret alignment gates the blocker and requires a fresh delay after losing aim`() {
+        val rig = Rig()
+        rig.ready = true
+        rig.step(0)
+        rig.step(200)
+        assertEquals(1.0, rig.power, 0.0)
+        clearInvocations(rig.shooter)
+        rig.aligned = false
+        rig.step(500)
+        assertEquals(0.0, rig.power, 0.0)
+        verify(rig.shooter).permitBlocker(false)
+        rig.aligned = true
+        rig.step(600)
+        rig.step(799)
+        assertEquals(0.0, rig.power, 0.0)
+        rig.step(800)
+        assertEquals(1.0, rig.power, 0.0)
     }
 }

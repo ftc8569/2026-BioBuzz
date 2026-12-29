@@ -28,6 +28,12 @@ abstract class PreloadParkAuto extends BioBuzzAuto {
     }
 
     @Override
+    protected double aimDegrees() {
+        if (blue) return parking == Parking.CLOSE ? AutoShotTuning.blueCloseDegrees : AutoShotTuning.blueFarDegrees;
+        return parking == Parking.CLOSE ? AutoShotTuning.redCloseDegrees : AutoShotTuning.redFarDegrees;
+    }
+
+    @Override
     protected Path buildPath(Pose start) {
         Pose control1 = pose(10.3025, 9.6131, 0.0);
         Pose control2;

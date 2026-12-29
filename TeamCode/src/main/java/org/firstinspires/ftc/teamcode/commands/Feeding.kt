@@ -24,16 +24,48 @@ internal object FeedControls {
 }
 
 /** Allow the blocker 200 ms to open before applying forward intake power. */
-internal class BlockerFeedDelay(private val nanoTime: () -> Long = System::nanoTime) {
+internal class BlockerFeedDelay(
+    private val useCommittedState: Boolean = false,
+    private val nanoTime: () -> Long = System::nanoTime
+) {
     private var openedAt: Long? = null
+    private var closedAt: Long? = null
+    private var betweenTargets = false
 
-    fun apply(power: Double, blockerOpen: Boolean): Double {
-        if (!blockerOpen) {
-            openedAt = null
-            return power
-        }
-        val now = nanoTime()
-        val start = openedAt ?: now.also { openedAt = it }
-        return if (power > 0.0 && now - start < 200_000_000L) 0.0 else power
+    fun remainingSeconds(): Double {
+        val elapsed = openedAt?.let { nanoTime() - it } ?: 0L
+        return (BLOCKER_TRAVEL_NS - elapsed).coerceIn(0L, BLOCKER_TRAVEL_NS) / 1_000_000_000.0
     }
+
+    fun recordBlockerCommit(open: Boolean?) {
+        if (open == null) {
+            closedAt = null
+            openedAt = null
+            betweenTargets = true
+        } else if (open) {
+            betweenTargets = false
+            if (openedAt == null) openedAt = nanoTime()
+            closedAt = null
+        } else if (openedAt != null || betweenTargets) {
+            betweenTargets = false
+            openedAt = null
+            closedAt = nanoTime()
+        }
+    }
+
+    fun apply(power: Double, blockerOpen: Boolean, waitForClose: Boolean = false): Double {
+        if (!useCommittedState) recordBlockerCommit(blockerOpen)
+        if (power <= 0.0) return power
+        val now = nanoTime()
+        return if (blockerOpen) {
+            val opened = openedAt ?: return 0.0
+            if (now - opened < BLOCKER_TRAVEL_NS) 0.0 else power
+        } else {
+            val closed = closedAt
+            if (waitForClose && (betweenTargets || openedAt != null || closed != null && now - closed < BLOCKER_TRAVEL_NS))
+                0.0 else power
+        }
+    }
+
+    private companion object { const val BLOCKER_TRAVEL_NS = 200_000_000L }
 }

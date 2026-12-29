@@ -54,7 +54,7 @@ class SnapScriptVisionTest {
     }
 
     @Test fun fusionRotatesFutureTranslationIntoVisionFrameDuringDropout() {
-        val fusion=VisionOdometryFusion()
+        val fusion = VisionOdometryFusion(maxPositionErrorMeters = 20.0, maxHeadingErrorDegrees = 90.0)
         val start=RobotPose(2.0,3.0,0.0)
         val vision=TimedVisionPose(RobotPose(10.0,20.0,Math.PI/2),100.0,1.0)
         fusion.update(100.0,start,vision,1.0)
@@ -69,7 +69,7 @@ class SnapScriptVisionTest {
     }
 
     @Test fun fusionBlendsHeadingAroundCapturePositionAndRotatesDelayedMotion() {
-        val fusion=VisionOdometryFusion()
+        val fusion = VisionOdometryFusion(maxHeadingErrorDegrees = 90.0)
         fusion.update(100.0,RobotPose(2.0,3.0,0.0),null,.5)
         val vision=TimedVisionPose(RobotPose(2.0,3.0,Math.PI/2),100.0,1.0)
         val moved=fusion.update(200.0,RobotPose(3.0,3.0,0.0),vision,.5)
@@ -94,38 +94,108 @@ class SnapScriptVisionTest {
 
 class VisionProjectionTest {
     @Test fun visionProjectionAlignsOdometryAxesAndCompensatesForMotion() {
-        val fusion=VisionOdometryFusion()
-        fusion.update(0.0,RobotPose(0.0,0.0,0.0),null,.15)
-        fusion.update(100.0,RobotPose(1.0,0.0,.2),null,.15)
-        val result=fusion.projectVisionToNow(RobotPose(1.0,0.0,.2),
-            TimedVisionPose(RobotPose(2.0,3.0,Math.PI/2),0.0,1.0))!!
-        assertEquals(2.0,result.xMeters,1e-9)
-        assertEquals(4.0,result.yMeters,1e-9)
-        assertEquals(Math.PI/2+.2,result.headingRadians,1e-9)
+        val fusion = VisionOdometryFusion(maxPositionErrorMeters = 4.0, maxHeadingErrorDegrees = 90.0)
+        fusion.update(0.0, RobotPose(0.0, 0.0, 0.0), null, .15)
+        val vision = TimedVisionPose(RobotPose(2.0, 3.0, Math.PI / 2), 0.0, 1.0)
+        val current = RobotPose(1.0, 0.0, .2)
+        val idle = fusion.update(100.0, current, vision, .15)
+        assertNull(fusion.poseForAim)
+        // Enabling aim during the same camera frame projects without blending again.
+        assertEquals(idle, fusion.update(110.0, current, vision, .15, projectForAim = true))
+        val result = fusion.poseForAim!!
+        assertEquals(2.0, result.xMeters, 1e-9)
+        assertEquals(4.0, result.yMeters, 1e-9)
+        assertEquals(Math.PI / 2 + .2, result.headingRadians, 1e-9)
     }
 
     @Test fun interpolatesAcrossHistoryWrapAndPrunesExpiredCaptures() {
-        val fusion = VisionOdometryFusion()
+        val fusion = VisionOdometryFusion(maxPositionErrorMeters = 2000.0)
         repeat(1100) { fusion.update(it.toDouble(), RobotPose(it.toDouble(), 0.0, 0.0), null, .15) }
         val current = RobotPose(1099.0, 0.0, 0.0)
         val capture = TimedVisionPose(RobotPose(10.0, 0.0, 0.0), 1023.5, 1.0)
-        assertEquals(85.5, fusion.projectVisionToNow(current, capture)!!.xMeters, 1e-9)
-        assertNull(fusion.projectVisionToNow(current, capture.copy(captureMillis = 75.0)))
-        fusion.update(3100.0, current, null, .15)
-        assertNull(fusion.projectVisionToNow(current, capture))
+        fusion.update(1099.0, current, capture, .15, projectForAim = true)
+        assertEquals(85.5, fusion.poseForAim!!.xMeters, 1e-9)
+        fusion.update(3100.0, current, capture, .15, projectForAim = true)
+        assertNull(fusion.poseForAim)
     }
 
     @Test fun captureAtRepeatedTimestampKeepsFirstRemainingSample() {
-        val fusion = VisionOdometryFusion()
+        val fusion = VisionOdometryFusion(maxPositionErrorMeters = 15.0)
         fusion.update(0.0, RobotPose(0.0, 0.0, 0.0), null, .15)
         fusion.update(0.0, RobotPose(1.0, 0.0, 0.0), null, .15)
         val current = RobotPose(2.0, 0.0, 0.0)
         val capture = TimedVisionPose(RobotPose(10.0, 0.0, 0.0), 0.0, 1.0)
-        assertEquals(12.0, fusion.projectVisionToNow(current, capture)!!.xMeters, 1e-9)
-        repeat(1023) { fusion.update(it + 1.0, current, null, .15) }
-        assertEquals(11.0, fusion.projectVisionToNow(current, capture)!!.xMeters, 1e-9)
+        fusion.update(.1, current, capture, .0, projectForAim = true)
+        assertEquals(12.0, fusion.poseForAim!!.xMeters, 1e-9)
+        repeat(1020) { fusion.update((it + 2) * .1, current, null, .15) }
+        fusion.update(103.0, current, capture, .0, projectForAim = true)
+        fusion.update(104.0, current, capture, .0, projectForAim = true)
+        assertEquals(11.0, fusion.poseForAim!!.xMeters, 1e-9)
         fusion.reset()
         fusion.update(0.0, RobotPose(3.0, 0.0, 0.0), null, .15)
-        assertEquals(9.0, fusion.projectVisionToNow(current, capture)!!.xMeters, 1e-9)
+        fusion.update(.1, current, capture, .0, projectForAim = true)
+        assertEquals(9.0, fusion.poseForAim!!.xMeters, 1e-9)
+    }
+
+    @Test fun rejectsAnOldCaptureEvenWhenItWasReceivedRecently() {
+        val fusion = VisionOdometryFusion()
+        val odometry = RobotPose(0.0, 0.0, 0.0)
+        fusion.update(0.0, odometry, null, 1.0)
+        val old = TimedVisionPose(RobotPose(.2, 0.0, 0.0), 10.0, 1.0, receivedMillis = 300.0)
+        assertEquals(odometry, fusion.update(300.0, odometry, old, 1.0, projectForAim = true))
+        assertNull(fusion.poseForAim)
+        assertEquals("Stale capture", fusion.rejection)
+    }
+
+    @Test fun futureCaptureOutsideUncertaintyStaysRejectedAsOdometryCatchesUp() {
+        val fusion = VisionOdometryFusion()
+        val odometry = RobotPose(0.0, 0.0, 0.0)
+        val future = TimedVisionPose(RobotPose(.2, 0.0, 0.0), 120.0, 1.0, 5.0, receivedMillis = 100.0)
+        fusion.update(100.0, odometry, future, 1.0, projectForAim = true)
+        assertEquals("Capture is in the future", fusion.rejection)
+        assertEquals(odometry, fusion.update(130.0, odometry, future, 1.0, projectForAim = true))
+        assertNull(fusion.poseForAim)
+    }
+
+    @Test fun waitsForOdometryAtCaptureEvenAfterControllerClockCatchesUp() {
+        val fusion = VisionOdometryFusion()
+        val start = RobotPose(0.0, 0.0, 0.0)
+        val capture = TimedVisionPose(RobotPose(.2, 0.0, 0.0), 105.0, 1.0, 10.0, receivedMillis = 100.0)
+        assertEquals(start, fusion.update(100.0, start, capture, 1.0, projectForAim = true, nowMillis = 108.0))
+        assertNull(fusion.poseForAim)
+        val moved = RobotPose(.2, 0.0, 0.0)
+        fusion.update(110.0, moved, capture, 1.0, projectForAim = true)
+        assertEquals(.3, fusion.poseForAim!!.xMeters, 1e-9)
+    }
+
+    @Test fun gatesOutliersAgainstPriorBeforeTheyCanAffectBothPoseConsumers() {
+        val fusion = VisionOdometryFusion()
+        val odometry = RobotPose(0.0, 0.0, 0.0)
+        val far = TimedVisionPose(RobotPose(.5, 0.0, 0.0), 100.0, 1.0)
+        assertEquals(odometry, fusion.update(100.0, odometry, far, 1.0, projectForAim = true))
+        assertNull(fusion.poseForAim)
+        assertEquals("Camera pose disagrees with odometry", fusion.rejection)
+        val wrongHeading = TimedVisionPose(RobotPose(.1, 0.0, Math.toRadians(20.0)), 110.0, 2.0)
+        assertEquals(odometry, fusion.update(110.0, odometry, wrongHeading, 1.0, projectForAim = true))
+        assertNull(fusion.poseForAim)
+        val good = TimedVisionPose(RobotPose(.2, 0.0, 0.0), 120.0, 3.0)
+        assertEquals(good.pose, fusion.update(120.0, odometry, good, 1.0, projectForAim = true))
+        assertEquals(good.pose, fusion.poseForAim)
+    }
+
+    @Test fun invalidOdometryHoldsDisplayClearsAimAndDoesNotBridgeHistory() {
+        val fusion = VisionOdometryFusion()
+        val odometry = RobotPose(0.0, 0.0, 0.0)
+        val capture = TimedVisionPose(RobotPose(.2, 0.0, 0.0), 100.0, 1.0)
+        fusion.update(100.0, odometry, capture, 1.0, projectForAim = true)
+        assertNotNull(fusion.poseForAim)
+        val invalid = RobotPose(Double.NaN, 0.0, 0.0)
+        assertEquals(capture.pose, fusion.update(110.0, invalid, capture, 1.0, projectForAim = true))
+        assertNull(fusion.poseForAim)
+        assertEquals(odometry, fusion.update(120.0, odometry, capture, 1.0, projectForAim = true))
+        assertNull(fusion.poseForAim)
+        val fresh = capture.copy(captureMillis = 125.0, frameId = 2.0)
+        assertEquals(fresh.pose, fusion.update(130.0, odometry, fresh, 1.0, projectForAim = true))
+        assertEquals(fresh.pose, fusion.poseForAim)
     }
 }

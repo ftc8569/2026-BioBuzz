@@ -38,11 +38,9 @@ background image. Three independent bounded trails and concentric heading marker
   marker disappears after missing/stale vision; historical trail remains.
 - **Green — fused**: odometry propagation with a complementary vision correction.
 
-Telemetry includes the color legend, all three XY/heading values, both visible
-hive CAD-relative angles and down-side classifications, clock uncertainty,
-status, and nominal/mapped camera-offset state. Gamepad 1 right-stick click
-toggles detailed telemetry and Field plot updates together. The plot starts
-fresh trails when detailed logging resumes.
+Click Gamepad 1's right stick to enable detailed telemetry and Field plot
+updates. The plot starts with fresh trails each time you enable it. Use the
+HIVE and Pinpoint Diagnostic for camera timing, geometry, and HIVE tip readings.
 
 Before starting, set `HiveVisionTuning.odometryStartXInches`,
 `odometryStartYInches`, and `odometryStartHeadingDegrees` to the field pose of
@@ -58,7 +56,12 @@ Other `HiveVisionTuning` fields:
 - `fusionGain`: defaults to 0.15, clamped to [0,1], applied once per NEW vision
   observation, not once per robot loop. 0 means pure odometry.
 - `maxClockUncertaintyMs`: defaults to 50; less certain/unsynchronized vision is
-  still displayed raw but is excluded from fusion.
+  still displayed raw and is excluded from fusion and aiming.
+- `maxPositionErrorMeters` and `maxHeadingErrorDegrees` default to 0.30 m
+  and 10 degrees. Both are loaded when TeleOp initializes. A capture must agree
+  with the field-aligned odometry prediction at capture time within both limits.
+  This applies to the first observation as well, so calibrate the starting field
+  pose and camera mount before relying on fusion or aiming.
 
 ## Fusion and time
 
@@ -69,8 +72,18 @@ transform: both position and all subsequent XY displacement rotate by the
 heading alignment. Heading corrections are anchored at the capture position,
 so changing orientation does not rotate the robot's position around the origin.
 Delayed observations therefore also rotate movement since capture correctly.
-Duplicate, out-of-history or out-of-order observations are skipped. During a
-vision dropout, the same transform continues to align odometry movement.
+The control loop stamps Pinpoint immediately after acquisition and uses the same
+monotonic clock as the camera estimates. Capture estimates older than 250 ms,
+ahead of their receive time by more than their clock uncertainty, outside
+odometry history, or out of order are excluded from fusion and aim. A timestamp
+inside the uncertainty bound still needs odometry samples covering its estimated
+capture time. A duplicate accepted observation can support aim until it expires
+and contributes only one fusion correction. Rejected captures remain visible
+on the raw trace while they are still being received, with the rejection shown
+in telemetry. During a camera dropout, the existing transform continues to
+align valid odometry. When Pinpoint is unready or returns nonfinite pose values,
+the displayed estimates hold their last values, aiming is unavailable, and
+fusion restarts with new history once valid odometry returns.
 Pinpoint itself is not reset; cyan remains independent nominal odometry while
 green is the corrected field pose. The configured fusion gain controls how
 quickly alignment converges; gain 1 fully aligns each accepted capture. This is
@@ -152,7 +165,9 @@ an ambiguous cell. This center is the modeled **tag-cluster/cell-center proxy**,
 not a calibrated opening aim point or a ballistic shooting solution. No shooter
 speed, elevation, or projectile lead control is added here.
 
-Aim uses a fresh synchronized vision pose propagated from its estimated capture
+Aim projects the accepted vision pose only while the driver requests shooting in
+automatic mode, or while the legacy heading lock is armed (including the toggle
+frame). Aim uses a fresh synchronized vision pose propagated from its estimated capture
 time using relative odometry, with odometry axes aligned to the vision heading.
 This preserves local odometry's independent origin and avoids aiming from a
 camera pose delayed by transport. It does not feed the displayed fused estimate

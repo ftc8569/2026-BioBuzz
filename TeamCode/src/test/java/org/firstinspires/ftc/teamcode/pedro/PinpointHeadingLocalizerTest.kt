@@ -1,5 +1,8 @@
 package org.firstinspires.ftc.teamcode.pedro
 
+import com.pedropathing.algorithm.Algorithm
+import com.pedropathing.drivetrain.Drivetrain
+import com.pedropathing.follower.Follower
 import com.pedropathing.localization.Localizer
 import com.pedropathing.localization.MotionState
 import com.pedropathing.math.Pose
@@ -10,6 +13,25 @@ import org.mockito.Mockito.*
 import org.mockito.ArgumentCaptor
 
 class PinpointHeadingLocalizerTest {
+    @Test fun rejectsAnUnhealthySampleBeforePedroCommandsTheDrivetrain() {
+        val sensor = mock(Localizer::class.java)
+        val drivetrain = mock(Drivetrain::class.java)
+        val algorithm = mock(Algorithm::class.java)
+        val sampleCheck = mock(Runnable::class.java)
+        val follower = Follower(PinpointHeadingLocalizer(sensor, sampleCheck), drivetrain, algorithm)
+        follower.hold(Pose(0.0, 0.0, 0.0))
+        val fault = IllegalStateException("Pinpoint status: FAULT_BAD_READ")
+        doThrow(fault).`when`(sampleCheck).run()
+
+        assertSame(fault, assertThrows(IllegalStateException::class.java) { follower.update() })
+        inOrder(sensor, sampleCheck).apply {
+            verify(sensor).update()
+            verify(sampleCheck).run()
+        }
+        verify(sensor, times(1)).update()
+        verifyNoInteractions(drivetrain, algorithm)
+    }
+
     @Test fun sensorClockwiseHeadingAndRateBecomeCounterclockwisePositive() {
         val sensor=mock(Localizer::class.java)
         `when`(sensor.state()).thenReturn(MotionState.ofVelocity(Pose(4.0,8.0,-.5),Velocity(1.0,2.0,-.1)))

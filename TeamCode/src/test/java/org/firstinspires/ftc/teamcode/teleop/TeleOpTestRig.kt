@@ -5,6 +5,7 @@ import com.pedropathing.localization.Localizer
 import com.pedropathing.localization.MotionState
 import com.pedropathing.math.Pose
 import com.pedropathing.math.Velocity
+import com.qualcomm.hardware.gobilda.GoBildaPinpointDriver
 import com.qualcomm.hardware.lynx.LynxModule
 import com.qualcomm.robotcore.hardware.DcMotor
 import com.qualcomm.robotcore.hardware.DcMotorController
@@ -12,6 +13,7 @@ import com.qualcomm.robotcore.hardware.DcMotorEx
 import com.qualcomm.robotcore.hardware.Gamepad
 import com.qualcomm.robotcore.hardware.HardwareMap
 import com.qualcomm.robotcore.hardware.Servo
+import com.qualcomm.robotcore.hardware.ServoImplEx
 import com.qualcomm.robotcore.hardware.VoltageSensor
 import com.qualcomm.robotcore.hardware.configuration.typecontainers.MotorConfigurationType
 import dev.nextftc.core.commands.CommandManager
@@ -24,7 +26,9 @@ import org.mockito.Mockito.*
 internal class TeleOpTestRig(
     private val camera: SnapScriptVision? = null,
     nanoTime: () -> Long = { 0L },
-    private val runFrameworkLoop: Boolean = false
+    private val runFrameworkLoop: Boolean = false,
+    private val useMatchDefault: Boolean = false,
+    private val showDetails: Boolean = !useMatchDefault
 ) {
     val profiler = LoopProfiler(nanoTime)
     var displayNanos = 0L
@@ -48,7 +52,7 @@ internal class TeleOpTestRig(
             `when`(motor.controller).thenReturn(controller)
         }
     }
-    val servo = mock(Servo::class.java)
+    val servo = mock(ServoImplEx::class.java)
     val hub = mock(LynxModule::class.java)
     val physical = mock(Localizer::class.java)
     var pose: Pose = Pose.zero()
@@ -67,18 +71,33 @@ internal class TeleOpTestRig(
     }
 
     fun configure() {
-        op.configureRobot({ physical }, { camera })
+        if (useMatchDefault) {
+            val pinpoint = mock(GoBildaPinpointDriver::class.java)
+            `when`(pinpoint.deviceStatus).thenReturn(GoBildaPinpointDriver.DeviceStatus.READY)
+            `when`(hardware.get(GoBildaPinpointDriver::class.java, "pinpoint")).thenReturn(pinpoint)
+            op.configureRobot({ physical }, { camera }, showDetails = showDetails)
+        } else {
+            op.configureRobot({ physical }, { camera }, automaticMode = false, showDetails = showDetails)
+        }
+    }
+
+    fun referenceBlocker() {
+        op.gamepad2.y = true
+        op.onWaitForStart()
+        op.gamepad2.y = false
+        clearInvocations(telemetry)
     }
 
     fun start() {
         configure()
+        referenceBlocker()
         op.onStartButtonPressed()
         clearHardware()
     }
 
     fun runLoops(vararg frames: () -> Unit) {
         check(runFrameworkLoop)
-        doAnswer { configure(); null }.`when`(op).onInit()
+        doAnswer { configure(); referenceBlocker(); null }.`when`(op).onInit()
         doReturn(false).`when`(op).opModeInInit()
         doReturn(false).`when`(op).isStopRequested
         val remaining = frames.iterator()

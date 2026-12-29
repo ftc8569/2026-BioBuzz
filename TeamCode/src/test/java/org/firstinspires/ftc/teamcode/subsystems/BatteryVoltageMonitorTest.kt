@@ -13,15 +13,18 @@ class BatteryVoltageMonitorTest {
         val second = mock(VoltageSensor::class.java)
         val monitor = BatteryVoltageMonitor(listOf(first, second))
         assertEquals(12.0, monitor.voltage, 0.0)
+        assertFalse(monitor.sample.valid)
         `when`(first.voltage).thenReturn(14.0)
         `when`(second.voltage).thenReturn(10.0)
         monitor.pollOnce()
         assertEquals(10.0, monitor.voltage, 0.0)
+        assertTrue(monitor.sample.valid)
         for (invalid in listOf(0.0, -1.0, Double.NaN, Double.POSITIVE_INFINITY)) {
             `when`(first.voltage).thenReturn(invalid)
             `when`(second.voltage).thenReturn(invalid)
             monitor.pollOnce()
             assertEquals(12.0, monitor.voltage, 0.0)
+            assertFalse(monitor.sample.valid)
         }
     }
 

@@ -22,6 +22,8 @@ class HiveVisionTuning {
         @JvmField @Volatile var odometryStartYInches = 0.0
         @JvmField @Volatile var odometryStartHeadingDegrees = 0.0
         @JvmField @Volatile var maxClockUncertaintyMs = 50.0
+        @JvmField @Volatile var maxPositionErrorMeters = 0.30
+        @JvmField @Volatile var maxHeadingErrorDegrees = 10.0
     }
 }
 

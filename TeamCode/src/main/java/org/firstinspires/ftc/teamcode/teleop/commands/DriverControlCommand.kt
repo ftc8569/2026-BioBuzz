@@ -128,9 +128,11 @@ internal class DriverControlCommand(
 
     override fun stop(interrupted: Boolean) {
         hiveAutoAim.cancel()
-        shootingHold.stop()
+        releaseHold()
         drive.stop()
     }
+
+    fun releaseHold() = shootingHold.stop()
 
     private fun wrapAngle(angle: Double): Double {
         var wrapped = angle

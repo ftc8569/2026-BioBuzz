@@ -1,34 +1,22 @@
 # BioBuzzTeleOp loop timing
 
 `BioBuzzTeleOp` measures every call to the major loop sections using a monotonic
-nanosecond clock. It publishes one-second windows in milliseconds:
+nanosecond clock. Quiet mode is the default. Driver Station and Panels telemetry refresh at up to
+5 Hz and display the current loop interval and a one-second summary with
+average, p95, p99, and maximum. Pollen occupancy and automatic match status
+stay visible.
 
-- Driver Station and Panels telemetry: rows beginning with `Timing:`.
-- Robot Controller logs: tag `BioBuzzLoop`, one report per second.
+Click **Gamepad 1's right stick** to show detailed per-stage timing, shooter
+and vision readings, and the Panels field plot. Detailed timing reports go to
+the `BioBuzzLoop` Robot Controller log once per second. Only stages that ran
+during the window are listed. Click again to return to quiet mode.
 
-Each row contains `avg`, `max`, and `n` (number of calls in that window). The maximum
-retains occasional stalls that an average would hide. A section that did not run
-is marked `not called in this window`; it is not counted as a zero-duration call.
-The first report appears after one second of active operation. Formatting is done
-once per report, and telemetry reuses those strings between reports.
-
-## Toggle detailed logging
-
-Click **Gamepad 1's right stick** to toggle detailed diagnostics. Detailed logging
-starts enabled. Release and click again to switch back.
-
-When disabled, Driver Station and Panels still display `Loop interval (ms)` and
-all `Timing:` rows. Section profiling and `BioBuzzLoop` reports continue without
-resetting the measurement window. Quiet mode skips detailed telemetry, the
-Panels field plot, and diagnostics-only motor reads. Turning details back on
-starts fresh drive encoder deltas and field trails.
-
-Detailed telemetry samples drive encoders and diagnostic shooter readings at
-the display cadence (at most 20 frames per second). Drive encoder deltas
-represent travel since the preceding display sample. Active LQR reads shooter
-1 velocity on every control frame. Hub bulk reads run once for each hub needed
-in that frame. Robot controls, Pinpoint localization, and background voltage
-polling run on their normal schedules in both display modes.
+Automatic match mode commits joystick drive before polling sensors. Pinpoint
+and vision fusion update at up to 50 Hz while the shoot request is idle and on
+each control frame while aiming. The chassis-aim mode updates pose every frame.
+Drive encoder deltas are sampled for chassis-aim details only. Active LQR
+samples the primary flywheel every frame. Beam and turret reads share the hub
+cache with any required motor feedback.
 
 ## Scheduler and total-loop measurement
 
@@ -54,7 +42,8 @@ workaround if the NextFTC dependency is upgraded.
 | Loop interval | Time between successive loop starts, including between-loop scheduling delays |
 | Loop work total | Work between the NextFTC pre-update and post-update hooks, including reporting and bulk-cache clearing |
 | Drive total | The entire driver-control callback, including its nested sections |
-| Hub bulk read transactions | Explicit bulk fetch from each hub needed for control or detailed telemetry |
+| Hub cache refresh and explicit bulk reads | Clear hub caches and prime them for required motor feedback |
+| Pollen beam and turret reads | Beam and turret reads, including on-demand hub transactions |
 | Drive encoder reads | Four cached drive encoder reads and delta calculations on detailed display frames |
 | Pinpoint location read | Normal Pinpoint update and pose conversion |
 | Pinpoint initial pose write | Starting-pose write when the OpMode starts |

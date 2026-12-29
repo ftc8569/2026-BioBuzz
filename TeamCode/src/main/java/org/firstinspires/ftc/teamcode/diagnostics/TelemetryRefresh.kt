@@ -1,7 +1,8 @@
 package org.firstinspires.ftc.teamcode.diagnostics
 
-/** Match the 50 ms display interval without formatting or publishing on every PID tick. */
+/** Limit display work independently of the control loop. */
 class TelemetryRefresh @JvmOverloads constructor(
+    private val intervalNanos: Long = 50_000_000L,
     private val nanoTime: () -> Long = System::nanoTime
 ) {
     private var lastRefresh: Long? = null
@@ -11,7 +12,7 @@ class TelemetryRefresh @JvmOverloads constructor(
     fun isDue(): Boolean {
         val now = nanoTime()
         val previous = lastRefresh
-        if (previous != null && now - previous < 50_000_000L) return false
+        if (previous != null && now - previous < intervalNanos) return false
         lastRefresh = now
         return true
     }

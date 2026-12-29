@@ -38,12 +38,15 @@ class PhasedSubsystemTest {
 
     @Test fun `shooter reads once then computes and reports without hardware and commits final outputs`() {
         val m1 = motor("shooter1")
+        `when`(map.get(DcMotorEx::class.java, "driveFL")).thenReturn(m1)
         val m2 = motor("shooter2")
-        val servo = mock(Servo::class.java)
+        val servo = mock(ServoImplEx::class.java)
         `when`(map.get(Servo::class.java, "blocker")).thenReturn(servo)
         `when`(map.getAll(VoltageSensor::class.java)).thenReturn(emptyList())
-        val shooter = ShooterSubsystem(map) { 0L }
+        var now = 0L
+        val shooter = ShooterSubsystem(map) { now }
         shooter.enablePhasedIo()
+        shooter.confirmBlockerClosed()
         shooter.startBlockerControl()
         clearInvocations(m1, m2, servo)
         shooter.beginFrame()
@@ -66,6 +69,7 @@ class PhasedSubsystemTest {
         clearInvocations(m1, m2, servo)
         shooter.commitOutputs()
         verifyNoInteractions(m1, m2, servo)
+        now += 150_000_000
         shooter.forceStop()
         verify(m1).power = 0.0
         verify(m2).power = 0.0
@@ -90,15 +94,18 @@ class PhasedSubsystemTest {
     }
     @Test fun `shooter keeps feedback and voltage stable throughout one frame`() {
         val m1 = motor("shooter1")
+        `when`(map.get(DcMotorEx::class.java, "driveFL")).thenReturn(m1)
         val m2 = motor("shooter2")
-        val servo = mock(Servo::class.java)
+        val servo = mock(ServoImplEx::class.java)
         val voltage = mock(VoltageSensor::class.java)
         `when`(map.get(Servo::class.java, "blocker")).thenReturn(servo)
         `when`(map.getAll(VoltageSensor::class.java)).thenReturn(listOf(voltage))
         `when`(voltage.voltage).thenReturn(12.0)
         `when`(m1.velocity).thenReturn(100.0)
-        val shooter = ShooterSubsystem(map) { 0L }
+        var now = 0L
+        val shooter = ShooterSubsystem(map) { now }
         shooter.enablePhasedIo()
+        shooter.confirmBlockerClosed()
         shooter.startBlockerControl()
         shooter.batteryVoltage.pollOnce()
         shooter.beginFrame()
