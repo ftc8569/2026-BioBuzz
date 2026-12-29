@@ -1,0 +1,282 @@
+// OpenCV supplies a threshold mask and contour geometry. All tests for whether
+// a contour is a floor ball, a stack or a clump are independent of the host.
+pub struct DogVision {
+    pub yellow_min: u64 = 24
+    pub yellow_max: u64 = 36
+    pub yellow_s: u64 = 78
+    pub yellow_v: u64 = 90
+    pub yellow_sat_min: u64 = 21
+    pub yellow_sat_s: u64 = 190
+    pub yellow_peak: u64 = 205
+    pub red_low_max: u64 = 8
+    pub red_high_min: u64 = 170
+    pub red_s: u64 = 140
+    pub red_v: u64 = 70
+    pub red_peak: u64 = 135
+    pub blue_min: u64 = 107
+    pub blue_max: u64 = 125
+    pub blue_s: u64 = 140
+    pub blue_v: u64 = 40
+    pub blue_peak: u64 = 115
+    pub fit_cut_balls: bool = true
+    pub drop_stacked: bool = true
+    pub min_area: f64 = 40.0
+    pub max_area_fraction: f64 = 0.25
+    pub min_fill: f64 = 0.55
+    pub clump_colors: str = "Y"
+    pub clump_min_area: f64 = 150.0
+    pub clump_min_solidity: f64 = 0.75
+    pub clump_max_aspect: f64 = 3.0
+    pub open_px: u64 = 3
+    pub shrink: u64 = 1
+}
+
+pub fn dog_hsv(v: DogVision, color: u8, hue: u64, sat: u64, value: u64) -> bool {
+    match color {
+        'Y' => value >= v.yellow_v && ((hue >= v.yellow_min && hue <= v.yellow_max && sat >= v.yellow_s) ||
+                                     (hue >= v.yellow_sat_min && hue < v.yellow_min && sat >= v.yellow_sat_s))
+        'R' => value >= v.red_v && sat >= v.red_s && (hue <= v.red_low_max || (hue >= v.red_high_min && hue <= 180))
+        'B' => value >= v.blue_v && sat >= v.blue_s && hue >= v.blue_min && hue <= v.blue_max
+        _ => false
+    }
+}
+
+// 90th percentile of OpenCV V within a masked bounding box.
+pub fn dog_peak(hsv: [u8], mask: [u8]) -> f64 requires hsv.len() >= 3*mask.len() {
+    let hist: [u64; 256] = [0; 256]
+    let n: u64 = 0
+    for i in 0..mask.len() {
+        if mask[i] == 0 { continue }
+        hist[hsv[3*i+2].to_u64()] += 1
+        n += 1
+    }
+    if n == 0 { return 0.0 }
+    let rank = 0.9*(n-1).to_f64()
+    let k = rank.to_u64()
+    let seen: u64 = 0
+    let low: f64 = -1.0
+    for i in 0..256 {
+        seen += hist[i]
+        if seen > k && low < 0.0 { low = i.to_f64() }
+        if seen > k+1 || (seen > k && k+1 >= n) {
+            return low + (rank-k.to_f64())*(i.to_f64()-low)
+        }
+    }
+    0.0
+}
+
+priv fn dog_circle(points: [DogXY]) -> Option<DogCircle> {
+    if points.len() < 8 { return .None }
+    let n = points.len().to_f64()
+    let mx: f64 = 0.0
+    let my: f64 = 0.0
+    for p in points {
+        mx += p.x
+        my += p.y
+    }
+    mx /= n
+    my /= n
+    let xx: f64 = 0.0
+    let xy: f64 = 0.0
+    let yy: f64 = 0.0
+    let xz: f64 = 0.0
+    let yz: f64 = 0.0
+    let total: f64 = 0.0
+    for p in points {
+        let x = p.x-mx
+        let y = p.y-my
+        let z = x*x+y*y
+        xx += x*x
+        xy += x*y
+        yy += y*y
+        xz += x*z
+        yz += y*z
+        total += z
+    }
+    let det = 4.0*(xx*yy-xy*xy)
+    if abs64(det) < 1.0e-9 { return .None }
+    let a = (2.0*xz*yy-2.0*yz*xy)/det
+    let b = (2.0*yz*xx-2.0*xz*xy)/det
+    let r2 = total/n + a*a + b*b
+    if r2 <= 0.0 { return .None }
+    .Some(DogCircle { x: mx+a, y: my+b, radius: root(r2) })
+}
+
+priv fn dog_residual(p: DogXY, c: DogCircle) -> f64 { abs64(hypot2(p.x-c.x, p.y-c.y)-c.radius) }
+
+pub fn dog_cut(outline: [DogXY], width: f64, height: f64, enclosing_radius: f64) -> Option<DogCircle> {
+    let edge = false
+    let keep: Vec<DogXY> = []
+    for p in outline {
+        if p.x <= 2.0 || p.y <= 2.0 || p.x+1.0 >= width-2.0 || p.y+1.0 >= height-2.0 { edge = true }
+        if p.x > 3.0 && p.y > 3.0 && p.x < width-4.0 && p.y < height-4.0 { keep.push(p) }
+    }
+    if !edge { return .None }
+    let .Some(initial) = dog_circle(keep) else { return .None }
+    // Leave dents and shadows out of the second fit.
+    let offsets = keep.map { p => dog_residual(p,initial) }
+    offsets.sort_by { a, b => if a < b { .Less } else if a > b { .Greater } else { .Equal } }
+    let n = offsets.len()
+    let limit = std.f64.max(1.0, offsets[n/2]+offsets[(n-1)/2])
+    keep.retain { p => dog_residual(p,initial) <= limit }
+    let .Some(c) = dog_circle(keep) else { return .None }
+    let total: f64 = 0.0
+    for p in keep {
+        let off = dog_residual(p,c)
+        total += off*off
+    }
+    if c.radius < 0.9*enclosing_radius || c.radius > 3.0*enclosing_radius ||
+       root(total/keep.len().to_f64()) > 0.08*c.radius { return .None }
+    .Some(c)
+}
+
+pub fn dog_visible_area(c: DogCircle, width: u64, height: u64) -> f64 {
+    let x0 = std.f64.max(0.0, (c.x-c.radius).trunc()-1.0).to_u64()
+    let y0 = std.f64.max(0.0, (c.y-c.radius).trunc()-1.0).to_u64()
+    let x1 = (c.x+c.radius).trunc()+2.0
+    let y1 = (c.y+c.radius).trunc()+2.0
+    if x1 <= 0.0 || y1 <= 0.0 { return 0.0 }
+    let n: f64 = 0.0
+    for y in y0..std.num.min(height,y1.to_u64()) {
+        let dy = y.to_f64()-c.y
+        for x in x0..std.num.min(width,x1.to_u64()) {
+            let dx = x.to_f64()-c.x
+            if dx*dx+dy*dy <= c.radius*c.radius { n += 1.0 }
+        }
+    }
+    n
+}
+
+pub fn dog_column(mask: [u8], width: u64, height: u64, c: DogCircle) -> bool {
+    if mask.len() < width*height { return false }
+    let x0 = (c.x-0.8*c.radius).clamp(0.0,width.to_f64()).to_u64()
+    let x1 = (c.x+0.8*c.radius).clamp(0.0,width.to_f64()).to_u64()
+    let bands: [f64; 3] = [1.2, 3.0, 5.0]
+    for i in 0..2 {
+        let y0 = (c.y-bands[i+1]*c.radius).clamp(0.0,height.to_f64()).to_u64()
+        let y1 = (c.y-bands[i]*c.radius).clamp(0.0,height.to_f64()).to_u64()
+        if x0+3 > x1 || y0+3 > y1 { return false }
+        let filled: f64 = 0.0
+        for y in y0..y1 {
+            for x in x0..x1 {
+                if mask[y*width+x] != 0 { filled += 1.0 }
+            }
+        }
+        if filled < 0.4*(y1-y0).to_f64()*(x1-x0).to_f64() { return false }
+    }
+    true
+}
+
+@derive(Copy)
+pub struct DogBlob {
+    pub det: DogDetection
+    pub fill: f64
+    pub area: f64
+    pub clump: bool = false
+    pub stacked: bool = false
+}
+
+@derive(Copy)
+pub struct DogStack { pub x: f64, pub y: f64, pub width: f64, pub height: f64, pub color: u8 }
+
+pub struct DogBlobs { pub blobs: Vec<DogBlob> = [], pub stacks: Vec<DogStack> = [] }
+
+pub struct DogContour {
+    pub outline: Vec<DogXY> = []
+    pub enclosing: DogCircle
+    pub box: DogStack
+    pub area: f64
+    pub peak: f64
+    pub short: f64 = 0.0
+    pub long: f64 = 0.0
+    pub hull_area: f64 = 0.0
+    pub centroid: DogXY = DogXY { x: 0.0, y: 0.0 }
+}
+
+pub fn dog_full(coord: f64, shrink: f64) -> f64 { (coord+0.5)*shrink-0.5 }
+
+pub fn dog_collect(mut out: DogBlobs, v: DogVision, contour: DogContour, width: u64, height: u64, mask: [u8]) {
+    let k = std.num.clamp(v.shrink, 1, 4).to_f64()
+    let area = contour.area
+    let max_area = v.max_area_fraction*height.to_f64()*width.to_f64()
+    if area <= v.min_area/(k*k) || area >= max_area { return }
+    let circle = contour.enclosing
+    let radius = circle.radius
+    let fill = if radius > 0.0 { area/(std.f64.PI*radius*radius) } else { 0.0 }
+    if v.fit_cut_balls {
+        if dog_cut(contour.outline, width.to_f64(), height.to_f64(), radius) is .Some(whole) {
+            let seen = dog_visible_area(whole, width, height)
+            if seen > 0.0 && area/seen >= v.min_fill {
+                circle = whole
+                fill = std.f64.min(1.0,area/seen)
+            }
+        }
+    }
+    let box = contour.box
+    let color = box.color
+    let clump = fill < v.min_fill
+    let upright = clump && box.height >= 1.6*box.width
+    if clump {
+        if area < v.clump_min_area/(k*k) { return }
+        if upright {
+            out.stacks.push(DogStack { x: box.x*k, y: box.y*k, width: box.width*k, height: box.height*k, color })
+        }
+        let allowed = false
+        for i in 0..v.clump_colors.len() {
+            if v.clump_colors.byte(i) == color { allowed = true }
+        }
+        if !allowed || contour.short <= 0.0 || contour.long/contour.short > v.clump_max_aspect ||
+           contour.hull_area <= 0.0 || area/contour.hull_area < v.clump_min_solidity { return }
+        circle = DogCircle { x: contour.centroid.x, y: contour.centroid.y, radius: root(area/std.f64.PI) }
+    }
+    let peak = match color { 'R' => v.red_peak, 'Y' => v.yellow_peak, _ => v.blue_peak }
+    if contour.peak < peak.to_f64() { return }
+    let det = DogDetection { u: dog_full(circle.x,k), v: dog_full(circle.y,k), radius: circle.radius*k, color }
+    let stacked = upright || (!clump && dog_column(mask, width, height, circle))
+    out.blobs.push(DogBlob { det, fill, area: area*k*k, clump, stacked })
+}
+
+pub fn dog_mark(mut out: DogBlobs) {
+    for i in 0..out.blobs.len() {
+        let a = out.blobs[i].det
+        if out.blobs[i].clump || a.radius <= 0.0 { continue }
+        for s in out.stacks {
+            let half = s.width/2.0
+            if s.color != a.color || half <= 0.0 { continue }
+            let ratio = a.radius/half
+            let gap = std.f64.max(a.v-(s.y+s.height), s.y-a.v)
+            if ratio >= 0.8 && ratio <= 1.25 && abs64(a.u-(s.x+half)) <= 0.7*std.f64.max(a.radius,half) &&
+               gap >= -0.6*a.radius && gap <= 2.0*a.radius { out.blobs[i].stacked = true }
+        }
+        for j in 0..out.blobs.len() {
+            let b = out.blobs[j].det
+            if i == j || a.color != b.color || out.blobs[j].clump { continue }
+            let r = std.f64.max(a.radius,b.radius)
+            let ratio = b.radius/a.radius
+            let d = abs64(a.v-b.v)
+            if ratio >= 0.85 && ratio <= 1.18 && abs64(a.u-b.u) <= 0.7*r && d >= 1.3*r && d <= 2.9*r {
+                out.blobs[i].stacked = true
+                break
+            }
+        }
+    }
+}
+
+pub fn dog_frame(blobs: DogBlobs, seq: u64, width: u64, height: u64, upside_down: bool, drop_stacked: bool,
+                 start_ns: i64, capture_ns: i64, end_ns: i64, extra_latency: f64) -> DogFrame {
+    let stamped = capture_ns > 0 && capture_ns <= start_ns && start_ns-capture_ns <= 500000000
+    let base = if capture_ns == 0 { start_ns } else { capture_ns }
+    let time = if stamped || capture_ns == 0 { base.to_f64()/1.0e9 - extra_latency } else { std.f64.NEG_INFINITY }
+    let detections: Vec<DogDetection> = []
+    for blob in blobs.blobs {
+        if blob.stacked && drop_stacked { continue }
+        let d = blob.det
+        if upside_down {
+            d.u = width.to_f64()-1.0-d.u
+            d.v = height.to_f64()-1.0-d.v
+        }
+        detections.push(d)
+    }
+    DogFrame { seq, time, stamped, latency: end_ns.to_f64()/1.0e9-time,
+               process_ms: (end_ns-start_ns).to_f64()/1.0e6, detections }
+}

@@ -1,6 +1,6 @@
 package org.firstinspires.ftc.teamcode.teleop
 import com.qualcomm.robotcore.hardware.*
-import org.firstinspires.ftc.teamcode.Subsytem.DriveSubsystem
+import org.firstinspires.ftc.teamcode.subsystems.DriveSubsystem
 import org.junit.Test
 import org.mockito.Mockito.*
 class PhasedDriveTest {

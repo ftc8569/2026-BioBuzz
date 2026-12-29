@@ -1,0 +1,75 @@
+test "dog link handles ping, fresh target, truncation and stream backpressure" {
+    let link = DogLink {}
+    let ping: Vec<u8> = ['S']
+    ping.push_u32_le(7)
+    ping.push_u64_le(0)
+    let .Some(pong) = dog_receive(mut link,ping,0.2,0.3) else {
+        assert false
+        return
+    }
+    assert pong.len() == 29 && pong[0] == 'R' && pong[1] == 7
+    let packet: Vec<u8> = ['T']
+    let t: f64 = 1.0
+    packet.push_u64_le(t.to_bits())
+    packet.push(1)
+    packet.push_u32_le(3)
+    for _ in 0..4 { packet.push_u64_le(t.to_bits()) }
+    assert dog_receive(mut link, packet,1.0,1.0).is_none() && link.bad_packets == 1
+    packet.push('B')
+    assert dog_receive(mut link, packet,1.0,1.0).is_none()
+    let .Some(fresh) = dog_laptop_target(link,1.125,0.25) else {
+        assert false
+        return
+    }
+    assert fresh.x == 1.125 && dog_laptop_target(link,1.25,0.25).is_none()
+    let clear = packet.clone()
+    let newer: f64 = 1.12
+    let stamp: Vec<u8> = []
+    stamp.push_u64_le(newer.to_bits())
+    for i in 0..8 { clear[i+1] = stamp[i] }
+    clear[9] = 0
+    assert dog_receive(mut link,clear,1.13,1.13).is_none()
+    assert dog_receive(mut link,packet,1.14,1.14).is_none()
+    assert dog_laptop_target(link,1.15,0.25).is_none()
+    let pose = dog_pose_packet(dog_centered(DogPose {}),1.0)
+    assert pose[0] == 'P' && pose.len() == 33
+    let stream = DogStream {}
+    let meta = dog_connect(mut stream, "{}")
+    assert meta[0] == 'M' && meta[4] == 2
+    for _ in 0..121 { dog_offer(mut stream, dog_pack_frame(5, packet)) }
+    assert stream.dropped == 1 && stream.queue[0][4] == 51 && stream.queue[0][8] == 5
+}
+
+test "dog camera restarts settle time and bounds JPEG cadence" {
+    let state = DogCameraLock { override_values: DogCameraValues { gain: 88 } }
+    let values = DogCameraValues { exposure_us: 3000, gain: 15, white_balance: 5000 }
+    assert dog_lock(mut state,0.0,true,values,0,64).is_none()
+    assert dog_lock(mut state,0.5,false,values,0,64).is_none()
+    assert dog_lock(mut state,1.0,true,values,0,64).is_none()
+    let .Some(locked) = dog_lock(mut state,2.5,true,values,0,64) else {
+        assert false
+        return
+    }
+    assert locked.gain == 64 && locked.exposure_us == 3000 && locked.white_balance == 5000
+    assert dog_lock(mut state,3.0,true,values,0,64).is_none()
+    let last: i64 = 0
+    assert dog_jpeg(mut last,100000000,0.25,80).is_none()
+    assert dog_jpeg(mut last,250000000,0.25,120) == .Some(100)
+}
+
+priv fn dog_test_remote(stamp: f64, receipt: f64, x: f64, vy: f64) -> Option<DogXY> {
+    let target = DogRemote { time: stamp, received_at: receipt, has: true, id: 1, color: 'Y',
+        point: DogXY { x, y: 3.0 }, velocity: DogXY { x: 1.0, y: vy } }
+    dog_laptop_target(DogLink { latest: .Some(move target) }, 1.125, 0.25)
+}
+
+test "dog freshness requires two recent timestamps and finite predictions for a laptop target" {
+    assert dog_test_remote(1.0,1.125,2.0,-1.0) is .Some(pt) && pt.x == 2.125 && pt.y == 2.875
+    let bad: [f64; 5] = [0.875, 1.126, std.f64.NAN, std.f64.INFINITY, std.f64.NEG_INFINITY]
+    for t in bad {
+        assert dog_test_remote(t,1.125,2.0,-1.0).is_none()
+        assert dog_test_remote(1.0,t,2.0,-1.0).is_none()
+    }
+    assert dog_test_remote(1.0,1.125,std.f64.NAN,-1.0).is_none()
+    assert dog_test_remote(1.0,1.125,2.0,std.f64.INFINITY).is_none()
+}

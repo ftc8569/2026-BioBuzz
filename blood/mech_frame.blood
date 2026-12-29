@@ -1,0 +1,102 @@
+@derive(Copy, Eq)
+pub enum MechCaching { Manual, Off, Auto }
+
+// Resolve each controller's full module address once when connecting the hardware.
+@derive(Copy)
+pub struct MechHub {
+    pub feedback: bool = false
+    pub diagnostics: bool = false
+    pub mode: MechCaching = .Auto
+    pub original: Option<MechCaching> = .None
+    pub clears: u64 = 0
+    pub reads: u64 = 0
+    pub clear_failed: bool = false
+    pub mode_failed: bool = false
+    pub read_failed: bool = false
+}
+
+pub fn MechHub.resolve(connection: str, feedback: [str], diagnostics: [str], mode: MechCaching) -> MechHub {
+    let hub = MechHub { mode }
+    for c in feedback {
+        if c == connection { hub.feedback = true }
+    }
+    for c in diagnostics {
+        if c == connection { hub.diagnostics = true }
+    }
+    hub
+}
+
+pub fn mech_clear(mut hubs: [MechHub]) -> bool {
+    for hub in mut hubs {
+        if hub.original.is_none() { continue }
+        hub.clears += 1
+        if hub.clear_failed { return false }
+    }
+    true
+}
+
+pub fn mech_cache(mut hubs: [MechHub], mode: MechCaching) -> bool {
+    for hub in mut hubs {
+        if hub.original.is_none() { hub.original = .Some(hub.mode) }
+        if hub.mode_failed { return false }
+        hub.mode = mode
+    }
+    mode != .Off || mech_clear(mut hubs)
+}
+
+// Always try both restoration actions on every acquired hub. Retain ownership
+// when setting the mode fails so shutdown can retry.
+pub fn mech_restore(mut hubs: [MechHub]) -> bool {
+    let ok = true
+    for hub in mut hubs {
+        let .Some(original) = hub.original else { continue }
+        hub.clears += 1
+        if hub.clear_failed { ok = false }
+        if hub.mode_failed {
+            ok = false
+            continue
+        }
+        hub.mode = original
+        hub.original = .None
+    }
+    ok
+}
+
+@derive(Copy)
+pub struct MechFrame { pub ready: bool = false }
+
+@derive(Copy)
+pub struct MechRead {
+    pub feedback: bool = false
+    pub diagnostics: bool = false
+}
+
+pub fn MechFrame.begin(mut frame: MechFrame, mut hubs: [MechHub], plan: MechRead) -> bool {
+    frame.ready = false
+    if !mech_clear(mut hubs) { return false }
+    // Read feedback first, then only outstanding diagnostic modules.
+    if plan.feedback {
+        for hub in mut hubs {
+            if hub.feedback {
+                hub.reads += 1
+                if hub.read_failed { return false }
+            }
+        }
+    }
+    if plan.diagnostics {
+        for hub in mut hubs {
+            if hub.diagnostics && !(plan.feedback && hub.feedback) {
+                hub.reads += 1
+                if hub.read_failed { return false }
+            }
+        }
+    }
+    frame.ready = true
+    true
+}
+
+pub fn MechFrame.take(mut frame: MechFrame) -> bool {
+    let ready = frame.ready
+    frame.ready = false
+    ready
+}

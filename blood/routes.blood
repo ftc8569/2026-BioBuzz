@@ -1,0 +1,88 @@
+// A route describes the commands and Pedro path requests, in inches and radians.
+// Preserve unwrapped headings when the path specifies the direction of a half turn.
+@derive(Copy, Eq)
+pub enum Course { Close, Far, Basic, Collection, BackupLeft, BackupRight, Dog, Diagonal }
+
+@derive(Copy, Eq)
+pub enum Action { Shoot, ReleaseHold, Follow, Chase, Return, Diagonal }
+
+pub struct Step {
+    pub kind: Action
+    pub goal: Pose2 = Pose2 {}
+    pub controls: Vec<Pose2> = []
+    pub intake: f64 = 0.0
+    pub constant_heading: bool = false
+}
+
+pub struct Route {
+    pub course: Course
+    pub blue: bool
+    pub start: Pose2 = Pose2 {}
+    pub speed: f64 = std.f64.INFINITY
+    pub steps: Vec<Step> = []
+}
+
+priv fn waypoint(x: f64, y: f64, degrees: f64, blue: bool) -> Pose2 {
+    let scale = std.f64.PI / 180.0
+    if blue {
+        Pose2 { x: 141.5 - x, y: 141.5 - y, heading: (degrees + 180.0) * scale }
+    } else {
+        Pose2 { x, y, heading: degrees * scale }
+    }
+}
+
+pub fn route(course: Course, blue: bool) -> Route {
+    let plan = Route { course, blue }
+    if course == .Diagonal {
+        plan.steps.push(Step { kind: .Diagonal })
+        return plan
+    }
+    if course == .BackupLeft || course == .BackupRight {
+        let left = course == .BackupLeft
+        plan.start = if blue && left { waypoint(112.1, 7.8, -90.0, false) }
+            else if blue { waypoint(133.7, 74.7, 180.0, false) }
+            else if left { waypoint(29.4, 133.7, 90.0, false) }
+            else { waypoint(7.8, 66.8, 0.0, false) }
+        let park = waypoint(12.66, 106.0, if blue && left { -180.0 } else { 180.0 }, blue)
+        plan.steps.push(Step { kind: .Follow, goal: park })
+        return plan
+    }
+    if course == .Basic {
+        plan.start = if blue { waypoint(83.07841726618705, 132.19424460431654, 90.0, false) }
+            else { waypoint(57.01798561151079, 9.221582733812928, 90.0, false) }
+        let park = if blue { waypoint(132.9597122302158, 41.497122302158274, 90.0, false) }
+            else { waypoint(8.96906474820144, 97.8935251798561, 270.0, false) }
+        plan.steps.push(Step { kind: .Shoot, goal: plan.start })
+        plan.steps.push(Step { kind: .Follow, goal: park, constant_heading: true })
+        return plan
+    }
+    let close = course == .Close || course == .Dog
+    plan.start = waypoint(58.4934, if close { 6.6 } else { 9.0389 }, -90.0, blue)
+    plan.steps.push(Step { kind: .Shoot, goal: plan.start })
+    if course == .Collection {
+        let pickup = waypoint(13.5, 13.5, -165.0, blue)
+        let bend = waypoint(34.0, 22.0, 0.0, blue)
+        let second = waypoint(58.5, 12.0, -90.0, blue)
+        plan.speed = 28.0
+        plan.steps.push(Step { kind: .ReleaseHold })
+        plan.steps.push(Step { kind: .Follow, goal: pickup, controls: [bend], intake: 1.0 })
+        plan.steps.push(Step { kind: .Follow, goal: second, controls: [bend] })
+        plan.steps.push(Step { kind: .Shoot, goal: second })
+        plan.steps.push(Step { kind: .ReleaseHold })
+        plan.steps.push(Step { kind: .Follow, goal: waypoint(14.5, 108.0, 4.3906, blue),
+            controls: [waypoint(26.0, 18.0, 0.0, blue), waypoint(21.0, 45.0, 0.0, blue),
+                       waypoint(21.0, 94.0, 0.0, blue)] })
+    } else {
+        let park = if close { waypoint(11.3267, 94.1791, 90.0, blue) }
+            else { waypoint(12.3656, 117.243, -90.0, blue) }
+        if course == .Dog {
+            plan.steps.push(Step { kind: .Chase, intake: 1.0 })
+            plan.steps.push(Step { kind: .Return, goal: park })
+        } else {
+            let control = if close { waypoint(58.2467, 97.8414, 0.0, blue) }
+                else { waypoint(57.8311, 121.1131, 0.0, blue) }
+            plan.steps.push(Step { kind: .Follow, goal: park, controls: [waypoint(10.3025, 9.6131, 0.0, blue), control] })
+        }
+    }
+    plan
+}

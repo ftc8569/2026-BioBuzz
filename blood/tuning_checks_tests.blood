@@ -1,0 +1,41 @@
+test "Pedro check paths alternate on completion and keep the original 48 inch travel" {
+    let hw = CheckHardware { drivetrain: true, localizer: true, algorithm: false }
+    assert check_available(.Localization, hw) && !check_available(.Hold, hw)
+    let d = check_sticks(Pad { lx: 0.1, ly: -0.3, rx: 0.2 })
+    assert d.manual && d.forward == 0.3 && d.left == -0.1 && d.turn == -0.2
+    let path = CheckPath { which: .Interpolation }
+    let .Some(outward) = check_leg(mut path, false) else {
+        assert false
+        return
+    }
+    assert outward.end.x == 48.0 && outward.end.y == 48.0 && outward.control.is_some()
+    assert check_heading(outward.heading, 0.0, 0.0) == std.f64.PI
+    assert check_leg(mut path, false).is_none()
+    let .Some(back) = check_leg(mut path, true) else {
+        assert false
+        return
+    }
+    assert back.start.x == 48.0 && back.end.y == 0.0
+    assert check_heading(back.heading, 0.2, 0.8) == 0.8
+    assert check_heading(back.heading, 0.8, 0.8) == 0.0
+}
+
+test "Pedro checks accumulate wrapped heading, latch passes and drive the transition frame" {
+    let s = CheckOdometry { started: 0.0 }
+    let p = Pose2 { x: 10.0, y: 5.0, heading: 6.1 }
+    assert check_odometry(mut s, 1.0, p, 0.5).forward == 0.5
+    assert s.phase == .Forward
+    assert check_odometry(mut s, 1.1, p, 0.5).forward == 0.5
+    assert check_odometry(mut s, 2.2, p, 0.5).left == 0.5
+    assert s.total == 0.0 && s.phase == .Turn
+    let q = Pose2 { heading: 0.3, ..p }
+    assert check_odometry(mut s, 3.3, q, 0.5).turn == 0.5
+    assert !s.passed()
+    assert check_odometry(mut s, 3.4, q, 0.5).manual
+    assert s.passed() && s.total > 0.48 && s.total < 0.49
+    assert check_odometry(mut s, 3.5, Pose2 {}, 0.5).manual && s.passed()
+    assert check_axis(-1.0,2.0,144.0) == .Flipped
+    assert check_axis(0.0,2.0,144.0) == .TooHigh
+    assert check_axis(144.0,2.0,144.0) == .Good
+    assert check_axis(144.1,2.0,144.0) == .TooLow
+}

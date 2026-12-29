@@ -1,0 +1,162 @@
+// Local motor and servo transport. A failed write must leave the corresponding
+// cache untouched. On shutdown a failed channel must not prevent the next one.
+pub const MECH_DRIVE: u64 = 0
+pub const MECH_INTAKE: u64 = 4
+pub const MECH_FLYWHEEL: u64 = 6
+pub const MECH_TURRET: u64 = 8
+pub const MECH_BLOCKER: u64 = 10
+pub const MECH_FLOWER: u64 = 11
+
+pub struct MechBus {
+    pub now_ns: i64 = 0
+    pub blocker_delay_ms: i64 = 150
+    pub flower_delay_ms: i64 = 150
+    pub output: [f64; 13] = [0.0; 13]
+    pub attempts: [u64; 13] = [0; 13]
+    pub offline: [bool; 13] = [false; 13]
+    pub first_failure: Option<u64> = .None
+    pub failures: [bool; 13] = [false; 13]
+}
+
+pub fn MechBus.begin(mut bus: MechBus, now_ns: i64) {
+    bus.now_ns = now_ns
+    bus.first_failure = .None
+    bus.failures = [false; 13]
+}
+
+pub fn MechBus.write(mut bus: MechBus, port: u64, value: f64, force: bool) -> bool {
+    if bus.first_failure.is_some() && !force { return false }
+    bus.attempts[port] += 1
+    if bus.offline[port] {
+        if bus.first_failure.is_none() { bus.first_failure = .Some(port) }
+        bus.failures[port] = true
+        return false
+    }
+    bus.output[port] = value
+    true
+}
+
+pub fn MechServo.commit(mut servo: MechServo, mut bus: MechBus, port: u64, position: f64, delay_ms: i64, force: bool) {
+    if servo.next(position, delay_ms, bus.now_ns) is .Some(next) && bus.write(port, next, force) {
+        servo.ack(next, bus.now_ns)
+    }
+}
+
+pub fn MechFlowers.commit(mut pair: MechFlowers, mut bus: MechBus, button: bool) {
+    let (left, right) = pair.update(button, bus.flower_delay_ms, bus.now_ns)
+    if left is .Some(value) && bus.write(MECH_FLOWER, value, false) { pair.left.ack(value, bus.now_ns) }
+    if right is .Some(value) && bus.write(MECH_FLOWER + 1, value, false) { pair.right.ack(value, bus.now_ns) }
+}
+
+@derive(Copy)
+pub struct MechMotor {
+    pub desired: f64 = 0.0
+    pub committed: Option<f64> = .None
+}
+
+pub fn MechMotor.changed(m: MechMotor, threshold: f64) -> bool {
+    let .Some(old) = m.committed else { return true }
+    let next = m.desired
+    next != old && (abs64(next - old) >= threshold || (next < 0.0) != (old < 0.0) || (next > 0.0) != (old > 0.0))
+}
+
+pub fn MechMotor.commit(mut m: MechMotor, mut bus: MechBus, port: u64, threshold: f64, force: bool) {
+    if (force || m.changed(threshold)) && bus.write(port, m.desired, force) {
+        m.committed = .Some(m.desired)
+    }
+}
+
+pub fn mech_clip(value: f64, low: f64, high: f64) -> f64 {
+    if finite(value) { value.clamp(low, high) } else { 0.0 }
+}
+
+pub struct MechDrive {
+    pub motors: [MechMotor; 4] = [MechMotor {}; 4]
+    pub threshold: f64 = 0.0
+    pub magnitude: f64 = 0.0
+}
+
+pub fn MechDrive.request(mut drive: MechDrive, powers: [f64; 4], threshold: f64) {
+    drive.threshold = threshold
+    drive.magnitude = 0.0
+    for i in 0..4 {
+        let value = mech_clip(powers[i], -1.0, 1.0)
+        drive.motors[i].desired = value
+        // Intake assist consumes the command this frame, including retained powers.
+        let actual = if drive.motors[i].changed(threshold) { value } else { drive.motors[i].committed ?? value }
+        drive.magnitude = drive.magnitude.max(abs64(actual))
+    }
+}
+
+pub fn MechDrive.drive(mut drive: MechDrive, forward: f64, strafe: f64, turn: f64) {
+    let denominator = (abs64(forward) + abs64(strafe) + abs64(turn)).max(1.0)
+    drive.request([
+        (forward + strafe + turn) / denominator * 0.9,
+        (forward - strafe - turn) / denominator * 0.9,
+        (forward - strafe + turn) / denominator * 0.9,
+        (forward + strafe - turn) / denominator * 0.9,
+    ], 0.0)
+}
+
+pub fn MechDrive.commit(mut drive: MechDrive, mut bus: MechBus, force: bool) {
+    let magnitude: f64 = 0.0
+    for i in 0..4 {
+        drive.motors[i].commit(mut bus, MECH_DRIVE + i, drive.threshold, force)
+        if bus.first_failure.is_some() && !force { return }
+        magnitude = magnitude.max(abs64(drive.motors[i].committed ?? 0.0))
+    }
+    if bus.first_failure.is_none() { drive.magnitude = magnitude }
+}
+
+pub fn MechDrive.stop(mut drive: MechDrive, mut bus: MechBus) {
+    drive.request([0.0; 4], 0.0)
+    drive.commit(mut bus, true)
+}
+
+@derive(Copy)
+pub struct MechPair {
+    pub motors: [MechMotor; 2] = [MechMotor {}; 2]
+}
+
+pub fn MechPair.commit(mut pair: MechPair, mut bus: MechBus, first: u64, powers: [f64; 2], force: bool) {
+    for i in 0..2 {
+        pair.motors[i].desired = powers[i]
+        pair.motors[i].commit(mut bus, first + i, 0.0, force)
+    }
+}
+
+@derive(Copy)
+pub struct MechIntake {
+    pub power: f64 = 0.0
+    pub pair: MechPair = MechPair {}
+}
+
+pub fn MechIntake.set_power(mut intake: MechIntake, power: f64) {
+    intake.power = mech_clip(power, -1.0, 1.0)
+}
+
+pub fn MechIntake.commit(mut intake: MechIntake, mut bus: MechBus, force: bool) {
+    intake.pair.commit(mut bus, MECH_INTAKE, [intake.power; 2], force)
+}
+
+pub fn MechIntake.stop(mut intake: MechIntake, mut bus: MechBus) {
+    intake.set_power(0.0)
+    intake.commit(mut bus, true)
+}
+
+@derive(Copy)
+pub struct MechTurretHardware {
+    pub ticks: i32 = 0
+    pub pair: MechPair = MechPair {}
+}
+
+pub fn MechTurretHardware.write(mut hw: MechTurretHardware, mut bus: MechBus, power: f64, left_sign: i64, right_sign: i64) {
+    let valid = (left_sign == -1 || left_sign == 1) && (right_sign == -1 || right_sign == 1)
+    let command = if valid { mech_clip(power, -0.25, 0.25) } else { 0.0 }
+    hw.pair.commit(mut bus, MECH_TURRET, [command * left_sign.to_f64(), command * right_sign.to_f64()], false)
+}
+
+pub fn MechTurretHardware.stop(mut hw: MechTurretHardware, mut bus: MechBus) {
+    hw.pair = MechPair {}
+    for i in 0..2 { let _ = bus.write(MECH_TURRET + i, 0.0, true) }
+}

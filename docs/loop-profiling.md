@@ -1,30 +1,71 @@
 # BioBuzzTeleOp loop timing
 
 `BioBuzzTeleOp` measures every call to the major loop sections using a monotonic
-nanosecond clock. It publishes one-second windows in milliseconds:
+nanosecond clock. Quiet mode is the default. Driver Station telemetry refreshes at up to
+5 Hz and displays the current loop interval and a one-second summary with
+average, p95, p99, and maximum. Pollen occupancy and automatic match status
+stay visible.
 
-- Driver Station and Panels telemetry: rows beginning with `Timing:`.
-- Robot Controller logs: tag `BioBuzzLoop`, one report per second.
+Click **Gamepad 1's right stick** to show detailed per-stage timing, shooter
+and vision readings, and the Panels field plot. Driver Station and Panels update at up to
+10 Hz. The field plot runs on separate frames at up to 5 Hz and retains 45
+samples per trail. Slow loops skip missed updates. Detailed timing reports go to
+the `BioBuzzLoop` Robot Controller log once per second. Only stages that ran
+during the window are listed. Click again to return to quiet mode.
 
-Each row contains `avg`, `max`, and `n` (number of calls in that window). The maximum
-retains occasional stalls that an average would hide. A section that did not run
-is marked `not called in this window`; it is not counted as a zero-duration call.
-The first report appears after one second of active operation. Formatting is done
-once per report, and telemetry reuses those strings between reports.
+The synchronous NextFTC TeleOp commits joystick drive before polling sensors in automatic mode. Pinpoint
+and vision fusion update at up to 50 Hz while the shoot request is idle and on
+each control frame while aiming or chasing. The chassis-aim mode updates pose every frame.
+Drive encoder deltas are sampled for chassis-aim details only. Active LQR
+samples the primary flywheel every frame. Beam and turret reads share the hub
+cache with any required motor feedback.
 
-## Toggle detailed logging
+## BioBuzz Async SDK TeleOp
 
-Click **Gamepad 1's right stick** to toggle detailed diagnostics. Detailed logging
-starts enabled. Holding the stick button does not toggle repeatedly; release
-and click again to switch back.
+This experimental OpMode shares the NextFTC commands, telemetry and actuator
+outputs. The APK on this branch excludes BlazeFTC. After the starting pose is
+set, the OpMode primes the hub inputs once and starts a single SDK polling
+thread. Each poll takes one bulk packet per hub. Digital beams use the
+configured SDK 12 digital ports directly in those packets, avoiding separate
+pin-direction queries. The turret uses raw ticks. The flywheel uses the
+magnitude of the driveFL velocity. Debounce and LQR use the sample clock so
+repeating a frame does not manufacture new evidence of readiness.
 
-When disabled, Driver Station and Panels still display `Loop interval (ms)` and
-all `Timing:` rows. Section profiling and `BioBuzzLoop` reports continue without
-resetting the measurement window. Only non-timing telemetry and diagnostic drive
-encoder reads are skipped. A skipped section is shown as `not called in this window`.
-Robot controls, required localization and shooter feedback, and background
-battery-voltage polling continue normally. Turning details back on restarts drive
-encoder deltas from a fresh baseline without clearing timing statistics.
+Pinpoint is polled at intervals of at least 15 ms. A bad status, failed read,
+nonfinite state or expired pose disables pose assistance. Failed reads back off
+for 100 ms, then a fresh READY sample can restore assistance. A fake hub
+response or bulk data older than 50 ms ends the OpMode and runs normal output
+shutdown. The age budget starts before the first transaction. A prolonged
+I2C stall can therefore also stop the OpMode. Both limits are experimental.
+Writes, telemetry and contention for the SDK transport can still delay a loop.
+
+In quiet and detailed modes, capture the one-second `BioBuzzSdk` lines.
+Compare window mean, tail p95 and maximum interval, then difference the
+cumulative frame, complete bulk poll, valid pose, rejected pose and unavailable
+frame counters. The percentiles cover the latest 1,024 intervals per window.
+A fast controller can reuse many snapshots. The foreground bulk and Pinpoint
+timings measure access to snapshots, not bus latency. Keep quiet and detailed
+runs separate, and compare identical driver inputs and camera availability.
+A 0.3 ms interval is an unverified target.
+
+### Isolating communication failures
+
+The [previous runs](performance/control-hub.md) recorded two different links
+failing. The logs do not establish one cause. With robot power off, change
+one item at a time and compare the same short, secured test.
+
+1. For `I2C_TIMEOUT_SDA_STUCK`, inspect the Pinpoint connection on Control Hub
+   173 bus 1. Reseat both ends and try a known-good four-pin cable. If the
+   fault persists, isolate the port by moving to another available external
+   I2C bus and updating the active configuration to match. Check for a stable
+   READY status and increasing pose counts. A failed bus can require a full
+   power cycle. See the [FTC I2C discussion](https://ftc-community.firstinspires.org/t/i2c-timeout-sda-stuck-error/1068).
+2. For module 3 timeouts, inspect both ends of the three-pin RS485 link and
+   the Expansion Hub power connection. Substitute known-good cables one at a
+   time. Check for timeouts during driving and again during Stop. See
+   [REV's hub troubleshooting guide](https://docs.revrobotics.com/duo-control/troubleshooting-the-control-system/expansion-hub-troubleshooting).
+3. A missing webcam is a separate failure. Verify the active configuration
+   matches the connected webcam serial before including vision in a benchmark.
 
 ## Scheduler and total-loop measurement
 
@@ -50,22 +91,24 @@ workaround if the NextFTC dependency is upgraded.
 | Loop interval | Time between successive loop starts, including between-loop scheduling delays |
 | Loop work total | Work between the NextFTC pre-update and post-update hooks, including reporting and bulk-cache clearing |
 | Drive total | The entire driver-control callback, including its nested sections |
-| Drive encoder reads | Four encoder reads and their result array; the first read on a hub can fetch its motor bulk data |
+| Hub cache refresh and explicit bulk reads | Clear hub caches and prime them for required motor feedback |
+| Pollen beam and turret reads | Beam and turret reads, including on-demand hub transactions |
+| Drive encoder reads | Four cached drive encoder reads and delta calculations on detailed display frames |
 | Pinpoint location read | Normal Pinpoint update and pose conversion |
-| Pinpoint initial pose write | First-loop starting-pose write |
-| Hive save extra Pinpoint read | Extra location read when G1 X saves the hive |
-| Pedro hold update | Shooting hold setup/update or release, including Pedro's second Pinpoint read and drive writes; inactive idle calls excluded |
-| Manual drive motor writes | Normal joystick motor output, plus the stop when entering shooting |
-| Drive telemetry build | Both groups of drive telemetry entries; normally two calls per loop |
+| Pinpoint initial pose write | Starting-pose write when the OpMode starts |
+| Vision and odometry estimates | Cached camera frame, field coordinates, and vision fusion or aim projection |
+| Pedro hold update | Shooting hold setup, calculation, or release from the current Pinpoint snapshot |
+| Drive motor output commit | Changed drive motor commands from the current frame |
+| Drive telemetry build | Drive and aim telemetry entries on detailed display frames |
 | Mechanisms total | The entire shooter/intake callback, including nested sections |
 | Shooter control total | Shooter mode selection and shooting/off/reverse update |
-| Shooter encoder and velocity reads | Both motors' positions and velocities, plus RPM conversion |
-| Shooter PID calculation | FTCLib feedback calculation |
-| Shooter motor mode writes | Both run-mode setter calls; cached SDK calls may perform no hardware transaction |
-| Shooter cached voltage and motor writes | Cached voltage lookup, compensation and motor power writes; includes direct zero-output paths |
-| Blocker update and servo write | Blocker state calculation and servo position setter |
+| Shooter encoder and velocity reads | Primary velocity for LQR, plus both positions and secondary velocity on detailed display frames |
+| Shooter LQR calculation | Voltage feedback from the primary flywheel |
+| Shooter motor output commit | Changed flywheel motor commands from the current frame |
+| Blocker servo output commit | Changed blocker servo commands from the current frame |
 | Intake motor writes | Both intake power setters |
 | Main telemetry build and getters | Main telemetry entries, their getters/formatting, and timing reporting |
+| Field plot build and publish | Panels field trails and position markers on detailed display frames |
 | Telemetry update both outputs | JoinedTelemetry update call |
 | Driver Station telemetry update | Driver Station delegate update call |
 | Panels telemetry update | Panels delegate update call |
@@ -74,8 +117,7 @@ workaround if the NextFTC dependency is upgraded.
 
 Totals include their child measurements: do **not** add every row together.
 Telemetry update measures the API call, not end-to-end radio/network delivery.
-Motor bulk caching means the first encoder read can bear the cost of fetching
-other motors' data; later reads can be cheap cache accesses. Voltage polling runs
+TeleOp measures hub bulk fetches separately from cached encoder reads. Voltage polling runs
 concurrently, so its duration is **not** part of the main loop's measured work,
 although shared hub communication can still delay main-thread hardware calls.
 

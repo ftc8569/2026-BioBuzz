@@ -1,0 +1,21 @@
+test "dog diagnostics reject partial parameter updates, preserve frame identity and stream JSON" {
+    let v = DogVision {}
+    let invalid: Vec<DogParam> = [DogParam { key: "openPx", value: "7" }, DogParam { key: "shrink", value: "10" }]
+    assert !dog_set_params(mut v, invalid) && v.open_px == 3
+    let valid: Vec<DogParam> = [DogParam { key: "shrink", value: "2" }, DogParam { key: "fitCutBalls", value: "false" }]
+    assert dog_set_params(mut v, valid) && v.shrink == 2 && !v.fit_cut_balls
+    assert dog_params_json(v).contains("fitCutBalls")
+    let p = DogPipeline { cfg: DogConfig { confirm: 1 }, targeting: dog_targeting(3.6576) }
+    let robot = DogPose { x: 0.4, y: 0.7 }
+    let frame = DogFrame { seq: 10, time: 1.0, detections: [DogDetection { u: 620.0, v: 370.0, color: 'Y' }] }
+    dog_update(mut p, 1.0, robot, .Some(frame.clone()))
+    let tick = dog_tick_json(p,frame,robot,"diagnostics",DogPower {})
+    let meta = dog_meta(p,v,dog_controller(),false,0.0)
+    let photo = DogFrame { seq: 8, time: 0.9 }
+    let json = dog_web(p,v,meta,tick,.Some(move photo),"locked",true)?
+    let cursor = std.json.Cursor.new(json)
+    assert cursor.field("frame")?.field("n")?.as_u64()? == 8
+    assert cursor.field("tick")?.field("n")?.as_u64()? == 10
+    assert cursor.field("tick")?.field("aim")?.field("color")?.as_str()? == "Y"
+    assert cursor.field("params")?.field("shrink")?.as_u64()? == 2
+}

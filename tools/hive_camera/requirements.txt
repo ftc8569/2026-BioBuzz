@@ -1,0 +1,4 @@
+numpy>=2.0,<3
+scipy>=1.13,<2
+websocket-client>=1.8,<2
+opencv-python-headless>=4.10,<5

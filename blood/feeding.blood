@@ -1,0 +1,116 @@
+// Commands describe intent. Only successful hardware commits advance the travel timer.
+@derive(Copy, Eq)
+pub enum BlockerState { Closed, Traveling, Opening, Closing }
+
+@derive(Copy)
+pub struct BlockerDelay {
+    pub state: BlockerState = .Closed
+    pub since: i64 = 0
+}
+
+priv const TRAVEL: i64 = 200_000_000
+
+pub fn BlockerDelay.commit(mut b: BlockerDelay, open: Option<bool>, now: i64) {
+    if open.is_none() {
+        b.state = .Traveling
+    } else if open == .Some(true) {
+        if b.state != .Opening { b.since = now }
+        b.state = .Opening
+    } else if b.state == .Opening || b.state == .Traveling {
+        b.state = .Closing
+        b.since = now
+    }
+}
+
+pub fn BlockerDelay.remaining(b: BlockerDelay, now: i64) -> f64 {
+    let elapsed = if b.state == .Opening { now - b.since } else { 0 }
+    std.num.clamp(TRAVEL - elapsed, 0, TRAVEL).to_f64() / 1e9
+}
+
+pub fn BlockerDelay.apply(b: BlockerDelay, power: f64, open: bool, wait_close: bool, now: i64) -> f64 {
+    if !power.is_finite() { return 0.0 }
+    if power <= 0.0 { return power }
+    if open {
+        if b.state != .Opening || now - b.since < TRAVEL { return 0.0 }
+    } else if wait_close && b.state != .Closed && (b.state != .Closing || now - b.since < TRAVEL) {
+        return 0.0
+    }
+    power
+}
+
+pub fn feed_power(stop: bool, roller: f64, shooter: f64, preset: f64, manual: bool,
+                  ready: bool, override_open: bool, minimum: f64) -> f64 {
+    if stop { return 0.0 }
+    let request = if roller.is_finite() { roller.clamp(-1.0, 1.0) } else { 0.0 }
+    if request < 0.0 { return request }
+    let floor = if minimum.is_finite() { minimum.clamp(0.0, 1.0) } else { 0.0 }
+    if shooter <= 0.0 { return request.max(floor) }
+    if !ready && !(manual && override_open) { return 0.0 }
+    if request > 0.0 { request.max(floor) } else { preset.clamp(0.0, 1.0).max(floor) }
+}
+
+@derive(Copy, Eq)
+pub enum ShotResult { Running, Complete, Timeout }
+
+@derive(Copy)
+pub struct AutoShot {
+    pub start: i64
+    pub duration: i64
+    pub transfer: Option<i64> = .None
+}
+
+pub fn AutoShot.tick(mut shot: AutoShot, now: i64, power: f64) -> ShotResult {
+    let forward = power.is_finite() && power > 0.0
+    if !forward || now < (shot.transfer ?? now) { shot.transfer = .None }
+    if shot.transfer.is_none() && now - shot.start >= 7_000_000_000 { return .Timeout }
+    if !forward { return .Running }
+    let first = shot.transfer ?? now
+    shot.transfer = .Some(first)
+    if now - first >= shot.duration { .Complete } else { .Running }
+}
+
+@derive(Copy)
+pub struct FireGate { pub since: Option<i64> = .None }
+
+pub fn FireGate.qualify(mut gate: FireGate, ready: bool, now_ms: i64) -> bool {
+    if !ready {
+        gate.since = .None
+        return false
+    }
+    let first = std.num.min(gate.since ?? now_ms, now_ms)
+    gate.since = .Some(first)
+    now_ms - first >= 100
+}
+
+@derive(Copy)
+pub struct Presets {
+    // Insert 1850 RPM between the original 1845 and 1867.5 RPM presets.
+    pub index: i32 = 83
+    pub up: bool = false
+    pub down: bool = false
+    pub assist: bool = true
+    pub toggle: bool = false
+}
+
+pub fn Presets.buttons(mut p: Presets, up: bool, down: bool, toggle: bool) {
+    if up && !p.up && !down && p.index < 201 { p.index += 1 }
+    if down && !p.down && !up && p.index > 0 { p.index -= 1 }
+    if toggle && !p.toggle { p.assist = !p.assist }
+    p.toggle = toggle
+    p.up = up
+    p.down = down
+}
+
+pub fn Presets.rpm(p: Presets) -> f64 {
+    if p.index == 83 { return 1850.0 }
+    let step = if p.index > 83 { p.index - 1 } else { p.index }
+    step.to_f64() * 22.5
+}
+
+pub fn Presets.request(p: Presets, reverse: bool, shoot: bool) -> f64 {
+    if reverse { -0.8 } else if shoot { p.rpm() / 4500.0 } else { 0.0 }
+}
+
+pub fn Presets.minimum(p: Presets, drive: f64) -> f64 {
+    if p.assist && drive.abs() > 0.5 { 0.45 } else { 0.0 }
+}

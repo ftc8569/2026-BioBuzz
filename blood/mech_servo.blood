@@ -1,0 +1,64 @@
+// Position planning is side-effect free. Only acknowledge a successful write.
+@derive(Copy)
+pub struct MechServo {
+    pub reference: Option<f64> = .None
+    pub saw_release: bool = false
+    pub issued: Option<f64> = .None
+    pub motion_ns: Option<i64> = .None
+}
+
+pub fn MechServo.confirm(mut servo: MechServo, position: f64)
+    requires position >= 0.0 && position <= 1.0 {
+    if servo.reference.is_none() { servo.reference = .Some(position) }
+}
+
+pub fn MechServo.confirm_on_press(mut servo: MechServo, pressed: bool, position: f64) {
+    if !pressed { servo.saw_release = true }
+    else if servo.saw_release { servo.confirm(position) }
+}
+
+pub fn MechServo.next(servo: MechServo, target: f64, delay_ms: i64, now_ns: i64) -> Option<f64>
+    requires target >= 0.0 && target <= 1.0 {
+    let .Some(reference) = servo.reference else { return .None }
+    if servo.issued == .Some(target) { return .None }
+    let delay = std.num.clamp(delay_ms, 1, 60_000) * 1_000_000
+    if servo.motion_ns is .Some(time) && now_ns - time < delay { return .None }
+    let from = servo.issued ?? reference
+    let delta = target - from
+    if abs64(delta) <= 0.25 { .Some(target) } else { .Some(from + delta.clamp(-0.25, 0.25)) }
+}
+
+pub fn MechServo.ack(mut servo: MechServo, position: f64, completed_ns: i64) {
+    let .Some(reference) = servo.reference else { return }
+    if position != (servo.issued ?? reference) { servo.motion_ns = .Some(completed_ns) }
+    servo.issued = .Some(position)
+}
+
+pub fn MechServo.cancel(mut servo: MechServo) { servo = MechServo {} }
+
+pub struct MechFlowers {
+    pub deployed: bool = false
+    pub previous: bool = false
+    pub left: MechServo = MechServo {}
+    pub right: MechServo = MechServo {}
+}
+
+pub fn MechFlowers.start(mut pair: MechFlowers, button: bool) {
+    pair.left.confirm(0.80)
+    pair.right.confirm(0.20)
+    pair.deployed = false
+    pair.previous = button
+}
+
+pub fn MechFlowers.update(mut pair: MechFlowers, button: bool, delay_ms: i64, now_ns: i64) -> (Option<f64>, Option<f64>) {
+    if button && !pair.previous { pair.deployed = !pair.deployed }
+    pair.previous = button
+    let left = if pair.deployed { 0.5125 } else { 0.80 }
+    let right = if pair.deployed { 0.4875 } else { 0.20 }
+    (pair.left.next(left, delay_ms, now_ns), pair.right.next(right, delay_ms, now_ns))
+}
+
+pub fn MechFlowers.cancel(mut pair: MechFlowers) {
+    pair.left.cancel()
+    pair.right.cancel()
+}

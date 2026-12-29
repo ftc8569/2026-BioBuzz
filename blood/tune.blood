@@ -1,0 +1,290 @@
+// Desktop Pedro host. One run per document, with elapsed seconds, inches and radians.
+// Pose and velocity share { x, y, heading }. Powers are forward, left, turn.
+// The host reports requested commands only. Follower observations come from the trace.
+@derive(std.Json)
+priv struct TuneFrame {
+    pub seconds: f64 = 0.0
+    pub pose: Pose2 = Pose2 {}
+    pub velocity: Pose2 = Pose2 {}
+    pub g1: Pad = Pad {}
+    pub at_end: bool = false
+    pub t: f64 = 0.0
+    pub tangent: f64 = 0.0
+    pub spin: str = ""
+    pub axis: str = ""
+    pub stopped: bool = false
+}
+
+@derive(std.Json)
+priv struct TuneRun {
+    pub mode: str
+    pub frames: Vec<TuneFrame>
+    pub drivetrain: bool = true
+    pub localizer: bool = true
+    pub algorithm: bool = true
+    pub power: f64 = 0.5
+    pub pod: str = "four_bar"
+    pub ticks: f64 = 0.0
+    pub pushed_inches: f64 = 0.0
+    pub axis: str = "forward"
+    pub distance: f64 = 36.0
+    pub linear: f64 = 0.0
+    pub quadratic: f64 = 0.0
+    pub kp: f64 = 0.0
+}
+
+pub fn tune(source: str) -> Option<str> {
+    let run = std.json.decode<TuneRun>(source) ?? TuneRun { mode: "", frames: [] }
+    if run.frames.is_empty() { return .None }
+    let last = 0.0
+    for f in run.frames {
+        if f.seconds < last || !finite(f.seconds) { return .None }
+        last = f.seconds
+    }
+    match run.mode {
+        "mecanum" => tune_wheels(run)
+        "pinpoint" => tune_pods(run)
+        "speed" | "deceleration" | "response" | "brake" | "trials" => tune_foresight(run)
+        "hold" => tune_check(run, .Hold)
+        "line" => tune_check(run, .Line)
+        "curve" => tune_check(run, .Curve)
+        "interpolation" => tune_check(run, .Interpolation)
+        "localization" => tune_check(run, .Localization)
+        "odometry" => tune_check(run, .Odometry)
+        "driving" => tune_check(run, .Driving)
+        "pose" => tune_check(run, .Pose)
+        _ => .None
+    }
+}
+
+priv fn tune_wheels(run: TuneRun) -> Option<str> {
+    let t = TuningMecanum {}
+    let out = ""
+    for frame in run.frames {
+        if t.index == 4 { return .None }
+        let spin: TuningSpin = match frame.spin {
+            "forward" => .Forward
+            "reversed" => .Reversed
+            "wrong" => .WrongWheel
+            _ => return .None
+        }
+        let p = t.powers(true)
+        out.push("${TUNING_WHEELS[t.index]} ${p[0]} ${p[1]} ${p[2]} ${p[3]} ${frame.spin}\n")
+        t.answer(spin)
+        if t.aborted { break }
+    }
+    out.push("stop 0 0 0 0\n")
+    if t.aborted { out.push("aborted wrong wheel\n") }
+    else if t.index == 4 {
+        out.push("reversed")
+        for reversed in t.reversed { out.push(" $reversed") }
+        out.push("\n")
+    } else { return .None }
+    .Some(out)
+}
+
+// Pinpoint frames are separate forward and strafe pushes followed by half-turn samples.
+priv fn tune_pods(run: TuneRun) -> Option<str> {
+    let pod: TuningPod = match run.pod {
+        "four_bar" => .FourBar
+        "swing_arm" => .SwingArm
+        "custom" => .Custom
+        _ => return .None
+    }
+    let t = TuningPinpoint { pod }
+    if pod == .Custom {
+        if run.pushed_inches <= 0.0 || run.ticks == 0.0 { return .None }
+        t.scalar(run.ticks, run.pushed_inches)
+    }
+    let previous: [f64; 2] = [0.0, 0.0]
+    let last: [f64; 2] = [0.0, 0.0]
+    let forward = false
+    let strafe = false
+    let turn = false
+    for f in run.frames {
+        let xy = [f.pose.x, f.pose.y]
+        match f.axis {
+            "forward" => {
+                forward = forward || !f.stopped
+                t.direction(.Forward, xy, f.stopped)
+            }
+            "strafe" => {
+                strafe = strafe || !f.stopped
+                t.direction(.Strafe, xy, f.stopped)
+            }
+            "turn" => {
+                turn = true
+                previous = last
+                last = xy
+            }
+            _ => return .None
+        }
+    }
+    if !forward || !strafe || !turn { return .None }
+    t.offsets(previous, last)
+    let out = "pod ${run.pod}\n"
+    if t.ticks_per_inch is .Some(scale) {
+        if !finite(scale) { return .None }
+        out.push("ticks_per_inch $scale\n")
+    }
+    out.push("reversed ${t.forward_reversed} ${t.strafe_reversed}\noffsets ${t.x_offset} ${t.y_offset}\n")
+    .Some(out)
+}
+
+priv fn tune_component(axis: ForesightAxis, p: Pose2) -> f64 {
+    match axis {
+        .Forward => p.x
+        .Strafe => p.y
+        .Heading => p.heading
+    }
+}
+
+// Speed uses the last ten measured velocities. Deceleration starts at release.
+// Response fits velocities vs time. Brake fits stopping distance vs initial speed.
+// Trials generate the latter pairs directly from the sequence of drive and stop phases.
+priv fn tune_foresight(run: TuneRun) -> Option<str> {
+    let axis: ForesightAxis = match run.axis {
+        "forward" => .Forward
+        "strafe" => .Strafe
+        "heading" => .Heading
+        _ => return .None
+    }
+    let speed = ForesightSpeed {}
+    if run.mode == "deceleration" {
+        let coast = ForesightDeceleration {
+            velocity: tune_component(axis, run.frames[0].velocity), time: run.frames[0].seconds
+        }
+        for i in 1..run.frames.len() {
+            let f = run.frames[i]
+            if coast.sample(f.seconds, tune_component(axis, f.velocity)) {
+                return .Some("deceleration ${coast.average()}\n")
+            }
+        }
+        return .None // The coast trace ended before the stop threshold.
+    }
+    let trials = ForesightTrials {
+        axis, distance: run.distance, kp: run.kp,
+        heading: ForesightBrake { linear: run.linear, quadratic: run.quadratic }
+    }
+    let out = ""
+    let samples: Vec<[f64; 2]> = []
+    for f in run.frames {
+        let v = f.velocity
+        let p = f.pose
+        let value = tune_component(axis, v)
+        match run.mode {
+            "speed" => speed.record(value)
+            "response" => samples.push([f.seconds, value])
+            "brake" => samples.push([value.abs(), tune_component(axis, p).abs()])
+            _ => {
+                let command = trials.update(f.seconds, [p.x,p.y,p.heading], [v.x,v.y,v.heading])
+                out.push("drive ${command[0]} ${command[1]} ${command[2]}\n")
+            }
+        }
+    }
+    match run.mode {
+        "speed" => out.push("speed ${speed.average()}\n")
+        "response" => {
+            let .Some(r) = foresight_response(samples) else { return .None }
+            let g = r.gains()
+            out.push("gain ${r.gain} tau ${r.tau}\n")
+            out.push("primary ${g[0]} secondary ${g[1]} coast ${g[2]} brake ${g[3]} heading ${g[4]}\n")
+        }
+        _ => {
+            if run.mode == "trials" {
+                out.push("stop 0 0 0\n")
+                for pair in trials.samples { out.push("sample ${pair[0]} ${pair[1]}\n") }
+                if trials.phase != .Done { return .Some(out) }
+                samples = move trials.samples
+            }
+            let .Some(b) = foresight_brake(samples) else { return .None }
+            out.push("linear ${b.linear} quadratic ${b.quadratic}\n")
+        }
+    }
+    .Some(out)
+}
+
+priv fn tune_check(run: TuneRun, which: TuningCheck) -> Option<str> {
+    let hw = CheckHardware { drivetrain: run.drivetrain, localizer: run.localizer, algorithm: run.algorithm }
+    if !check_available(which, hw) { return .None }
+    let out = ""
+    let path = CheckPath { which }
+    let heading: CheckHeading = .Zero
+    let odometry = CheckOdometry { started: 0.0 }
+    for f in run.frames {
+        match which {
+            .Hold => out.push("hold 0 0 0\n")
+            .Line | .Curve | .Interpolation => {
+                if check_leg(mut path, f.at_end) is .Some(leg) {
+                    heading = leg.heading
+                    out.push("path ${leg.start.x} ${leg.start.y}")
+                    if leg.control is .Some(c) { out.push(" ${c.x} ${c.y}") }
+                    out.push(" ${leg.end.x} ${leg.end.y}\n")
+                }
+                out.push("heading ${check_heading(heading, f.t, f.tangent)}\n")
+            }
+            .Pose => {}
+            _ => {
+                let d = if which == .Odometry { check_odometry(mut odometry, f.seconds, f.pose, run.power) }
+                    else { check_sticks(f.g1) }
+                out.push("drive ${d.forward} ${d.left} ${d.turn} manual ${d.manual}\n")
+            }
+        }
+        if which is .Pose | .Localization | .Odometry {
+            out.push("pose ${f.pose.x} ${f.pose.y} ${f.pose.heading}\n")
+        }
+    }
+    if which != .Pose { out.push("stop 0 0 0\n") }
+    if which == .Odometry { out.push("passed ${odometry.passed()}\n") }
+    .Some(out)
+}
+
+test "tune preserves the wheel order, stops on miswiring and handles Pinpoint reset frames" {
+    let wheels = tune(r#"{"mode":"mecanum","frames":[{"spin":"reversed"},{"spin":"forward"},{"spin":"reversed"},{"spin":"forward"}]}"#) ?? ""
+    assert wheels.starts_with("frontLeft 0.5") && wheels.ends_with("reversed true false true false\n")
+    let aborted = tune(r#"{"mode":"mecanum","frames":[{"spin":"wrong"}]}"#) ?? ""
+    assert aborted.ends_with("stop 0 0 0 0\naborted wrong wheel\n")
+    let pods = tune(r#"{"mode":"pinpoint","pod":"custom","ticks":-480,"pushed_inches":48,
+        "frames":[{"axis":"forward","pose":{"x":-5}},{"axis":"forward","stopped":true},
+                  {"axis":"strafe","pose":{"y":5}},{"axis":"turn","pose":{"x":3,"y":-5}},{"axis":"turn"}]}"#) ?? ""
+    assert pods.contains("ticks_per_inch 10.0") && pods.ends_with("reversed true false\noffsets 2.5 -1.5\n")
+}
+
+test "tune replays Foresight observations and sample fits" {
+    let speed = tune(r#"{"mode":"speed","axis":"strafe","frames":[{"velocity":{"y":-5}},{"velocity":{"y":-15}}]}"#) ?? ""
+    assert speed == "speed 2.0\n"
+    let coast = tune(r#"{"mode":"deceleration","frames":[{"velocity":{"x":10}},{"seconds":0.5}]}"#) ?? ""
+    assert coast == "deceleration 20.0\n"
+    let brake = tune(r#"{"mode":"brake","frames":[{"velocity":{"x":1},"pose":{"x":3}},{"velocity":{"x":2},"pose":{"x":10}}]}"#) ?? ""
+    assert brake == "linear 1.0 quadratic 2.0\n"
+    let response = tune(r#"{"mode":"response","frames":[{"velocity":{"x":3}},{"seconds":0.1,"velocity":{"x":6}},
+        {"seconds":0.2,"velocity":{"x":16}},{"seconds":0.3,"velocity":{"x":16}}]}"#) ?? ""
+    assert response.starts_with("gain 25.625 tau") && response.contains("primary")
+    let trials = tune(r#"{"mode":"trials","distance":15,"frames":[{},{"seconds":1,"pose":{"x":15},"velocity":{"x":10}},
+        {"seconds":1.5,"pose":{"x":18}}]}"#) ?? ""
+    assert trials.starts_with("drive 0.7") && trials.ends_with("stop 0 0 0\nsample 10.0 3.0\n")
+}
+
+test "tune uses follower completion and elapsed time to switch checks" {
+    let path = tune(r#"{"mode":"interpolation","frames":[{},{"at_end":true,"t":0.1,"tangent":0.8},{"t":0.8}]}"#) ?? ""
+    assert path.starts_with("path 0.0 0.0 48.0 0.0 48.0 48.0")
+    assert path.ends_with("heading 0.8\nheading 0.0\nstop 0 0 0\n")
+    let drive = tune(r#"{"mode":"driving","localizer":false,"frames":[{"g1":{"ly":-0.5,"lx":0.2,"rx":-0.1}}]}"#) ?? ""
+    assert drive.starts_with("drive 0.5 -0.2 0.1 manual true")
+    let odo = tune(r#"{"mode":"odometry","frames":[{"seconds":1.1},{"seconds":2.2},{"seconds":3.3},
+        {"seconds":3.4,"pose":{"x":10,"y":5,"heading":0.3}}]}"#) ?? ""
+    assert odo.contains("drive 0.0 0.0 0.5") && odo.ends_with("passed true\n")
+}
+
+test "tune rejects missing hardware, malformed samples, unknown modes and clock reversals" {
+    assert tune("bad").is_none()
+    assert tune(r#"{"mode":"missing","frames":[{}]}"#).is_none()
+    assert tune(r#"{"mode":"pose","frames":[]}"#).is_none()
+    assert tune(r#"{"mode":"line","algorithm":false,"frames":[{}]}"#).is_none()
+    assert tune(r#"{"mode":"hold","frames":[{"seconds":2},{"seconds":1}]}"#).is_none()
+    assert tune(r#"{"mode":"mecanum","frames":[{"spin":"forward"}]}"#).is_none()
+    assert tune(r#"{"mode":"pinpoint","pod":"custom","frames":[{}]}"#).is_none()
+    assert tune(r#"{"mode":"deceleration","frames":[{"velocity":{"x":15}}]}"#).is_none()
+    assert tune(r#"{"mode":"response","frames":[{}]}"#).is_none()
+    assert tune(r#"{"mode":"brake","frames":[{}]}"#).is_none()
+}

@@ -1,0 +1,8 @@
+pub fn sine(x: f64) -> f64 { x.sin() }
+pub fn cosine(x: f64) -> f64 { x.cos() }
+pub fn root(x: f64) -> f64 { x.sqrt() }
+pub fn abs64(x: f64) -> f64 { x.abs() }
+pub fn finite(x: f64) -> bool { x.is_finite() }
+pub fn atan_two(y: f64, x: f64) -> f64 { y.atan2(x) }
+pub fn hypot2(x: f64, y: f64) -> f64 { x.hypot(y) }
+pub fn exp_m1(x: f64) -> f64 { x.expm1() }

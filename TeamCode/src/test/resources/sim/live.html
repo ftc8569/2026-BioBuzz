@@ -1,0 +1,669 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Drive the simulated robot</title>
+<style>
+/* ---- shared with the other page: keep both copies the same ---- */
+:root {
+  color-scheme: light dark;
+  --page: #f4f4f2; --panel: #ffffff; --ink: #191919; --ink2: #5c5c5c; --line: #d9d9d6; --press: #e6e6e2;
+  --mat: #ececea; --tile: #d6d6d2; --wall: #8a8a86;
+  --real: #00866f; --believed: #6a4ce2; --aim: #d4560f; --plan: #666666;
+  --redA: #c8302f; --blueA: #1f6fd0; --ballY: #f2b200; --ballR: #e03c3c; --ballB: #2a7de1;
+  --good: #006c10; --bad: #b92625; --warn: #8a5a00; --warnbg: #fff1cc; --badbg: #fde4e2;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --page: #0e0e0e; --panel: #191919; --ink: #efefef; --ink2: #a6a6a6; --line: #343434; --press: #333333;
+    --mat: #222222; --tile: #333333; --wall: #7a7a7a;
+    --real: #00b797; --believed: #9887ef; --aim: #f07a3c; --plan: #a6a6a6;
+    --redA: #eb6263; --blueA: #4a9bf5; --ballY: #f2b824; --ballR: #eb5455; --ballB: #4a9bf5;
+    --good: #53c556; --bad: #ff8580; --warn: #fbc24d; --warnbg: #3a2d0c; --badbg: #431c1b;
+  }
+}
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body { margin: 0; background: var(--page); color: var(--ink); font: 14px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; font-variant-numeric: tabular-nums; }
+h1, h2, h3, p { margin: 0; }
+h1 { font-size: 17px; line-height: 1.3; }
+h2 { font-size: 13px; line-height: 1.4; }
+button { font: inherit; color: inherit; background: var(--panel); border: 1px solid var(--line); border-radius: 4px; padding: 5px 12px; min-height: 32px; cursor: pointer; }
+button:hover { border-color: var(--ink2); }
+:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+button[aria-pressed="true"] { background: var(--ink); color: var(--panel); border-color: var(--ink); }
+canvas { display: block; }
+[hidden] { display: none !important; }
+.muted { color: var(--ink2); }
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 4px; padding: 10px 12px; }
+.panel > h2 { margin-bottom: 6px; }
+.wrap { overflow-wrap: anywhere; }
+.field { position: relative; aspect-ratio: 1; margin: 0 auto; width: 100%; }
+.field canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.legend { display: flex; flex-wrap: wrap; gap: 2px 14px; font-size: 12px; color: var(--ink2); }
+.legend span { display: inline-flex; align-items: center; gap: 5px; }
+.legend i { flex: none; width: 18px; height: 0; border-top: 2px solid; }
+.legend i.dash { border-top-style: dashed; }
+.legend i.dot { width: 10px; height: 10px; border: 1px solid var(--ink); border-radius: 50%; }
+.legend i.block { width: 14px; height: 12px; background: var(--wall); opacity: 0.8; }
+.legend i.hatch { width: 14px; height: 12px; border: 1px dashed var(--ink2); background: repeating-linear-gradient(45deg, transparent 0 3px, var(--ink2) 3px 4px); }
+.readouts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px 14px; margin: 0; }
+.readouts dt { font-size: 12px; color: var(--ink2); }
+.readouts dd { margin: 0; font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
+.plot { position: relative; }
+.plot canvas { width: 100%; }
+.plothead { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 12px; }
+table { width: 100%; border-collapse: collapse; }
+td, th { text-align: left; vertical-align: top; padding: 4px 0; border-top: 1px solid var(--line); font-weight: 400; overflow-wrap: anywhere; }
+tr:first-child > td, tr:first-child > th { border-top: 0; }
+td:last-child { text-align: right; padding-left: 12px; font-weight: 600; }
+@media (max-width: 560px) { .readouts { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+/* ---- end shared ---- */
+header { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; padding: 10px 12px 0; }
+header > div { flex: 1 1 260px; min-width: 0; }
+#app { display: grid; grid-template-columns: minmax(0, 1fr) 316px 316px; gap: 12px; padding: 10px 12px 12px; align-items: start; }
+#app > div { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.field { max-width: max(300px, calc(100vh - 262px)); }
+.stale .field, .stale #readouts { opacity: .45; }
+#status { margin: 10px 12px 0; padding: 8px 12px; border-radius: 4px; background: var(--warnbg); }
+#status.bad { background: var(--badbg); }
+#status strong { display: block; }
+#link { font-weight: 600; }
+#controls td { padding: 3px 0; }
+#controls td:first-child { width: 126px; }
+#controls td:last-child { text-align: left; padding-left: 8px; font-weight: 400; }
+#controls td { vertical-align: middle; }
+#controls button { min-width: 26px; min-height: 26px; padding: 1px 7px; margin: 1px 4px 1px 0; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+#controls tr.on { background: var(--press); }
+.pads { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.pads h3 { font-size: 12px; }
+.pads .name { font-size: 12px; color: var(--ink2); overflow-wrap: anywhere; }
+.sticks { display: flex; gap: 8px; margin-top: 6px; }
+.stick { position: relative; width: 48px; height: 48px; border: 1px solid var(--wall); border-radius: 50%; }
+.stick::after { content: ""; position: absolute; left: 50%; top: 50%; width: 12px; height: 12px; margin: -6px; border-radius: 50%; background: var(--ink2); transform: translate(calc(var(--x, 0) * 17px), calc(var(--y, 0) * 17px)); }
+.stick.on::after { background: var(--ink); }
+.stick.press { background: var(--press); border-color: var(--ink); border-width: 2px; }
+.btns { display: flex; flex-wrap: wrap; gap: 3px; margin-top: 6px; }
+.btns span { font-size: 11px; line-height: 18px; min-width: 22px; text-align: center; padding: 0 4px; border: 1px solid var(--line); border-radius: 3px; color: var(--ink2); }
+.btns span.on { background: var(--ink); color: var(--panel); border-color: var(--ink); font-weight: 700; }
+#events { max-height: 210px; overflow: auto; }
+#events td:first-child { width: 52px; color: var(--ink2); }
+#events td:last-child { text-align: left; font-weight: 400; padding-left: 0; }
+#telemetry td:last-child { white-space: pre-wrap; }
+@media (max-width: 1099px) {
+  #app { grid-template-columns: minmax(0, 1fr) 316px; }
+  #app > div:last-child { grid-column: 1 / -1; }
+}
+@media (max-width: 760px) {
+  #app { grid-template-columns: minmax(0, 1fr); }
+  .field { max-width: 640px; }
+}
+</style>
+</head>
+<body class="stale">
+<header>
+  <div><h1 id="title" class="wrap">Drive the simulated robot</h1><p id="desc" class="muted wrap"></p></div>
+  <span id="clock"></span>
+  <span id="link" class="muted">Connecting</span>
+  <button id="reset">Restart</button>
+</header>
+<div id="status" role="status" hidden></div>
+<main id="app">
+  <div>
+    <div class="field"><canvas id="field" role="img" aria-label="Field seen from above. The robot's position is also given in numbers below."></canvas></div>
+    <div id="legend" class="legend"></div>
+    <dl id="readouts" class="panel readouts"></dl>
+  </div>
+  <div>
+    <section class="panel"><h2>Controls</h2><table id="controls"><tbody></tbody></table></section>
+    <section class="panel"><h2>What the robot receives</h2><div class="pads" id="pads"></div></section>
+  </div>
+  <div>
+    <section class="panel"><h2>Telemetry</h2><table><tbody id="telemetry"></tbody></table></section>
+    <section class="panel">
+      <div class="plothead"><h2>Flywheel speed, rpm</h2><div class="legend"><span><i style="border-top-color:var(--real)"></i>Actual</span><span><i class="dash" style="border-top-color:var(--plan)"></i>Target</span></div></div>
+      <div class="plot" id="rpm"><canvas role="img" aria-label="Flywheel speed and target over the last 20 seconds"></canvas></div>
+    </section>
+    <section class="panel">
+      <div class="plothead"><h2>Wheel power, −1 to 1</h2></div>
+      <div class="plot" id="wheels"><canvas role="img" aria-label="Power of each wheel over the last 20 seconds"></canvas></div>
+    </section>
+    <section class="panel"><h2>Events, newest first</h2><div id="events"><table><tbody></tbody></table></div></section>
+  </div>
+</main>
+<script>
+"use strict";
+// ---- shared with the other page: keep both copies the same ----
+// Text from runs and the simulator only reaches the page through textContent, never as HTML.
+const $ = id => document.getElementById(id);
+function el(tag, props, ...kids) {
+  const e = document.createElement(tag);
+  for (const k in props || {}) {
+    if (k === "class") e.className = props[k];
+    else if (k.startsWith("on")) e.addEventListener(k.slice(2), props[k]);
+    else e.setAttribute(k, props[k]);
+  }
+  e.append(...kids.filter(k => k != null).map(k => k instanceof Node ? k : String(k)));
+  return e;
+}
+const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+const fin = Number.isFinite;
+const num = (v, d = 0) => fin(v) ? v.toFixed(d).replace(/^-(0(\.0*)?)$/, "$1") : "–";
+const wrapAngle = a => Math.atan2(Math.sin(a), Math.cos(a));
+const deg = r => r * 180 / Math.PI;
+
+let C = {};
+function readColors() {
+  const s = getComputedStyle(document.documentElement);
+  for (const k of ["panel", "ink", "ink2", "line", "mat", "tile", "wall", "real", "believed", "aim", "plan", "redA", "blueA", "ballY", "ballR", "ballB", "good", "bad"])
+    C[k] = s.getPropertyValue("--" + k).trim();
+}
+readColors();
+
+/** Matches the canvas's pixels to its size on the page. */
+function fit(canvas) {
+  const r = devicePixelRatio || 1, w = canvas.clientWidth, h = canvas.clientHeight;
+  const W = Math.round(w * r), H = Math.round(h * r);
+  if (canvas.width !== W || canvas.height !== H) { canvas.width = W; canvas.height = H; }
+  const g = canvas.getContext("2d");
+  g.setTransform(r, 0, 0, r, 0, 0);
+  g.clearRect(0, 0, w, h);
+  return { g, w, h };
+}
+
+/** Index of the last sample at or before t. */
+function indexAt(samples, t) {
+  let lo = 0, hi = samples.length - 1;
+  while (lo < hi) {
+    const m = (lo + hi + 1) >> 1;
+    if (samples[m].t <= t) lo = m; else hi = m - 1;
+  }
+  return lo;
+}
+
+/** The state a fraction f of the way from a to b. On/off values and text come from a. */
+function between(a, b, f) {
+  if (!b || f <= 0) return a;
+  f = Math.min(f, 1);
+  const mix = (p, q) => fin(p) && fin(q) ? p + (q - p) * f : p;
+  const out = { ...a };
+  for (const k of ["t", "x", "y", "px", "py", "rpm", "volts"]) out[k] = mix(a[k], b[k]);
+  for (const k of ["h", "ph"]) if (fin(a[k]) && fin(b[k])) out[k] = a[k] + wrapAngle(b[k] - a[k]) * f;
+  const next = new Map((b.b || []).map(p => [p[0], p]));
+  out.b = (a.b || []).map(p => { const q = next.get(p[0]); return q ? [p[0], mix(p[1], q[1]), mix(p[2], q[2])] : p; });
+  return out;
+}
+
+function poseError(s) {
+  if (![s.x, s.y, s.px, s.py].every(fin)) return null;
+  return { dist: Math.hypot(s.px - s.x, s.py - s.y), turn: fin(s.h) && fin(s.ph) ? Math.abs(deg(wrapAngle(s.ph - s.h))) : 0 };
+}
+const poseDiffers = e => !!e && (e.dist > 0.5 || e.turn > 2);
+
+/** Draws the field. trail: samples already driven; shots: samples where a shot was fired; landed: [t, x, y, result, hive, shot] of the shots that have come down. */
+function drawField(canvas, run, s, trail, shots, landed) {
+  const { g, w } = fit(canvas);
+  if (!w) return;
+  const size = run?.field?.size || 141.5, L = 26, T = 6, k = (w - L - T) / size;
+  const X = x => L + x * k, Y = y => T + (size - y) * k;
+  const line = pts => { g.beginPath(); pts.forEach((p, i) => i ? g.lineTo(X(p[0]), Y(p[1])) : g.moveTo(X(p[0]), Y(p[1]))); g.stroke(); };
+  g.font = "11px system-ui, sans-serif";
+  g.lineJoin = g.lineCap = "round";
+
+  g.fillStyle = C.mat; g.fillRect(X(0), Y(size), size * k, size * k);
+  g.globalAlpha = 0.07;
+  g.fillStyle = C.redA; g.fillRect(X(0), Y(size), size / 2 * k, size * k);
+  g.fillStyle = C.blueA; g.fillRect(X(size / 2), Y(size), size / 2 * k, size * k);
+  g.globalAlpha = 1;
+  g.strokeStyle = C.tile; g.lineWidth = 1;
+  for (let i = 1; i < 6; i++) { const v = size * i / 6; line([[v, 0], [v, size]]); line([[0, v], [size, v]]); }
+  g.strokeStyle = C.wall; g.lineWidth = 2;
+  g.strokeRect(X(0), Y(size), size * k, size * k);
+  g.lineWidth = 4;
+  g.strokeStyle = C.redA; line([[0, 0], [0, size]]);
+  g.strokeStyle = C.blueA; line([[size, 0], [size, size]]);
+
+  g.fillStyle = C.ink2;
+  for (let i = 0; i <= 6; i += 2) {
+    const v = size * i / 6, text = String(Math.round(v));
+    g.textAlign = i === 6 ? "right" : i ? "center" : "left"; g.textBaseline = "top";
+    g.fillText(text, X(v), Y(0) + 7);
+    g.textAlign = "right"; g.textBaseline = i === 6 ? "top" : i ? "middle" : "bottom";
+    g.fillText(text, L - 6, Y(v));
+  }
+
+  const rect = (b, fill, alpha, dash) => {
+    g.globalAlpha = alpha; g.fillStyle = fill; g.fillRect(X(b[0]), Y(b[3]), (b[2] - b[0]) * k, (b[3] - b[1]) * k); g.globalAlpha = 1;
+    if (dash) { g.setLineDash([4, 3]); g.strokeStyle = fill; g.lineWidth = 1; g.strokeRect(X(b[0]), Y(b[3]), (b[2] - b[0]) * k, (b[3] - b[1]) * k); g.setLineDash([]); }
+  };
+  for (const z of run?.field?.zones || []) rect(z.box, z.alliance === "red" ? C.redA : C.blueA, 0.2, true);
+  if (run?.field?.base) { g.strokeStyle = C.ink2; g.lineWidth = 1; g.setLineDash([2, 3]); g.strokeRect(X(run.field.base[0]), Y(run.field.base[3]), (run.field.base[2] - run.field.base[0]) * k, (run.field.base[3] - run.field.base[1]) * k); g.setLineDash([]); }
+  for (const b of run?.field?.boxes || []) rect(b, C.wall, 0.85, false);
+  (run?.field?.mouths || []).forEach((m, i) => {
+    const side = (s?.c || [-1, 1])[i] < 0 ? m.audience : m.far, y0 = Math.min(...side), y1 = Math.max(...side);
+    rect([m.x0, y0, m.x1, y1], m.alliance === "red" ? C.redA : C.blueA, 0.3, true);
+  });
+
+  for (const f of run?.field?.flowers || []) {
+    g.save();
+    g.beginPath(); g.arc(X(f[0]), Y(f[1]), f[2] * k, 0, 7); g.clip();
+    g.strokeStyle = C.ink2; g.globalAlpha = 0.35; g.lineWidth = 1;
+    const r = f[2];
+    for (let o = -2 * r; o < 2 * r; o += 9 / k) line([[f[0] - r + o, f[1] - r], [f[0] + r + o, f[1] + r]]);
+    g.restore();
+    g.strokeStyle = C.ink2; g.lineWidth = 1; g.setLineDash([4, 3]);
+    g.beginPath(); g.arc(X(f[0]), Y(f[1]), f[2] * k, 0, 7); g.stroke(); g.setLineDash([]);
+  }
+
+  const plan = run?.plan || [];
+  if (plan.length > 1) {
+    g.strokeStyle = C.plan; g.lineWidth = 2; g.setLineDash([7, 6]); line(plan); g.setLineDash([]);
+    const e = plan[plan.length - 1];
+    g.beginPath(); g.arc(X(e[0]), Y(e[1]), 5, 0, 7); g.stroke();
+  }
+  if (trail && trail.length > 1) { g.strokeStyle = C.real; g.lineWidth = 2.5; line(trail.map(p => [p.x, p.y])); }
+
+  for (const p of shots || []) {
+    g.strokeStyle = C.aim; g.lineWidth = 2;
+    line([[p.x - 4 / k, p.y - 4 / k], [p.x + 4 / k, p.y + 4 / k]]); line([[p.x - 4 / k, p.y + 4 / k], [p.x + 4 / k, p.y - 4 / k]]);
+  }
+  for (const l of landed || []) {
+    const hit = l[3] === "in", u = 1 / k;
+    g.strokeStyle = hit ? C.good : C.bad; g.fillStyle = g.strokeStyle; g.lineWidth = 2;
+    g.beginPath(); g.arc(X(l[1]), Y(l[2]), 4, 0, 7);
+    if (hit) { g.globalAlpha = 0.5; g.fill(); g.globalAlpha = 1; }
+    g.stroke();
+    if (!hit) line([[l[1] - 3 * u, l[2] - 3 * u], [l[1] + 3 * u, l[2] + 3 * u]]);
+  }
+  if (!s) return;
+
+  const kind = new Map((run?.balls || []).map(b => [b.id, b.color]));
+  for (const [id, x, y] of s.b || []) {
+    g.beginPath(); g.arc(X(x), Y(y), Math.max(4, (kind.get(id) === "Y" ? 1.4 : 1.8) * k), 0, 7);
+    g.fillStyle = C["ball" + kind.get(id)] || C.ink2; g.fill();
+    g.strokeStyle = C.ink; g.lineWidth = 1; g.stroke();
+  }
+  if (![s.x, s.y, s.h].every(fin)) return;
+
+  if (s.aim) {
+    const [ax, ay] = s.aim, u = 1 / k;
+    g.strokeStyle = C.aim; g.lineWidth = 1.5; g.setLineDash([3, 4]); line([[s.x, s.y], s.aim]); g.setLineDash([]);
+    g.beginPath(); g.arc(X(ax), Y(ay), 6, 0, 7); g.stroke();
+    line([[ax - 10 * u, ay], [ax + 10 * u, ay]]); line([[ax, ay - 10 * u], [ax, ay + 10 * u]]);
+  }
+
+  const len = (run?.robot?.length || 18) * k, wid = (run?.robot?.width || 18) * k;
+  const at = (x, y, h, draw) => { g.save(); g.translate(X(x), Y(y)); g.rotate(-h); draw(); g.restore(); };
+  at(s.x, s.y, s.h, () => {
+    const tint = run?.alliance === "red" ? C.redA : run?.alliance === "blue" ? C.blueA : C.ink2;
+    g.fillStyle = C.panel; g.fillRect(-len / 2, -wid / 2, len, wid);
+    g.fillStyle = tint; g.globalAlpha = 0.3; g.fillRect(-len / 2, -wid / 2, len, wid); g.globalAlpha = 1;
+    g.strokeStyle = C.ink; g.lineWidth = 2; g.strokeRect(-len / 2, -wid / 2, len, wid);
+    // The front is the intake side: a thick bar, plus an arrow pointing out of it.
+    const bar = Math.max(4, len * 0.13);
+    g.fillStyle = C.ink; g.fillRect(len / 2 - bar, -wid / 2, bar, wid);
+    g.beginPath(); g.moveTo(len * 0.26, 0); g.lineTo(-len * 0.12, -wid * 0.24); g.lineTo(-len * 0.12, wid * 0.24); g.closePath(); g.fill();
+    if (Math.abs(s.intake) > 0.02) {   // rollers turning: arrows into or out of the front
+      g.strokeStyle = C.ink; g.lineWidth = 2;
+      const a = len / 2 + 5, b = a + 6, tip = s.intake > 0 ? a : b, tail = s.intake > 0 ? b : a;
+      for (const y of [-wid / 4, wid / 4]) { g.beginPath(); g.moveTo(tail, y - 5); g.lineTo(tip, y); g.lineTo(tail, y + 5); g.stroke(); }
+    }
+  });
+  if (poseDiffers(poseError(s)) && fin(s.ph)) at(s.px, s.py, s.ph, () => {
+    g.strokeStyle = C.believed; g.lineWidth = 2; g.setLineDash([5, 4]);
+    g.strokeRect(-len / 2, -wid / 2, len, wid); g.setLineDash([]);
+    g.beginPath(); g.moveTo(0, 0); g.lineTo(len / 2, 0); g.stroke();
+  });
+}
+
+const PLOT = { left: 44, right: 8, axis: 18, gap: 8 };
+/** Time plots stacked on one time axis. rows: [{h, lo, hi, ticks, label, series:[{get, color, dash, fill}]}] */
+function drawPlots(canvas, samples, t0, t1, rows) {
+  canvas.style.height = rows.reduce((a, r) => a + r.h + PLOT.gap, PLOT.axis) + "px";
+  const { g, w, h } = fit(canvas), x0 = PLOT.left, x1 = w - PLOT.right;
+  const X = t => x0 + (t - t0) / (t1 - t0) * (x1 - x0);
+  g.font = "11px system-ui, sans-serif"; g.lineJoin = "round";
+  const step = [0.5, 1, 2, 5, 10, 20, 30, 60].find(s => (t1 - t0) / s <= (x1 - x0) / 42) || 120;
+  g.textBaseline = "bottom"; g.textAlign = "center";
+  for (let t = Math.ceil(t0 / step) * step; t <= t1 + 1e-6; t += step) {
+    g.strokeStyle = C.line; g.lineWidth = 1;
+    g.beginPath(); g.moveTo(X(t), 4); g.lineTo(X(t), h - PLOT.axis); g.stroke();
+    g.fillStyle = C.ink2; g.fillText(num(t, step < 1 ? 1 : 0) + (X(t) < x1 - 12 ? " s" : ""), Math.min(X(t), x1 - 6), h);
+  }
+  let top = 4;
+  for (const r of rows) {
+    const Y = v => top + r.h - (clamp(v, r.lo, r.hi) - r.lo) / (r.hi - r.lo) * r.h;
+    g.textAlign = "right"; g.textBaseline = "middle";
+    for (const v of r.ticks) {
+      g.strokeStyle = v === 0 ? C.wall : C.line; g.lineWidth = 1;
+      g.beginPath(); g.moveTo(x0, Y(v)); g.lineTo(x1, Y(v)); g.stroke();
+      if (!r.label) { g.fillStyle = C.ink2; g.fillText(num(v), x0 - 6, Math.max(Y(v), 6)); }
+    }
+    if (r.label) { g.fillStyle = C.ink; g.fillText(r.label, x0 - 6, top + r.h / 2); }
+    g.save(); g.beginPath(); g.rect(x0, top - 2, x1 - x0, r.h + 4); g.clip();
+    for (const s of r.series) {
+      g.strokeStyle = g.fillStyle = C[s.color]; g.lineWidth = s.dash ? 1.5 : 2; g.setLineDash(s.dash ? [5, 4] : []);
+      const path = new Path2D(), area = new Path2D();
+      let open = false, last = 0;
+      for (const p of samples) {
+        const v = s.get(p);
+        if (!fin(v)) { if (open) area.lineTo(last, Y(0)); open = false; continue; }
+        const x = X(p.t);
+        if (!open) { path.moveTo(x, Y(v)); area.moveTo(x, Y(0)); }
+        path.lineTo(x, Y(v)); area.lineTo(x, Y(v)); open = true; last = x;
+      }
+      if (open) area.lineTo(last, Y(0));
+      if (s.fill) { g.globalAlpha = 0.18; g.fill(area); g.globalAlpha = 1; }
+      g.lineWidth = s.fill ? 1.5 : g.lineWidth; g.stroke(path);
+    }
+    g.restore();
+    top += r.h + PLOT.gap;
+  }
+}
+const WHEELS = ["FL", "FR", "BL", "BR"], WHEEL_NAMES = ["front left", "front right", "back left", "back right"];
+function rpmRows(samples, h) {
+  let hi = 0, lo = 0;
+  for (const s of samples) for (const v of [s.rpm, s.target]) if (fin(v)) { hi = Math.max(hi, v); lo = Math.min(lo, v); }
+  const step = [100, 200, 500, 1000, 2000, 5000].find(s => (hi - lo) / s <= 5) || 10000;
+  hi = Math.max(step, Math.ceil(hi * 1.03 / step) * step); lo = Math.floor(lo / step) * step;
+  const ticks = [];
+  for (let v = lo; v <= hi; v += step) ticks.push(v);
+  return [{ h, lo, hi, ticks, series: [{ get: s => s.target, color: "plan", dash: true }, { get: s => s.rpm, color: "real" }] }];
+}
+const wheelRows = h => WHEELS.map((label, i) => ({ h, lo: -1, hi: 1, ticks: [0], label, series: [{ get: s => s.w?.[i], color: "real", fill: true }] }));
+
+const READOUTS = [
+  ["Stage", s => s.stage || "–"],
+  ["Position", s => `${num(s.x, 1)}, ${num(s.y, 1)} in`],
+  ["Heading", s => fin(s.h) ? num(deg(wrapAngle(s.h))) + "°" : "–"],
+  ["Odometry error", s => { const e = poseError(s); return e ? `${num(e.dist, 1)} in, ${num(e.turn, 1)}°` : "–"; }],
+  ["Flywheel / target", s => `${num(s.rpm)} / ${num(s.target)} rpm`],
+  ["Blocker", s => s.blocker ? "Open" : "Closed"],
+  ["Intake", s => !fin(s.intake) ? "–" : Math.abs(s.intake) <= 0.02 ? "Off" : `${s.intake > 0 ? "In" : "Out"} ${num(Math.abs(s.intake) * 100)}%`],
+  ["Battery", s => num(s.volts, 1) + " V"],
+];
+function buildReadouts(dl) {
+  const cells = READOUTS.map(([name]) => { const dd = el("dd", null, "–"); dl.append(el("div", null, el("dt", null, name), dd)); return dd; });
+  return s => READOUTS.forEach(([, get], i) => { const v = s ? get(s) : "–"; if (cells[i].textContent !== v) cells[i].textContent = v; });
+}
+function buildLegend(box, live) {
+  const item = (cls, color, text) => el("span", null, el("i", { class: cls, style: (cls === "dot" ? "background:" : "border-top-color:") + `var(--${color})` }), text);
+  box.append(item("", "real", "Path driven"));
+  box.append(item("dash", "plan", "Planned path"));
+  box.append(item("dash", "believed", "Where the robot thinks it is, when wrong"), item("", "aim", live ? "Aim point" : "Aim point; × is where a shot was fired"),
+    item("dot", "ballY", "Pollen"), item("dot", "ballR", "Red nectar"), item("dot", "ballB", "Blue nectar"),
+    el("span", null, el("i", { class: "hatch" }), "Flower, no ball chasing"),
+    el("span", null, el("i", { class: "block" }), "HIVE frame, FLOWER"),
+    item("dot", "good", "Shot in the HIVE"), item("dot", "bad", "Shot short, long or wide"));
+}
+function onLook(redraw) {
+  matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => { readColors(); redraw(); });
+  const ro = new ResizeObserver(redraw);
+  document.querySelectorAll(".field, .plot").forEach(e => ro.observe(e));
+}
+// ---- end shared ----
+
+const PERIOD = 50;          // ms between requests, 20 per second
+const DELAY = 100;          // ms the picture runs behind, so it always has a next state to move towards
+const WINDOW = 20;          // seconds shown in the plots
+const AXES = ["lx", "ly", "rx", "ry"], TRIGGERS = ["lt", "rt"];
+const BUTTONS = ["a", "b", "x", "y", "lb", "rb", "ls", "rs", "up", "down", "left", "right"];
+const FIELDS = [...AXES, ...TRIGGERS, ...BUTTONS];
+
+// Every way to work a control: keyboard key (by position on a US keyboard), what it does to which gamepad.
+// gp: the same control on a real gamepad.
+const MAP = [
+  { gp: "Left stick", text: "Drive, from the robot's view", watch: ["g1.lx", "g1.ly"], keys: [["KeyW", "W", "g1.ly", -1], ["KeyA", "A", "g1.lx", -1], ["KeyS", "S", "g1.ly", 1], ["KeyD", "D", "g1.lx", 1]] },
+  { gp: "Right stick", text: "Turn", watch: ["g1.rx"], keys: [["ArrowLeft", "←", "g1.rx", -1], ["ArrowRight", "→", "g1.rx", 1]] },
+  { gp: "", text: "Hold for slow drive and turn (keyboard only)", watch: [], slow: true, keys: [["ShiftLeft", "Shift", "slow", 1]] },
+  { gp: "RB", text: "Hold to shoot, speed controlled", watch: ["g1.rb"], keys: [["Space", "Space", "g1.rb", 1]] },
+  { gp: "Y", text: "Hold to shoot, manual power", watch: ["g1.y"], keys: [["KeyY", "Y", "g1.y", 1]] },
+  { gp: "D-pad ↑ ↓", text: "Shooter preset", watch: ["g1.up", "g1.down"], keys: [["ArrowUp", "↑", "g1.up", 1], ["ArrowDown", "↓", "g1.down", 1]] },
+  { gp: "LB", text: "Reverse shooter", watch: ["g1.lb"], keys: [["KeyQ", "Q", "g1.lb", 1]] },
+  { gp: "B", text: "Blocker", watch: ["g1.b"], keys: [["KeyB", "B", "g1.b", 1]] },
+  { gp: "RT", text: "Intake in", watch: ["g1.rt"], keys: [["KeyE", "E", "g1.rt", 1]] },
+  { gp: "LT", text: "Intake out", watch: ["g1.lt"], keys: [["KeyR", "R", "g1.lt", 1]] },
+  { gp: "A", text: "Stop intake", watch: ["g1.a"], keys: [["KeyX", "X", "g1.a", 1]] },
+  { gp: "Left stick press", text: "Intake assist on or off", watch: ["g1.ls"], keys: [["KeyT", "T", "g1.ls", 1]] },
+  { gp: "D-pad →", text: "HIVE aim on or off", watch: ["g1.right"], keys: [["KeyH", "H", "g1.right", 1]] },
+  { gp: "Gamepad 2: A", text: "Hold: auto dog chases balls", watch: ["g2.a"], keys: [["KeyG", "G", "g2.a", 1]] },
+];
+const KEY = new Map(MAP.flatMap(m => m.keys.map(k => [k[0], k])));
+KEY.set("ShiftRight", KEY.get("ShiftLeft"));
+
+// ---- input ----
+const held = new Map();      // what is down now: key code or pointer id -> [code, label, control, value]
+const tapped = new Set();    // presses not sent yet, so a tap shorter than one period still arrives
+const press = (id, k) => { held.set(id, k); tapped.add(k); };
+const letGo = () => { held.clear(); tapped.clear(); };
+const released = () => Object.fromEntries(["g1", "g2"].flatMap(g => FIELDS.map(f => [`${g}.${f}`, 0])));
+const active = () => document.visibilityState === "visible" && document.hasFocus();
+const padTaps = new Set();
+let pads = [];
+
+function readPads() {
+  pads = [...(navigator.getGamepads?.() || [])].filter(p => p && p.connected).slice(0, 2);
+  const out = {};
+  pads.forEach((p, i) => {
+    const g = `g${i + 1}.`, stick = v => fin(v) && Math.abs(v) > 0.05 ? clamp(v, -1, 1) : 0;
+    AXES.forEach((a, j) => out[g + a] = stick(p.axes[j]));      // browsers, like FTC, report stick up as negative
+    out[g + "lt"] = p.buttons[6]?.value || 0; out[g + "rt"] = p.buttons[7]?.value || 0;
+    [0, 1, 2, 3, 4, 5, 10, 11, 12, 13, 14, 15].forEach((b, j) => { if (p.buttons[b]?.pressed) { out[g + BUTTONS[j]] = 1; padTaps.add(g + BUTTONS[j]); } });
+  });
+  return out;
+}
+
+/** Everything released, plus the real gamepads, plus the keyboard and on-screen keys. */
+function gamepadState() {
+  const out = released(), real = readPads();
+  if (!active()) { padTaps.clear(); return out; }
+  for (const k in real) out[k] = real[k];
+  for (const k of padTaps) out[k] = 1;
+  const keys = new Set([...held.values(), ...tapped]), slow = [...keys].some(k => k[2] === "slow") ? 0.4 : 1;
+  const sum = {};
+  for (const [, , c, v] of keys) if (c !== "slow") sum[c] = (sum[c] || 0) + v;
+  if (sum["g1.lx"] && sum["g1.ly"]) { sum["g1.lx"] *= Math.SQRT1_2; sum["g1.ly"] *= Math.SQRT1_2; }  // a stick cannot reach both corners
+  for (const c in sum) out[c] = clamp(out[c] + sum[c] * (/\.[lr][xy]$/.test(c) ? slow : 1), -1, 1);
+  return out;
+}
+
+addEventListener("keydown", e => {
+  if (e.metaKey || e.ctrlKey || e.altKey) { letGo(); return; }   // browser shortcut: its key-up may never arrive
+  const k = KEY.get(e.code);
+  if (!k) return;
+  e.preventDefault();
+  if (!e.repeat) press(e.code, k);
+});
+addEventListener("keyup", e => {
+  if (e.key === "Meta") letGo();
+  if (KEY.has(e.code)) { e.preventDefault(); held.delete(e.code); }
+});
+
+// ---- controls table and gamepad pictures ----
+const rows = MAP.map(m => {
+  const keys = m.keys.map(k => {
+    const b = el("button", { type: "button", tabindex: "-1", "aria-label": `${k[1]}: ${m.text}` }, k[1]);
+    b.addEventListener("pointerdown", e => { if (e.button) return; e.preventDefault(); window.focus(); b.setPointerCapture(e.pointerId); press(e.pointerId, k); });
+    for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) b.addEventListener(type, e => held.delete(e.pointerId));
+    b.addEventListener("contextmenu", e => e.preventDefault());
+    return [b, k];
+  });
+  const row = el("tr", null, el("td", null, ...keys.map(k => k[0])), el("td", null, m.text, m.gp ? el("div", { class: "muted", style: "font-size:12px" }, m.gp.startsWith("Gamepad") ? m.gp : "Gamepad: " + m.gp) : null));
+  $("controls").tBodies[0].append(row);
+  return { m, row, keys };
+});
+const LABEL = { up: "↑", down: "↓", left: "←", right: "→" };
+const padViews = ["g1", "g2"].map((g, i) => {
+  const name = el("div", { class: "name" }), l = el("div", { class: "stick" }), r = el("div", { class: "stick" });
+  const btns = ["lt", "rt", "lb", "rb", "a", "b", "x", "y", "up", "down", "left", "right"].map(b => [g + "." + b, el("span", null, LABEL[b] || b.toUpperCase())]);
+  $("pads").append(el("div", null, el("h3", null, `Gamepad ${i + 1}`), name, el("div", { class: "sticks" }, l, r), el("div", { class: "btns" }, ...btns.map(b => b[1]))));
+  return { g, i, name, l, r, btns };
+});
+function showInput(st) {
+  const down = new Set([...held.values()]);
+  for (const { m, row, keys } of rows) {
+    row.classList.toggle("on", m.slow ? keys.some(([, k]) => down.has(k)) : m.watch.some(c => Math.abs(st[c]) > 0.05));
+    for (const [b, k] of keys) b.setAttribute("aria-pressed", down.has(k));
+  }
+  for (const p of padViews) {
+    const pad = pads[p.i];
+    const name = pad ? pad.id.replace(/\s*\(.*$/, "") + (pad.mapping === "standard" ? "" : ". Unknown layout, buttons may be wrong") : p.i ? "Keyboard only" : "Keyboard. To use a gamepad, plug it in and press a button on it";
+    if (p.name.textContent !== name) p.name.textContent = name;
+    for (const [node, a] of [[p.l, "l"], [p.r, "r"]]) {
+      const x = st[`${p.g}.${a}x`], y = st[`${p.g}.${a}y`];
+      node.style.setProperty("--x", x); node.style.setProperty("--y", y);
+      node.classList.toggle("on", !!(x || y)); node.classList.toggle("press", !!st[`${p.g}.${a}s`]);
+    }
+    for (const [c, node] of p.btns) node.classList.toggle("on", st[c] > 0.05);
+  }
+}
+
+// ---- server ----
+let meta = null, landings = [], states = [], history20 = [], trail = [], latest = null, running = true, fails = 0, problem = "", epoch = 0, resetting = false, restartError = "";
+const online = () => fails < 3 && !!latest;
+
+async function ask(path, options, ms = 1500) {
+  const r = await fetch(path, { cache: "no-store", signal: AbortSignal.timeout(ms), ...options })
+    .catch(() => { throw Object.assign(new Error("no answer"), { down: true }); });
+  if (!r.ok) throw new Error(`${path} answered ${r.status}`);
+  return r;
+}
+const wait = ms => new Promise(r => setTimeout(r, ms));
+function clearRun() { landings = []; states = []; history20 = []; trail = []; latest = null; }
+
+/** Asks for the state, one request at a time. */
+async function poll() {
+  for (;;) {
+    const t = performance.now(), mine = epoch;
+    try {
+      if (!meta) {
+        const m = await (await ask("/meta.json")).json();
+        if (mine !== epoch) continue;
+        meta = m; showMeta();
+      }
+      const got = await (await ask("/state.json")).json();
+      if (mine === epoch) { accept(got); fails = 0; problem = ""; }
+    } catch (e) {
+      fails++;
+      problem = e.down || e.name === "TimeoutError" ? "" : e.message;
+      if (fails >= 3) meta = null;   // it may come back as a different run
+      await wait(fails < 3 ? 200 : 1000);
+    }
+    await wait(Math.max(0, PERIOD - (performance.now() - t)));
+  }
+}
+
+function accept({ sample: s, events, landings: came, telemetry, running: r }) {
+  running = r !== false;
+  if (s && fin(s.t)) {
+    if (latest && s.t < latest.t - 1e-6) clearRun();     // the simulator restarted
+    if (!latest || s.t > latest.t) {
+      history20.push(s);
+      while (history20.length > 2 && history20[1].t < s.t - WINDOW) history20.shift();
+      const p = trail[trail.length - 1];
+      if (!p || Math.hypot(s.x - p.x, s.y - p.y) > 0.25) { trail.push(s); if (trail.length > 4000) trail.shift(); }
+    }
+    latest = s; landings = came || [];
+    states.push({ at: performance.now(), s });
+    if (states.length > 40) states.shift();
+    drawHistory();
+  }
+  fill($("telemetry"), telemetry || [], ([k, v]) => [k, v], "Nothing yet.");
+  fill($("events").querySelector("tbody"), [...(events || [])].reverse(), e => [num(e.t, 1) + " s", (e.type === "warning" ? "⚠ " : "") + e.text], "Nothing yet.");
+  $("clock").textContent = s ? num(s.t, 1) + " s" : "";
+}
+const shown = new Map();
+function fill(body, items, cells, none) {
+  const key = JSON.stringify(items);
+  if (shown.get(body) === key) return;
+  shown.set(body, key);
+  body.replaceChildren(...(items.length ? items.map(i => el("tr", null, ...cells(i).map(c => el("td", null, c ?? "")))) : [el("tr", null, el("td", { class: "muted" }, none))]));
+}
+function showMeta() {
+  $("title").textContent = meta.title || "Drive the simulated robot";
+  $("desc").textContent = [meta.opMode, { red: "Red alliance", blue: "Blue alliance" }[meta.alliance], meta.description].filter(Boolean).join(". ");
+}
+
+let sending = false, mustRelease = false, wasActive = false;
+const post = (state, extra) => ask("/gamepad", { method: "POST", body: new URLSearchParams(Object.entries(state).map(([k, v]) => [k, String(+(+v).toFixed(4))])), ...extra });
+/** Sends the gamepads while the page is in use, then once with everything released. */
+async function send() {
+  if (sending || resetting || fails >= 3) return;
+  if (active()) { wasActive = true; mustRelease = false; }
+  else if (wasActive) { wasActive = false; mustRelease = true; letGo(); }
+  if (!wasActive && !mustRelease) return;
+  sending = true;
+  const state = mustRelease ? released() : gamepadState();
+  tapped.clear(); padTaps.clear();
+  try { await post(state, { keepalive: true }); if (!wasActive) mustRelease = false; }
+  catch { /* polling reports the lost connection; a release is tried again */ }
+  sending = false;
+  if (wasActive && !active()) send();
+}
+setInterval(send, PERIOD);
+addEventListener("blur", () => { letGo(); send(); });
+document.addEventListener("visibilitychange", () => { if (document.hidden) { letGo(); send(); } });
+addEventListener("pagehide", () => navigator.sendBeacon?.("/gamepad", new URLSearchParams(released())));
+
+$("reset").onclick = async e => {
+  e.currentTarget.blur();
+  if (resetting) return;
+  resetting = true; $("reset").disabled = true;
+  try { await ask("/reset", { method: "POST" }, 10000); }
+  catch (err) { restartError = err.message; setTimeout(() => restartError = "", 6000); }
+  epoch++; meta = null; clearRun(); letGo();
+  resetting = false; $("reset").disabled = false;
+};
+
+// ---- picture ----
+const showReadouts = buildReadouts($("readouts"));
+buildLegend($("legend"), true);
+function drawHistory() {
+  const t1 = Math.max(WINDOW, latest?.t || 0), t0 = t1 - WINDOW;
+  drawPlots($("rpm").firstElementChild, history20, t0, t1, rpmRows(history20, 90));
+  drawPlots($("wheels").firstElementChild, history20, t0, t1, wheelRows(26));
+}
+function current() {
+  const t = performance.now() - DELAY;
+  while (states.length > 2 && states[1].at <= t) states.shift();
+  const [a, b] = states;
+  return !a ? null : between(a.s, b?.s, b ? (t - a.at) / (b.at - a.at) : 0);
+}
+function showStatus() {
+  let head = "", text = "";
+  if (fails >= 3) {
+    head = problem ? "The simulator sent an answer this page cannot use" : "Can't reach the simulator";
+    text = problem || (location.protocol === "file:" ? "This page was opened as a file. Start the simulator and open the address it prints."
+      : `Nothing answers at ${location.host}. Start the simulator on that computer. This page connects again by itself.`);
+  } else if (restartError) { head = "The restart did not work"; text = `The simulator said: ${restartError}. Try again.`; }
+  else if (online() && !running) { head = "The simulated run has stopped"; text = "Press Restart to drive again."; }
+  else if (online() && !active()) { head = "Controls are off"; text = "Click this page to drive. All buttons are released while another window is in use."; }
+  const box = $("status");
+  if (box.dataset.now !== head + text) {
+    box.dataset.now = head + text;
+    box.replaceChildren(el("strong", null, head), text);
+    box.classList.toggle("bad", fails >= 3);
+    box.hidden = !head;
+  }
+  const link = fails >= 3 ? "Not connected" : !latest ? "Connecting" : running ? "Running" : "Stopped";
+  if ($("link").textContent !== link) $("link").textContent = link;
+  document.body.classList.toggle("stale", !online());
+}
+function frame() {
+  const s = current();
+  drawField($("field"), meta || lastMeta, s, s ? [...trail.filter(p => p.t <= s.t), s] : trail, null, landings.filter(l => s && l[0] <= s.t));
+  if (meta) lastMeta = meta;
+  showReadouts(s);
+  showInput(gamepadState());
+  showStatus();
+  requestAnimationFrame(frame);
+}
+let lastMeta = null;
+onLook(drawHistory);
+drawHistory();
+frame();
+poll();
+</script>
+</body>
+</html>

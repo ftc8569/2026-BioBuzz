@@ -1,0 +1,144 @@
+// The SDK host owns sockets, JPEG encoding and camera control writes. These
+// functions only produce or decode wire data and decide which writes to issue.
+@derive(Copy)
+pub struct DogCameraValues {
+    pub exposure_us: i64 = 0
+    pub gain: i64 = 0
+    pub white_balance: i64 = 0
+}
+
+pub struct DogCameraLock {
+    pub enabled: bool = true
+    pub settle: f64 = 1.5
+    pub since: f64 = std.f64.NAN
+    pub locked: bool = false
+    pub override_values: DogCameraValues = DogCameraValues {}
+}
+
+pub fn dog_lock(mut state: DogCameraLock, now: f64, streaming: bool, chosen: DogCameraValues,
+                min_gain: i64, max_gain: i64) -> Option<DogCameraValues> {
+    if state.locked || !state.enabled { return .None }
+    if !streaming {
+        state.since = std.f64.NAN
+        return .None
+    }
+    if !finite(state.since) { state.since = now }
+    if now-state.since < state.settle { return .None }
+    state.locked = true
+    let settings = state.override_values
+    let gain = if settings.gain > 0 { settings.gain } else { chosen.gain }
+    // A nonpositive exposure or white balance leaves that control automatic.
+    .Some(DogCameraValues {
+        exposure_us: if settings.exposure_us > 0 { settings.exposure_us } else { chosen.exposure_us },
+        gain: std.num.clamp(gain,min_gain,std.num.max(min_gain,max_gain)),
+        white_balance: if settings.white_balance > 0 { settings.white_balance } else { chosen.white_balance }
+    })
+}
+
+pub fn dog_jpeg(mut last: i64, now: i64, every: f64, quality: u64) -> Option<u64> {
+    if every <= 0.0 || (now-last).to_f64()/1.0e9 < every { return .None }
+    last = now
+    .Some(std.num.clamp(quality,10,100))
+}
+
+pub fn dog_centered(inches: DogPose) -> DogPose {
+    DogPose { x: inches.x*DOG_INCH+72.0*DOG_INCH, y: inches.y*DOG_INCH+72.0*DOG_INCH, theta: inches.theta }
+}
+
+pub fn dog_pose_packet(pose: DogPose, t: f64) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity(33)
+    out.push('P')
+    out.push_u64_le(t.to_bits())
+    out.push_u64_le(pose.x.to_bits())
+    out.push_u64_le(pose.y.to_bits())
+    out.push_u64_le(pose.theta.to_bits())
+    out
+}
+
+pub struct DogRemote {
+    pub time: f64
+    pub received_at: f64
+    pub has: bool
+    pub id: u32
+    pub point: DogXY
+    pub velocity: DogXY
+    pub color: u8
+}
+
+pub struct DogLink {
+    pub bad_packets: u64 = 0
+    pub pings: u64 = 0
+    pub latest: Option<DogRemote> = .None
+}
+
+priv fn dog_read_double(packet: [u8], offset: u64) -> f64 {
+    std.f64.from_bits(std.bytes.load_u64_le(packet, offset))
+}
+
+pub fn dog_receive(mut link: DogLink, packet: [u8], received: f64, sent: f64) -> Option<Vec<u8>> {
+    if packet.len() == 13 && packet[0] == 'S' {
+        let response: Vec<u8> = Vec.with_capacity(29)
+        response.push('R')
+        response.push_bytes(packet[1..13])
+        response.push_u64_le(received.to_bits())
+        response.push_u64_le(sent.to_bits())
+        link.pings += 1
+        return .Some(move response)
+    }
+    if packet.len() == 47 && packet[0] == 'T' {
+        let time = dog_read_double(packet,1)
+        let has = packet[9] != 0
+        if !finite(time) || time > received { return .None }
+        if link.latest is .Some(last) && (time < last.time || (time == last.time && has)) { return .None }
+        link.latest = .Some(DogRemote {
+            time, received_at: received, has,
+            id: std.bytes.load_u32_le(packet,10),
+            point: DogXY { x: dog_read_double(packet,14), y: dog_read_double(packet,22) },
+            velocity: DogXY { x: dog_read_double(packet,30), y: dog_read_double(packet,38) },
+            color: packet[46]
+        })
+    } else { link.bad_packets += 1 }
+    .None
+}
+
+pub fn dog_laptop_target(link: DogLink, now: f64, max_age: f64) -> Option<DogXY> {
+    let .Some(t) = link.latest else { return .None }
+    if !t.has || !dog_fresh(now, t.time, max_age) || !dog_fresh(now, t.received_at, max_age) { return .None }
+    let dt = (now - t.time).min(0.5)
+    let point = DogXY { x: t.point.x + t.velocity.x * dt, y: t.point.y + t.velocity.y * dt }
+    if finite(point.x) && finite(point.y) { .Some(point) } else { .None }
+}
+
+// TCP stream uses big-endian lengths. UDP tracker messages above use little endian.
+pub fn dog_pack(kind: u8, payload: [u8]) -> Vec<u8> {
+    let bytes: Vec<u8> = Vec.with_capacity(5+payload.len())
+    bytes.push(kind)
+    bytes.push_u32_be(payload.len().to_u32())
+    bytes.push_bytes(payload)
+    bytes
+}
+
+pub fn dog_pack_frame(seq: u64, jpeg: [u8]) -> Vec<u8> {
+    let payload: Vec<u8> = Vec.with_capacity(jpeg.len()+4)
+    payload.push_u32_be((seq & 0xffffffff).to_u32())
+    payload.push_bytes(jpeg)
+    dog_pack('F', payload)
+}
+
+pub struct DogStream {
+    pub connected: bool = false
+    pub dropped: u64 = 0
+    pub queue: Vec<Vec<u8>> = []
+}
+
+pub fn dog_connect(mut stream: DogStream, meta: str) -> Vec<u8> {
+    stream.queue.clear()
+    stream.connected = true
+    dog_pack('M', std.bytes.of_str(meta))
+}
+
+pub fn dog_offer(mut stream: DogStream, move message: Vec<u8>) {
+    if !stream.connected { return }
+    if stream.queue.len() >= 120 { stream.dropped += 1 }
+    else { stream.queue.push(move message) }
+}

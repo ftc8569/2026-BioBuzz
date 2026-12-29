@@ -1,0 +1,171 @@
+// Camera adapter passes one SDK result to tick(). Input writes are callbacks on the camera worker.
+pub struct HiveFrame {
+    pub packet: Option<HivePacket> = .None
+    pub capture: Option<f64> = .None
+    pub uncertainty: Option<f64> = .None
+    pub received: f64 = 0.0
+    pub status: str = "Waiting for Limelight"
+}
+
+pub fn HiveFrame.timed(frame: HiveFrame) -> Option<HiveTimedPose> {
+    let .Some(packet) = frame.packet else { return .None }
+    let .Some(capture) = frame.capture else { return .None }
+    let .Some(uncertainty) = frame.uncertainty else { return .None }
+    .Some(HiveTimedPose { pose: packet.robot, capture, id: packet.entry, uncertainty, received: .Some(frame.received) })
+}
+
+pub struct HiveCamera {
+    pub running: bool = false
+    pub pipeline: i32 = 8
+    pub latest: HiveFrame = HiveFrame {}
+    priv inputs: HiveScheduler = HiveScheduler {}
+    priv gyro: Option<HiveGyro> = .None
+    priv last_gyro: Option<HiveGyro> = .None
+    priv last_entry: f64 = std.f64.NAN
+    priv advanced: f64 = 0.0
+}
+
+pub fn HiveCamera.start(mut c: HiveCamera, tune: HiveTuning) {
+    if c.running { return }
+    c.running = true
+    c.pipeline = tune.pipeline
+}
+
+pub fn HiveCamera.stop(mut c: HiveCamera) -> Option<[f64; 13]> {
+    if !c.running { return .None }
+    c.running = false
+    c.latest = HiveFrame { status: "Stopped" }
+    let output: [f64; 13] = [0.0; 13]
+    output[0] = 1.0
+    .Some(output)
+}
+
+pub fn HiveCamera.set_gyro(mut c: HiveCamera, sample: Option<HiveGyro>) {
+    c.gyro = if sample is .Some(g) && g.valid() { sample } else { .None }
+}
+
+pub fn HiveCamera.read(c: HiveCamera, now: f64) -> HiveFrame {
+    if c.latest.packet.is_some() && now - c.latest.received > 250.0 {
+        return HiveFrame { uncertainty: c.latest.uncertainty, received: c.latest.received, status: "Stale SnapScript frame" }
+    }
+    c.latest.clone()
+}
+
+priv fn hive_gyro_changed(a: Option<HiveGyro>, b: Option<HiveGyro>) -> bool {
+    if a is .Some(x) && b is .Some(y) {
+        return x.yaw != y.yaw || x.pitch != y.pitch || x.roll != y.roll || x.acquired != y.acquired
+    }
+    a.is_some() != b.is_some()
+}
+
+pub fn HiveCamera.tick(mut c: HiveCamera, now: f64, pipeline: i32, out: [f64], age: f64, latency: f64,
+    mount: HiveMount, tune: HiveTuning, send: [f64; 13] -> bool) {
+    if !c.running { return }
+    if pipeline != c.pipeline {
+        c.latest = HiveFrame { status: "Select HIVE SnapScript pipeline ${c.pipeline}" }
+        return
+    }
+    let lag = if finite(latency) && latency >= 0.0 && latency <= 250.0 { latency } else { 37.62 }
+    c.inputs.update(out, now, c.gyro, lag, send)
+    if out.len() >= 8 && finite(out[7]) && out[7] != c.last_entry {
+        c.last_entry = out[7]
+        c.advanced = now
+    }
+    if out.len() < 8 || now - c.advanced > 250.0 || age > 250.0 {
+        c.latest = HiveFrame { status: "No fresh SnapScript output" }
+        return
+    }
+    if out[0] != -1.0 && c.inputs.clock.accept(out, now) {
+        let t = mount.transform()
+        let packet = hive_decode(out, t.p.x, t.p.y, t.r.yaw(), tune.direction, hive_radians(tune.offset_degrees))
+        let stamp = c.inputs.clock.capture(out, lag, now, 2.0)
+        let frame = HiveFrame { packet, received: now }
+        if stamp is .Some(time) {
+            frame.capture = .Some(time.capture)
+            frame.uncertainty = .Some(time.uncertainty)
+        }
+        frame.status = if packet.is_none() { "No valid HIVE fit" }
+            else if stamp.is_none() { "Tracking; clock synchronizing" }
+            else if !mount.configured { "Tracking; camera XY offsets nominal" } else { "Tracking" }
+        c.latest = frame
+    }
+    if !c.inputs.waiting() && hive_gyro_changed(c.gyro, c.last_gyro) &&
+        send(c.inputs.clock.orientation(c.gyro, now, lag)) {
+        c.last_gyro = c.gyro
+    }
+}
+
+pub struct HiveTeleOp {
+    pub fusion: HiveFusion = HiveFusion {}
+    pub odometry: HivePose = HivePose {}
+    pub frame: HiveFrame = HiveFrame { status: "Configure USB camera as limelight" }
+}
+
+pub fn HiveTeleOp.update(mut state: HiveTeleOp, move frame: HiveFrame, x_inches: f64, y_inches: f64,
+    heading: f64, ready: bool, sample_time: f64, now: f64, project: bool, tune: HiveTuning) {
+    let origin = hive_radians(tune.start_heading_degrees)
+    let x = x_inches * HIVE_INCH
+    let y = y_inches * HIVE_INCH
+    let pose = HivePose {
+        x: tune.start_x_inches * HIVE_INCH + cosine(origin) * x - sine(origin) * y,
+        y: tune.start_y_inches * HIVE_INCH + sine(origin) * x + cosine(origin) * y,
+        heading: hive_wrap(origin + heading)
+    }
+    let odometry: Option<HivePose> = .None
+    if ready && pose.valid() {
+        state.odometry = pose
+        odometry = .Some(pose)
+    }
+    let _ = state.fusion.update(sample_time, odometry, frame.timed(), tune, project, now)
+    state.frame = frame
+    if !state.fusion.rejection.is_empty() { state.frame.status = state.fusion.rejection.clone() }
+}
+
+// Alternate raw-tag camera path. Pose values use meters and radians at the SDK boundary.
+@derive(Copy)
+pub struct HiveDetection {
+    pub id: i32
+    pub position: HiveVec
+    pub yaw: f64
+    pub pitch: f64
+    pub roll: f64
+}
+
+pub struct HiveRawFrame {
+    pub estimate: Option<HiveEstimate> = .None
+    pub ids: Vec<i32> = []
+    pub age: i64 = 0
+    pub status: str = "Waiting for camera"
+}
+
+pub struct HiveLocalizer {
+    priv stamp: Option<i64> = .None
+    priv previous: HiveRawFrame = HiveRawFrame {}
+}
+
+pub fn HiveLocalizer.read(mut state: HiveLocalizer, mount: HiveMount, capture_nanos: Option<i64>, age: i64,
+    valid: bool, detections: [HiveDetection]) -> HiveRawFrame {
+    if !mount.configured { return HiveRawFrame { status: "Set HIVE camera mount in Panels" } }
+    if capture_nanos.is_none() { return HiveRawFrame { status: "No camera result" } }
+    if age > 250 { return HiveRawFrame { age, status: "Stale camera frame" } }
+    if !valid { return HiveRawFrame { age, status: "No valid targets" } }
+    if state.stamp == capture_nanos {
+        return HiveRawFrame { age, ..state.previous.clone() }
+    }
+    state.stamp = capture_nanos
+    let camera = mount.transform()
+    let observations: Vec<HiveObservation> = []
+    let ids: Vec<i32> = []
+    for d in detections {
+        if (!hive_red(d.id) && !hive_blue(d.id)) || !d.position.valid() || !finite(d.yaw) ||
+            !finite(d.pitch) || !finite(d.roll) || d.position.norm() < 0.05 { continue }
+        let r = HiveMatrix.z(d.yaw).mul(HiveMatrix.y(d.pitch)).mul(HiveMatrix.x(d.roll))
+        let pose = HiveTransform { p: d.position, r }
+        observations.push(HiveObservation { id: d.id, robot_to_tag: camera.compose(pose.inverse()) })
+        ids.push(d.id)
+    }
+    let estimate = hive_solve(observations)
+    let status = if estimate.is_some() { "OK" } else if ids.is_empty() { "No usable HIVE tags" } else { "Geometry did not fit" }
+    state.previous = HiveRawFrame { estimate, ids, age, status }
+    state.previous.clone()
+}

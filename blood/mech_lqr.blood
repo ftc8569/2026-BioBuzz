@@ -1,0 +1,59 @@
+// Scalar flywheel model. The tolerance ratio expresses the relative cost of RPM error and volts.
+@derive(Copy)
+pub struct MechModel {
+    pub kv: f64 = 0.00240
+    pub ka: f64 = 0.00015
+    pub rpm_tolerance: f64 = 10.0
+    pub voltage_tolerance: f64 = 3.0
+}
+
+pub fn mech_positive(x: f64) -> bool { finite(x) && x > 0.0 }
+
+@derive(Copy)
+pub struct MechOutput {
+    pub gain: f64
+    pub volts: f64
+}
+
+pub fn MechModel.calculate(model: MechModel, rpm: f64, target: f64, dt: f64) -> Option<MechOutput> {
+    if !finite(rpm) || rpm < 0.0 || !finite(target) || target < 0.0 || !mech_positive(dt) ||
+        !mech_positive(model.kv) || !mech_positive(model.ka) ||
+        !mech_positive(model.rpm_tolerance) || !mech_positive(model.voltage_tolerance) {
+        return .None
+    }
+
+    // Exact zero-order hold followed by the positive root of the scalar Riccati equation.
+    let decay = -exp_m1(-model.kv / model.ka * dt)
+    let a = 1.0 - decay
+    let b = decay / model.kv * model.voltage_tolerance / model.rpm_tolerance
+    let b2 = b * b
+    if !mech_positive(b2) { return .None }
+    let c = 1.0 - a * a - b2
+    let d = hypot2(c, 2.0 * b)
+    let p = if c >= 0.0 { 2.0 / (c + d) } else { (d - c) / (2.0 * b2) }
+    let gain = b * p * a / (1.0 + b2 * p) * model.voltage_tolerance / model.rpm_tolerance
+    let volts = model.kv * target + gain * (target - rpm)
+    if !mech_positive(p) || !finite(gain) || gain < 0.0 || !finite(volts) { return .None }
+    .Some(MechOutput { gain, volts })
+}
+
+@derive(Copy)
+pub struct MechTrim {
+    pub volts: f64 = 0.0
+}
+
+pub fn MechTrim.apply(mut trim: MechTrim, base: f64, error: f64, dt: f64, available: f64, gain: f64) -> f64 {
+    if !mech_positive(gain) {
+        trim.volts = 0.0
+        return base
+    }
+    // Integrate only the part of a step the battery and motor can deliver.
+    let step = error * gain * dt.min(0.05)
+    let current = base + trim.volts
+    if step > 0.0 && current < available {
+        trim.volts = (trim.volts + step.min(available - current)).min(1.0)
+    } else if step < 0.0 && current > 0.0 {
+        trim.volts = (trim.volts + step.max(-current)).max(-1.0)
+    }
+    base + trim.volts
+}

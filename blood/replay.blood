@@ -1,0 +1,238 @@
+// JSON desktop host. Timestamps are nanoseconds, motor speed is ticks per second.
+// Missing hardware remains unreferenced unless explicitly supplied by the scenario.
+@derive(std.Json)
+pub struct InputRow {
+    pub now: i64
+    pub work_ns: i64 = 0
+    pub g1: Pad = Pad {}
+    pub g2: Pad = Pad {}
+    pub ticks: f64 = 0.0
+    pub turret: i32 = 0
+    pub voltage: f64 = 12.0
+    pub beams: Vec<bool> = []
+    pub pose: Pose2 = Pose2 {}
+    pub velocity: Pose2 = Pose2 {}
+    pub ready: bool = true
+    pub busy: bool = true
+    pub wheels: Vec<f64> = []
+    pub snap: Vec<f64> = []
+    pub tags: Vec<RawTag> = []
+    pub age_ms: i64 = 0
+    pub balls: Vec<Vec<f64>> = []
+}
+
+@derive(std.Json)
+pub struct RawTag {
+    pub id: i32
+    pub x: f64
+    pub y: f64
+    pub z: f64
+    pub yaw: f64
+    pub pitch: f64
+    pub roll: f64
+}
+
+@derive(std.Json)
+pub struct Scenario {
+    pub mode: str
+    pub blue: bool = false
+    pub init: Vec<Pad> = []
+    pub start_g1: Pad = Pad {}
+    pub flowers: bool = false
+    pub fourth: bool = false
+    pub frames: Vec<InputRow>
+    pub center_ticks: i32 = 0
+    pub ticks_per_turn: f64 = 0.0
+    pub first_degrees: Option<f64> = .None
+    pub second_degrees: Option<f64> = .None
+    pub camera: bool = false
+    pub configured: bool = false
+    pub min_in: f64 = 0.0
+    pub max_in: f64 = 0.0
+}
+
+test "decode minimal trace" {
+    let text = r#"{"mode":"match","frames":[{"now":0,"g1":{"ly":-0.5}}]}"#
+    let scene = std.json.decode<Scenario>(text) ?? Scenario { mode: "", frames: [] }
+    assert scene.frames.len() == 1
+    assert scene.frames[0].g1.ly == -0.5
+}
+
+priv fn course_for(mode: str) -> Option<Course> {
+    match mode {
+        "close" => .Some(.Close)
+        "far" => .Some(.Far)
+        "dog" => .Some(.Dog)
+        "basic" => .Some(.Basic)
+        "collection" => .Some(.Collection)
+        "left" => .Some(.BackupLeft)
+        "right" => .Some(.BackupRight)
+        "diagonal" => .Some(.Diagonal)
+        _ => .None
+    }
+}
+
+priv fn diagnostic_for(mode: str) -> Option<DiagMode> {
+    match mode {
+        "blocker" => .Some(.Blocker)
+        "shooter" => .Some(.Shooter)
+        "intake" => .Some(.Intake)
+        "turret" => .Some(.Turret)
+        _ => .None
+    }
+}
+
+// One output row for every observation and one after shutdown. The simulator, not this
+// adapter, supplies follower feedback, so a route cannot silently teleport between goals.
+pub fn simulate(scene: Scenario) -> Option<str> {
+    let trial = DiagTrial {}
+    run_scenario(scene, mut trial)
+}
+
+pub fn run_scenario(scene: Scenario, mut trial: DiagTrial) -> Option<str> {
+    let course = course_for(scene.mode)
+    let diag = diagnostic_for(scene.mode)
+    let manual = scene.mode == "chassis"
+    if course.is_none() && diag.is_none() && !manual && scene.mode != "match" &&
+        scene.mode != "trial" && scene.mode != "localize" { return .None }
+    let bus = MechBus {}
+    let cfg = MatchConfig { camera: scene.camera, automatic: !manual, flowers: scene.flowers, fourth: scene.fourth,
+         min_in: scene.min_in, max_in: scene.max_in }
+    cfg.calibration.ticks_per_turn = scene.ticks_per_turn
+    let match_op = TeleOp { controls: Match { cfg } }
+    let auto = autonomous(course ?? .Basic, scene.blue)
+    auto.config = cfg
+    auto.angles = [scene.first_degrees ?? std.f64.NAN, scene.second_degrees ?? std.f64.NAN]
+    let diagnostic = DiagControls { mode: diag ?? .Blocker }
+    let raw = HiveLocalizer {}
+    let voltage = MechVoltageMonitor {}
+    voltage.start()
+    let localization = DiagLocalization {}
+    let camera = HiveCamera {}
+    let mount = HiveMount { configured: scene.configured }
+    let hubs = [MechHub.resolve("control", ["control"], ["control", "expansion"], .Auto),
+                MechHub.resolve("expansion", ["control"], ["control", "expansion"], .Auto)]
+    match_op.controls.hubs = hubs
+    if diag.is_some() && !diagnostic.init(mut bus, mut hubs, [0; 2]) { return .None }
+    for operator in scene.init {
+        match_op.controls.init_sample(operator.y)
+        auto.reference(operator, scene.center_ticks)
+        diagnostic.reference(operator)
+        trial.shooter.blocker.confirm_on_press(operator.y, 0.78)
+    }
+    camera.start(match_op.tuning)
+    if course.is_some() { auto.start(mut bus) }
+    else if diag.is_some() { diagnostic.start(mut bus) }
+    else if scene.mode == "trial" { trial.start(mut bus, scene.start_g1) }
+    else if scene.mode != "localize" { match_op.start(scene.start_g1.back, 0, mut bus) }
+    let output: str = ""
+    let seq: u64 = 0
+    for row in scene.frames {
+        if row.now < bus.now_ns || row.now > 86_400_000_000_000 || row.wheels.len() > 4 || row.beams.len() > 4 { return .None }
+        if row.work_ns < 0 || row.work_ns > 86_400_000_000_000 { return .None }
+        bus.begin(row.now)
+        let now_ms = row.now / 1_000_000
+        if voltage.begin(now_ms) { voltage.complete([.Some(row.voltage)], now_ms) }
+        let battery = voltage.sample
+        let s = Sensors { now: row.now, work_ns: row.work_ns, g1: row.g1, g2: row.g2, flywheel_ticks: row.ticks, battery,
+            turret_ticks: row.turret, pinpoint: row.ready, odometry: row.pose, velocity: row.velocity,
+            configured: scene.configured }
+        for i in 0..row.beams.len() { s.beams[i] = .Some(row.beams[i]) }
+        for i in 0..row.wheels.len() { s.hold_powers[i] = row.wheels[i] }
+        let time = row.now.to_f64() / 1e6
+        camera.tick(time, 8, row.snap, 0.0, 37.62, mount, match_op.tuning, { _ => true })
+        seq += 1
+        let frame = DogFrame { seq, time: time / 1000.0 }
+        for ball in row.balls {
+            if ball.len() != 4 || ball[2] < 0.0 || ball[2] > 255.0 { return .None }
+            frame.detections.push(DogDetection { u: ball[0], v: ball[1], color: ball[2].to_u8(), radius: ball[3] })
+        }
+        let balls: Option<DogFrame> = if scene.camera { .Some(frame) } else { .None }
+        if course.is_some() {
+            auto.step(s, row.busy, balls, mut bus)
+        } else if diag.is_some() {
+            let input = DiagInputs { levels: s.beams, turret_ticks: s.turret_ticks, calibration: cfg.calibration,
+                left_sign: cfg.left_sign, right_sign: cfg.right_sign }
+            let _ = diagnostic.tick(mut bus, mut hubs, s.g1, input)
+        } else if scene.mode == "trial" {
+            trial.shooter.sample(row.ticks, .None, battery)
+            let _ = trial.tick(mut bus, s.g1, DiagTrialSettings {})
+        } else if scene.mode == "localize" {
+            let _ = localization.update(camera.read(time), [row.pose.x, row.pose.y, row.pose.heading],
+                [row.velocity.x, row.velocity.y, row.velocity.heading], row.ready, time, row.now, match_op.tuning)
+            if row.age_ms < 0 || row.age_ms > 86_400_000 { return .None }
+            let tags: Vec<HiveDetection> = []
+            for tag in row.tags {
+                tags.push(HiveDetection { id: tag.id, position: hive_xyz(tag.x, tag.y, tag.z),
+                    yaw: tag.yaw, pitch: tag.pitch, roll: tag.roll })
+            }
+            let result = raw.read(mount, .Some(row.now - row.age_ms * 1_000_000), row.age_ms, !tags.is_empty(), tags)
+            let fused = localization.vision.fusion.field
+            output.push("pose ${row.now} ${fused.x} ${fused.y} ${fused.heading} ${result.status}")
+            if result.estimate is .Some(fit) {
+                let p = fit.robot
+                let red = tip_name(hive_tip(true, fit.red))
+                let blue = tip_name(hive_tip(false, fit.blue))
+                output.push(" ${p.x} ${p.y} ${p.heading} $red $blue")
+            }
+            output.push("\n")
+            continue
+        } else {
+            match_op.step(s, camera.read(time), balls, [0; 4], mut bus)
+        }
+        record_bus(mut output, bus, auto.run.index)
+    }
+    if course.is_some() { auto.stop(.Stopped, mut bus) }
+    else if diag.is_some() { let _ = diagnostic.stop(mut bus, mut hubs) }
+    else if scene.mode == "trial" { trial.stop(mut bus, .OpModeStop) }
+    else if scene.mode != "localize" { match_op.controls.stop(mut bus) }
+    voltage.close()
+    let _ = camera.stop()
+    if scene.mode != "localize" { record_bus(mut output, bus, auto.run.index) }
+    .Some(output)
+}
+
+priv fn tip_name(tip: HiveTip) -> str {
+    match tip {
+        .AudienceDown => "audience",
+        .OppositeDown => "opposite",
+        .Transition => "transition",
+        .Unknown => "unknown",
+    }
+}
+
+priv fn record_bus(mut out: str, bus: MechBus, index: u64) {
+    out.push("${bus.now_ns} $index")
+    for value in bus.output { out.push(" $value") }
+    out.push("\n")
+}
+
+test "scripted output and shutdown" {
+    let scene = Scenario { mode: "match", init: [Pad {}, Pad { y: true }],
+        frames: [InputRow { now: 0, g1: Pad { ly: -1.0 } }] }
+    let out = simulate(scene) ?? ""
+    assert out.lines().len() == 2
+}
+
+test "reject invalid scenario timing and excess sensor channels" {
+    assert simulate(Scenario { mode: "unknown", frames: [] }).is_none()
+    assert simulate(Scenario { mode: "match", frames: [InputRow { now: 2 }, InputRow { now: 1 }] }).is_none()
+    assert simulate(Scenario { mode: "match", frames: [InputRow { now: 0, work_ns: -1 }] }).is_none()
+    let row = InputRow { now: 0, beams: [true, false, true, false, false] }
+    assert simulate(Scenario { mode: "match", frames: [row] }).is_none()
+}
+
+
+test "a trial needs a new start press and a confirmed blocker" {
+    let held = Pad { rb: true }
+    let scene = Scenario { mode: "trial", start_g1: held, init: [Pad {}, Pad { y: true }],
+        frames: [InputRow { now: 1, g1: held }] }
+    let trial = DiagTrial {}
+    assert run_scenario(scene, mut trial).is_some()
+    assert trial.frames.is_empty()
+    let unconfirmed = DiagTrial {}
+    scene.start_g1 = Pad {}
+    scene.init = []
+    assert run_scenario(scene, mut unconfirmed).is_some()
+    assert unconfirmed.frames.is_empty()
+}

@@ -20,8 +20,8 @@ object HiveCameraMount {
     @JvmField var leftInches = 0.0
     @JvmField var heightInches = 12.0
     @JvmField var yawLeftDegrees = 0.0
-    @JvmField var pitchUpDegrees = 0.0
-    @JvmField var rollDegrees = 0.0
+    @JvmField var pitchUpDegrees = 50.0
+    @JvmField var rollDegrees = 180.0
 
     private val levelForwardCamera = Mat3.rows(
         0.0, 0.0, 1.0,
@@ -33,14 +33,14 @@ object HiveCameraMount {
         val rotation = Mat3.rotZ(Math.toRadians(yawLeftDegrees)) *
             Mat3.rotY(-Math.toRadians(pitchUpDegrees)) *
             levelForwardCamera * Mat3.rotZ(Math.toRadians(rollDegrees))
-        return Transform3(Vec3(forwardInches, leftInches, heightInches) * 0.0254, rotation)
+        return Transform3(Vec3(forwardInches, leftInches, heightInches) * METERS_PER_INCH, rotation)
     }
 }
 
 /** Reads compact camera-to-tag poses; no static Limelight field map is involved. */
 class LimelightHiveLocalizer(private val camera: Limelight3A) {
     private val solver = HivePoseSolver()
-    private var previousCaptureNanos = Long.MIN_VALUE
+    private var previousCaptureNanos: Long? = null
     private var previousFrame = VisionFrame(null, emptyList(), 0, "Waiting for camera")
 
     fun start(pipeline: Int = 0) {
@@ -59,27 +59,34 @@ class LimelightHiveLocalizer(private val camera: Limelight3A) {
         if (!result.isValid) return VisionFrame(null, emptyList(), age, "No valid targets")
         val capture = result.controlHubTimeStampNanos
         if (capture == previousCaptureNanos) return previousFrame.copy(ageMillis = age)
-        previousCaptureNanos = capture
-
-        val detections = result.fiducialResults.filter { HiveFieldModel.isRed(it.fiducialId) || HiveFieldModel.isBlue(it.fiducialId) }
         val robotToCamera = HiveCameraMount.robotToCamera()
-        val observations = detections.mapNotNull { detection ->
-            val pose = detection.cameraPoseTargetSpace ?: return@mapNotNull null
+        val observations = ArrayList<TagObservation>()
+        val ids = ArrayList<Int>()
+        for (detection in result.fiducialResults) {
+            val id = detection.fiducialId
+            if (!HiveFieldModel.isRed(id) && !HiveFieldModel.isBlue(id)) continue
+            val pose = detection.cameraPoseTargetSpace ?: continue
             val p = pose.position.toUnit(DistanceUnit.METER)
-            val o = pose.orientation
-  val values = listOf(p.x, p.y, p.z, o.getYaw(AngleUnit.RADIANS),
-   o.getPitch(AngleUnit.RADIANS), o.getRoll(AngleUnit.RADIANS))
-  if (!values.all(Double::isFinite)) return@mapNotNull null
-  // SDK 12 substitutes an all-zero pose when the pipeline omits c6c_ts.
-  // A tag cannot physically coincide with the camera, so discard it.
-  if (Vec3(p.x, p.y, p.z).norm() < 0.05) return@mapNotNull null
-            val tagToCamera = Transform3(Vec3(p.x, p.y, p.z),
-                Mat3.yawPitchRoll(values[3], values[4], values[5]))
-            TagObservation(detection.fiducialId, robotToCamera * tagToCamera.inverse())
+            val position = Vec3(p.x, p.y, p.z)
+            // SDK 12 reports a zero pose when c6c_ts is missing.
+            if (!position.isFinite() || position.norm() < .05) continue
+            val orientation = pose.orientation
+            val yaw = orientation.getYaw(AngleUnit.RADIANS)
+            val pitch = orientation.getPitch(AngleUnit.RADIANS)
+            val roll = orientation.getRoll(AngleUnit.RADIANS)
+            if (!yaw.isFinite() || !pitch.isFinite() || !roll.isFinite()) continue
+            val tagToCamera = Transform3(position, Mat3.yawPitchRoll(yaw, pitch, roll))
+            observations.add(TagObservation(id, robotToCamera * tagToCamera.inverse()))
+            ids.add(id)
         }
         val estimate = solver.solve(observations)
-        previousFrame = VisionFrame(estimate, observations.map { it.id }, age,
-            if (estimate != null) "OK" else if (observations.isEmpty()) "No usable HIVE tags" else "Geometry did not fit")
+        val status = when {
+            estimate != null -> "OK"
+            observations.isEmpty() -> "No usable HIVE tags"
+            else -> "Geometry did not fit"
+        }
+        previousFrame = VisionFrame(estimate, ids, age, status)
+        previousCaptureNanos = capture
         return previousFrame
     }
 }

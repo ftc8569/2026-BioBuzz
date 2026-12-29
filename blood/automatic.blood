@@ -1,0 +1,152 @@
+@derive(Copy)
+pub struct MatchConfig {
+    pub automatic: bool = true
+    pub dry: bool = false
+    pub turret: bool = true
+    pub fourth: bool = false
+    pub flowers: bool = false
+    pub camera: bool = false
+    pub left_sign: i64 = 1
+    pub right_sign: i64 = -1
+    pub calibration: MechCalibration = MechCalibration { ticks_per_turn: 0.0, encoder_sign: 1, min_degrees: -60.0, max_degrees: 60.0 }
+    pub trim: f64 = 0.008
+    pub model: MechModel = MechModel {}
+    pub pivot_m: Pose2 = Pose2 {}
+    pub release: f64 = 0.05
+    pub rpm: f64 = 3240.0
+    pub flight: f64 = 0.0
+    pub reference_in: f64 = 0.0
+    pub min_in: f64 = 0.0
+    pub max_in: f64 = 0.0
+    pub max_speed: f64 = 6.0
+    pub max_turn: f64 = 15.0
+    pub dog_intake: f64 = 1.0
+    pub yaw_degrees: f64 = 0.0
+    pub lock: HiveLock = HiveLock {}
+}
+
+@derive(Copy)
+pub struct Sensors {
+    pub now: i64
+    pub work_ns: i64 = 0
+    pub g1: Pad = Pad {}
+    pub g2: Pad = Pad {}
+    pub beams: [Option<bool>; 4] = [.None; 4]
+    pub turret_ticks: i32 = 0
+    pub flywheel_ticks: f64 = 0.0
+    pub battery: MechVoltage = MechVoltage {}
+    pub diagnostics: Option<MechDiagnostics> = .None
+    pub pinpoint: bool = true
+    pub odometry: Pose2 = Pose2 {}
+    pub velocity: Pose2 = Pose2 {}
+    pub configured: bool = false
+    pub projected: Option<HivePose> = .None
+    pub packet: Option<HivePacket> = .None
+    pub fused: HivePose = HivePose {}
+    // Fresh chase decision in forward, left and CCW coordinates, absent if unavailable.
+    pub chase: Option<DogPower> = .None
+    pub hold_powers: [f64; 4] = [0.0; 4]
+}
+
+pub fn Sensors.located(s: Sensors) -> bool {
+    s.pinpoint && finite(s.odometry.x) && finite(s.odometry.y) && finite(s.odometry.heading)
+}
+
+priv const METERS_IN: f64 = 0.0254
+
+pub fn moving_solution(s: Sensors, cfg: MatchConfig, red: bool, wait: f64) -> Option<Intercept> {
+    if !s.located() || !s.configured || !s.fused.valid() { return .None }
+    let .Some(projected) = s.projected else { return .None }
+    let .Some(packet) = s.packet else { return .None }
+    let angle = if red { packet.red } else { packet.blue }
+    let .Some(tip) = angle else { return .None }
+    let .Some(cell) = hive_upper_cell(red, tip) else { return .None }
+    let p = Pose2 { x: s.fused.x, y: s.fused.y, heading: s.fused.heading }
+    if !p.near(Pose2 { x: projected.x, y: projected.y, heading: projected.heading }, 0.30, 10.0) { return .None }
+    let v = s.velocity
+    let speed = v.x.hypot(v.y)
+    let turn = v.heading.abs() * (180.0 / std.f64.PI)
+    if !finite(speed) || !finite(turn) || !finite(cfg.max_speed) || !finite(cfg.max_turn) ||
+       speed > cfg.max_speed || turn > cfg.max_turn { return .None }
+    let launch: Option<f64> = .None
+    if mech_positive(cfg.flight) && mech_positive(cfg.reference_in) {
+        let horizontal = cfg.reference_in * METERS_IN / cfg.flight
+        if mech_positive(horizontal) { launch = .Some(horizontal) }
+    }
+    if launch.is_none() && (speed > 0.5 || turn > 1.0) { return .None }
+    let (sin, cos) = (p.heading - s.odometry.heading).sin_cos()
+    let field = Pose2 { x: (cos * v.x - sin * v.y) * METERS_IN, y: (sin * v.x + cos * v.y) * METERS_IN, heading: v.heading }
+    intercept(cell.point.x, cell.point.y, p, field, cfg.pivot_m, wait, launch)
+}
+
+// A blocked write cannot start the pulse. Each new ball requires a fresh close and reading.
+pub struct Pulse {
+    pub gate: FireGate = FireGate {}
+    pub last_seen: Option<i64> = .None
+    pub started: Option<i64> = .None
+    pub duration: f64 = 0.0
+    pub feeding: bool = false
+}
+
+pub fn Pulse.remaining(p: Pulse, now_ms: i64, release: f64) -> f64 {
+    if p.started is .Some(start) { (p.duration - (now_ms - start).to_f64() / 1000.0).max(0.0) } else { release }
+}
+
+pub fn Pulse.update(mut p: Pulse, ready: bool, detected: bool, closed: bool, release: f64, now: i64) -> bool {
+    let done = p.started is .Some(start) && (now < start || (now - start).to_f64() >= p.duration * 1000.0)
+    let available = detected || (p.feeding && p.last_seen is .Some(last) && now >= last && now - last <= 300)
+    let qualify = ready && !done && release > 0.0 && release <= 1.0 && available && (closed || p.feeding)
+    p.feeding = p.gate.qualify(qualify, now)
+    if p.feeding {
+        if detected { p.last_seen = .Some(now) }
+        if p.started.is_none() { p.duration = release }
+    } else {
+        p.started = .None
+        p.last_seen = .None
+    }
+    p.feeding
+}
+
+pub fn Pulse.committed(mut p: Pulse, power: f64, now: i64) {
+    if p.feeding && power.is_finite() && power > 0.0 && p.started.is_none() { p.started = .Some(now) }
+}
+
+pub struct Automatic {
+    pub red: bool = false
+    pub previous_left: bool = false
+    pub previous_center: bool = false
+    pub solution: Option<Intercept> = .None
+    pub pulse: Pulse = Pulse {}
+    pub turret: MechTurret = MechTurret {}
+    pub command: f64 = 0.0
+}
+
+pub fn Automatic.compute(mut a: Automatic, s: Sensors, cfg: MatchConfig, pollen: MechPollen,
+                         shooter: MechShooter, delay: BlockerDelay) -> f64 {
+    let g = s.g1
+    if g.left && !a.previous_left { a.red = !a.red }
+    a.previous_left = g.left
+    if cfg.turret && s.g2.x && !a.previous_center && !g.rb { a.turret.center(s.turret_ticks) }
+    a.previous_center = s.g2.x
+    let shooting = g.rb && !g.a
+    let now = s.now / 1_000_000
+    let wait = delay.remaining(s.now) + a.pulse.remaining(now, cfg.release)
+    a.solution = if shooting { moving_solution(s, cfg, a.red, wait) } else { .None }
+    let valid = cfg.turret && (cfg.left_sign == 1 || cfg.left_sign == -1) && (cfg.right_sign == 1 || cfg.right_sign == -1)
+    let target: Option<f64> = .None
+    let in_range = false
+    if a.solution is .Some(shot) {
+        target = .Some(shot.turret)
+        let inches = shot.distance / METERS_IN
+        in_range = cfg.min_in > 0.0 && cfg.max_in > cfg.min_in && finite(cfg.max_in) &&
+            inches >= cfg.min_in && inches <= cfg.max_in
+    }
+    a.command = if valid { a.turret.track(s.turret_ticks, target, cfg.calibration, now) } else { 0.0 }
+    let ready = shooting && !cfg.dry && valid && in_range && a.turret.ready && pollen.sampled() &&
+        shooter.at_speed && cfg.rpm > 0.0 && (shooter.target_rpm - cfg.rpm).abs() <= 0.5
+    let feed = a.pulse.update(ready, pollen.occupied() > 0, shooter.blocker.issued == .Some(0.78), cfg.release, now)
+    if g.a { return 0.0 }
+    if feed { return 1.0 }
+    if !shooting && g.lt > 0.05 { return -g.lt }
+    if g.rt > 0.05 && (shooting || !pollen.full()) { 1.0 } else { 0.0 }
+}

@@ -1,0 +1,52 @@
+@derive(Copy, std.Json)
+pub struct Pose2 {
+    pub x: f64 = 0.0
+    pub y: f64 = 0.0
+    pub heading: f64 = 0.0
+}
+
+pub fn angle_delta(angle: f64) -> f64 { angle.sin().atan2(angle.cos()) }
+
+pub fn Pose2.near(p: Pose2, goal: Pose2, distance: f64, degrees: f64) -> bool {
+    (p.x - goal.x).hypot(p.y - goal.y) <= distance &&
+        angle_delta(p.heading - goal.heading).abs() <= degrees * (std.f64.PI / 180.0)
+}
+
+@derive(Copy)
+pub struct Intercept {
+    pub turret: f64
+    pub flight: Option<f64>
+    pub distance: f64
+}
+
+// Meters and radians. A turning offset launcher contributes tangential velocity at release.
+pub fn intercept(x: f64, y: f64, pose: Pose2, velocity: Pose2, pivot: Pose2,
+                 wait: f64, speed: Option<f64>) -> Option<Intercept> {
+    if !wait.is_finite() || wait < 0.0 { return .None }
+    let yaw = pose.heading + velocity.heading * wait
+    let (s, c) = yaw.sin_cos()
+    let px = c * pivot.x - s * pivot.y
+    let py = s * pivot.x + c * pivot.y
+    let dx = x - (pose.x + velocity.x * wait + px)
+    let dy = y - (pose.y + velocity.y * wait + py)
+    let range = dx.hypot(dy)
+    let facing = yaw + pivot.heading
+    if !facing.is_finite() || !range.is_finite() || range < 0.15 { return .None }
+    let vx = velocity.x - velocity.heading * py
+    let vy = velocity.y + velocity.heading * px
+    let flight: Option<f64> = .None
+    if speed is .Some(v) {
+        if !v.is_finite() || v <= 0.0 { return .None }
+        let lateral = (dx * vy - dy * vx) / range
+        let forward = v * v - lateral * lateral
+        if forward < 0.0 { return .None }
+        let closing = forward.sqrt() + (dx * vx + dy * vy) / range
+        if !closing.is_finite() || closing <= 0.0 { return .None }
+        flight = .Some(range / closing)
+    }
+    let lx = dx - vx * (flight ?? 0.0)
+    let ly = dy - vy * (flight ?? 0.0)
+    let distance = lx.hypot(ly)
+    if !distance.is_finite() || distance < 0.15 { return .None }
+    .Some(Intercept { turret: angle_delta(ly.atan2(lx) - facing) * (180.0 / std.f64.PI), flight: flight, distance: distance })
+}

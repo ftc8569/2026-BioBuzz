@@ -1,0 +1,193 @@
+test "both collection routes require two qualified feeds and endpoint checks" {
+    for blue in [false, true] {
+        let plan = route(.Collection, blue)
+        assert plan.steps.len() == 7
+        assert plan.steps[0].kind == .Shoot && plan.steps[4].kind == .Shoot
+        assert plan.steps[2].intake == 1.0 && plan.steps[3].intake == 0.0
+        assert plan.steps[6].controls.len() == 3
+        assert plan.steps[6].goal.x == (if blue { 127.0 } else { 14.5 })
+        assert plan.speed == 28.0
+        let run = Routine {}
+        let frame = AutoFrame { pose: plan.start, aim: true, open_issued: true, feed_ready: true }
+        run.update(plan, frame)
+        assert run.transfer == 0.0
+        frame.now = 200_000_000
+        run.update(plan, frame)
+        assert run.transfer == 1.0
+        frame.now = 1_200_000_000
+        run.update(plan, frame)
+        assert run.index == 1 && run.transfer == 0.0
+        run.update(plan, frame)
+        run.update(plan, frame)
+        assert run.index == 2 && run.transfer == 1.0
+        frame.busy = false
+        run.update(plan, frame)
+        assert run.status == .OutsideEndpoint && run.transfer == 0.0
+    }
+}
+
+test "unreferenced shooting times out, path timeout stops motors" {
+    let plan = route(.Far, false)
+    let run = Routine {}
+    let frame = AutoFrame {}
+    run.update(plan, frame)
+    frame.now = 7_000_000_000
+    run.update(plan, frame)
+    assert run.skipped == 1 && run.index == 1
+    run.update(plan, frame)
+    frame.now += 8_000_000_000
+    run.update(plan, frame)
+    assert run.status == .PathTimeout && run.flywheel == 0.0
+}
+
+test "backup holds, diagonal stops and blocked parking releases the follower" {
+    let run = Routine {}
+    let frame = AutoFrame { busy: false }
+    run.update(route(.BackupLeft, true), frame)
+    assert run.status == .Holding
+    run = Routine {}
+    run.update(route(.Diagonal, false), frame)
+    assert run.wheels[1] == 0.5
+    frame.now = 250_000_000
+    run.update(route(.Diagonal, false), frame)
+    assert run.wheels[1] == 0.0 && run.status == .Done
+    run = Routine { index: 2 }
+    frame.busy = true
+    run.update(route(.Dog, false), frame)
+    frame.now += 2_000_000_000
+    run.update(route(.Dog, false), frame)
+    assert run.status == .Blocked
+}
+
+test "calibrated route commits both transfers and shuts down on both alliances" {
+    for blue in [true, false] {
+        let auto = autonomous(.Collection, blue)
+        let bus = MechBus {}
+        auto.config.calibration.ticks_per_turn = 1440.0
+        auto.angles = [0.0, 0.0]
+        auto.reference(Pad {}, 0)
+        auto.reference(Pad { x: true, y: true }, 0)
+        auto.start(mut bus)
+        let polls = [false; 2]
+        for i in 0..200 {
+            if auto.run.status != .Running { break }
+            let index = auto.run.index
+            let step = auto.plan.steps[index]
+            let s = Sensors { now: i.to_i64() * 20_000_000, odometry: step.goal, flywheel_ticks: 1512.0 }
+            auto.step(s, false, .None, mut bus)
+            if step.kind == .Shoot && bus.output[4] > 0.0 {
+                assert bus.output[10] == 0.65 && bus.output[4] == 1.0
+                polls[if index == 0 { 0 } else { 1 }] = true
+            }
+        }
+        assert polls[0] && polls[1]
+        assert auto.run.status == .Done && auto.run.skipped == 0
+        for i in 0..10 { assert bus.output[i] == 0.0 }
+    }
+}
+
+test "dog search gives up then detours from current pose" {
+    let auto = autonomous(.Dog, false)
+    let bus = MechBus {}
+    auto.start(mut bus)
+    let s = Sensors { now: 0, odometry: auto.plan.start }
+    auto.step(s, true, .None, mut bus)
+    s.now = 7_000_000_000
+    auto.step(s, true, .None, mut bus)
+    auto.step(s, true, .None, mut bus)
+    assert auto.run.index == 1 && bus.output[4] > 0.0
+    assert bus.output[0] == 0.0
+    s.now += 20_000_000
+    auto.step(s, true, .None, mut bus)
+    assert bus.output[0] != 0.0
+    s.now = 11_100_000_000
+    auto.step(s, true, .None, mut bus)
+    assert auto.run.index == 2 && bus.output[4] == 0.0
+    assert auto.return_path.len() > 0 && bus.output[0] == 0.0
+    auto.step(s, true, .None, mut bus)
+    s.pinpoint = false
+    auto.step(s, true, .None, mut bus)
+    assert auto.run.status == .Fault
+}
+
+test "autonomous feed delay begins at the successful open write" {
+    for course in [Course.Basic, Course.Collection] {
+        let auto = autonomous(course, false)
+        let bus = MechBus {}
+        auto.config.calibration.ticks_per_turn = 1440.0
+        auto.angles[0] = 0.0
+        auto.reference(Pad {}, 0)
+        auto.reference(Pad { x: true, y: true }, 0)
+        auto.start(mut bus)
+        let s = Sensors { now: 20_000_000, odometry: auto.plan.start, flywheel_ticks: 1512.0 }
+        auto.step(s, true, .None, mut bus)
+        assert bus.output[MECH_BLOCKER] == 0.65 && bus.output[MECH_INTAKE] == 0.0
+        s.now += 199_999_999
+        auto.step(s, true, .None, mut bus)
+        assert bus.output[MECH_INTAKE] == 0.0
+        s.now += 1
+        auto.step(s, true, .None, mut bus)
+        assert bus.output[MECH_INTAKE] == (if course == .Collection { 1.0 } else { 0.72 })
+    }
+}
+
+test "autonomous timers begin at START, even if the first loop arrives late" {
+    let bus = MechBus { now_ns: 1_000_000 }
+    let diagonal = autonomous(.Diagonal, false)
+    diagonal.start(mut bus)
+    assert bus.output[1] == 0.5 && bus.output[2] == 0.5
+    diagonal.step(Sensors { now: 251_000_000 }, true, .None, mut bus)
+    assert diagonal.run.status == .Done && bus.output[1] == 0.0 && bus.output[2] == 0.0
+
+    let backup = autonomous(.BackupLeft, false)
+    backup.start(mut bus)
+    backup.step(Sensors { now: 8_251_000_000 }, true, .None, mut bus)
+    assert backup.run.status == .PathTimeout
+}
+
+test "collection starts the intake and path timer on releasing the shot hold" {
+    let auto = autonomous(.Collection, false)
+    let bus = MechBus {}
+    auto.start(mut bus)
+    let s = Sensors { now: 7_000_000_000, odometry: auto.plan.start }
+    auto.step(s, true, .None, mut bus)
+    assert auto.run.index == 1 && auto.run.skipped == 1 && bus.output[MECH_INTAKE] == 0.0
+    s.now += 20_000_000
+    auto.step(s, true, .None, mut bus)
+    assert auto.run.index == 2 && bus.output[MECH_INTAKE] == 1.0
+    s.now += 8_000_000_000
+    auto.step(s, true, .None, mut bus)
+    assert auto.run.status == .PathTimeout && bus.output[MECH_INTAKE] == 0.0
+}
+
+test "autonomous clears stale motors and aborts on a failed open write" {
+    let auto = autonomous(.Close, false)
+    let bus = MechBus {}
+    for i in MECH_INTAKE..MECH_BLOCKER { bus.output[i] = 0.7 }
+    auto.config.calibration.ticks_per_turn = 1440.0
+    auto.angles[0] = 0.0
+    auto.reference(Pad {}, 0)
+    auto.reference(Pad { x: true, y: true }, 0)
+    auto.start(mut bus)
+    for i in MECH_INTAKE..MECH_BLOCKER { assert bus.output[i] == 0.0 }
+    bus.offline[MECH_BLOCKER] = true
+    let s = Sensors { now: 20_000_000, odometry: auto.plan.start, flywheel_ticks: 1512.0 }
+    auto.step(s, true, .None, mut bus)
+    assert auto.run.status == .Fault && bus.output[MECH_BLOCKER] == 0.78
+    for i in 0..MECH_BLOCKER { assert bus.output[i] == 0.0 }
+}
+
+test "chase ending inside the parking tolerance requests no path" {
+    let auto = autonomous(.Dog, false)
+    let bus = MechBus {}
+    auto.start(mut bus)
+    let s = Sensors { now: 7_000_000_000, odometry: auto.plan.start }
+    auto.step(s, true, .None, mut bus)
+    s.now = 11_000_000_000
+    s.odometry = auto.plan.steps[2].goal
+    auto.step(s, true, .None, mut bus)
+    assert auto.run.index == 2 && auto.return_path.is_empty()
+    s.now += 20_000_000
+    auto.step(s, true, .None, mut bus)
+    assert auto.run.status == .Done
+}

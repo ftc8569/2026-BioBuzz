@@ -1,0 +1,93 @@
+@derive(Copy)
+pub struct HiveTarget {
+    pub point: HiveVec
+    pub audience: bool
+}
+
+pub struct HiveRequest {
+    pub heading: Option<f64> = .None
+    pub error: Option<f64> = .None
+    pub target: Option<HiveTarget> = .None
+    pub status: str = "Off"
+}
+
+pub struct HiveAim {
+    pub enabled: bool = false
+    pub red: bool = false
+    priv previous_toggle: bool = false
+    priv previous_color: bool = false
+    priv cached_red: bool = false
+    priv cached_angle: f64 = std.f64.NAN
+    priv target: Option<HiveTarget> = .None
+}
+
+pub fn HiveAim.cancel(mut a: HiveAim) { a.enabled = false }
+
+pub fn HiveAim.buttons(mut a: HiveAim, toggle: bool, switch_color: bool, turn: f64) {
+    if toggle && !a.previous_toggle { a.enabled = !a.enabled }
+    if switch_color && !a.previous_color { a.red = !a.red }
+    a.previous_toggle = toggle
+    a.previous_color = switch_color
+    if abs64(turn) > 0.05 { a.cancel() }
+}
+
+pub fn hive_upper_cell(red: bool, angle: f64) -> Option<HiveTarget> {
+    if !finite(angle) { return .None }
+    let (front, back) = hive_cells(red, angle)
+    if abs64(front.z - back.z) < 0.03 { return .None }
+    let audience = front.z > back.z
+    .Some(HiveTarget { point: if audience { front } else { back }, audience })
+}
+
+pub fn HiveAim.request(mut a: HiveAim, packet: Option<HivePacket>, pose: Option<HivePose>,
+    odometry: f64, yaw_degrees: f64) -> HiveRequest {
+    if !a.enabled { return HiveRequest {} }
+    let .Some(p) = packet else { return HiveRequest { status: "Waiting for fresh synchronized vision" } }
+    let .Some(robot) = pose else { return HiveRequest { status: "Waiting for fresh synchronized vision" } }
+    let color = if a.red { "RED" } else { "BLUE" }
+    let selected = if a.red { p.red } else { p.blue }
+    let .Some(angle) = selected else { return HiveRequest { status: "$color HIVE not visible" } }
+    if a.red != a.cached_red || angle != a.cached_angle {
+        a.cached_red = a.red
+        a.cached_angle = angle
+        a.target = hive_upper_cell(a.red, angle)
+    }
+    let .Some(t) = a.target else { return HiveRequest { status: "HIVE between states; auto-turn paused" } }
+    if !robot.valid() || !finite(odometry) || !finite(yaw_degrees) {
+        return HiveRequest { status: "Invalid aim configuration" }
+    }
+    let dx = t.point.x - robot.x
+    let dy = t.point.y - robot.y
+    if hypot2(dx, dy) < 0.15 { return HiveRequest { status: "Too close to HIVE for heading lock" } }
+    let error = hive_wrap(atan_two(dy, dx) - hive_radians(yaw_degrees) - robot.heading)
+    let side = if t.audience { "audience" } else { "opposite" }
+    HiveRequest { heading: .Some(hive_wrap(odometry + error)), error: .Some(error), target: a.target,
+        status: "Tracking $color $side upper CELL" }
+}
+
+@derive(Copy)
+pub struct HiveLock {
+    pub gain: f64 = 1.5
+    pub limit: f64 = 0.35
+    pub tolerance_degrees: f64 = 2.0
+}
+
+@derive(Copy)
+pub struct HivePowers {
+    pub forward: f64
+    pub strafe: f64
+    pub turn: f64
+}
+
+/// Pedro's proportional heading lock leaves the robot-centric translation under driver control.
+pub fn HiveLock.calculate(lock: HiveLock, forward: f64, right: f64, target: f64, heading: f64) -> HivePowers {
+    let gain = if finite(lock.gain) && lock.gain >= 0.0 { lock.gain } else { 0.0 }
+    let limit = if finite(lock.limit) { lock.limit.clamp(0.0, 0.5) } else { 0.0 }
+    let tolerance = if finite(lock.tolerance_degrees) { lock.tolerance_degrees.clamp(0.0, 10.0) } else { 2.0 }
+    let error = hive_wrap(target - heading)
+    // Pedro normalizes a tie at exactly pi to the clockwise direction.
+    let angle = (target - heading).rem_euclid(std.f64.TAU)
+    let power = gain * (if angle >= std.f64.PI { angle - std.f64.TAU } else { angle })
+    let turn = if abs64(error) <= hive_radians(tolerance) || !finite(power) { 0.0 } else { power.clamp(-limit, limit) }
+    HivePowers { forward, strafe: -right, turn }
+}

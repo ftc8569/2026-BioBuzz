@@ -1,0 +1,40 @@
+test "dog host replays contour and protocol inputs without hardware" {
+    let text = r#"{"frames":[{"now":1000000000,"contours":[{"color":"Y","x":610,"y":336,"radius":14,"area":550,"hsv":[28,200,240]}],"a":true,"b":true,"packets":[[83,1,0,0,0,0,0,0,0,0,0,0,0]],"jpeg":[255,216,255,217]}]}"#
+    let result = dog_host(text) ?? ""
+    assert result.contains("SEARCH") && result.contains("jpeg_quality") && result.contains("replies")
+}
+
+test "dog host extracts full-image color and rejects malformed recordings" {
+    let pixels: Vec<u8> = []
+    for _ in 0..100 {
+        pixels.push(28)
+        pixels.push(190)
+        pixels.push(225)
+    }
+    let input = DogRecording { width: 10, height: 10, params: [DogHostSetting { key: "minAreaPx", value: "5" }],
+        frames: [DogHostRow { now: 5, hsv: move pixels, contours: [
+            DogHostContour { color: "Y", x: 5.0, y: 5.0, radius: 2.0, area: 12.0 }
+        ] }] }
+    let output = dog_host(std.json.encode(input)) ?? ""
+    assert output.contains(r#""dets":[[5"#) && output.contains(r#""Y""#)
+    assert dog_host(r#"{"frames":[{"now":1,"hsv":[0,1]}]}"#).is_none()
+    assert dog_host(r#"{"frames":[{"now":3},{"now":1}]}"#).is_none()
+    assert dog_host(r#"{"frames":[{"now":1}],"params":[{"key":"shrink","value":"0"}]}"#).is_none()
+}
+
+test "dog host expires a companion packet while the driver holds chase" {
+    let target: Vec<u8> = ['T']
+    let t: f64 = 1.0
+    target.push_u64_le(t.to_bits())
+    target.push(1)
+    target.push_u32_le(8)
+    let values: [f64; 4] = [2.25,1.8,0.0,0.0]
+    for value in values { target.push_u64_le(value.to_bits()) }
+    target.push('Y')
+    let recording = DogRecording { laptop: true, frames: [
+        DogHostRow { now: 1000000000, a: true, packets: [move target] },
+        DogHostRow { now: 1250000000, a: true }
+    ] }
+    let output = dog_host(std.json.encode(recording)) ?? ""
+    assert output.contains("CHASE") && output.contains("HOLD (no target)")
+}

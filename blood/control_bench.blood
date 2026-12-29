@@ -1,0 +1,55 @@
+// See ControlBench.kt. Each replay owns its controllers, sensor clock and simulated commits.
+pub fn control_bench(count: u64) -> f64 {
+    let pivot = Pose2 { x: 0.09, y: -0.08, heading: 0.05 }
+    let gate = FireGate {}
+    let presets = Presets { index: 145 } // Frozen 3240 RPM trace
+    let delay = BlockerDelay {}
+    let total = 0.0
+    for i in 0..count {
+        let step = i % 80
+        let now = i.to_i64() * 15_000_000
+        let manual = step >= 62 && step <= 68
+        presets.buttons(step >= 40 && step <= 44, step == 60, step == 17)
+        let power = presets.request(step == 70, manual || (step >= 5 && step <= 55))
+        let p = Pose2 { x: 0.2 + i.to_f64() * 0.002, y: 0.5, heading: 0.1 + step.to_f64() * 0.001 }
+        let x = if step == 10 { p.x } else { 1.7 }
+        let y = if step == 10 { 0.5 } else { 0.6 }
+        let shot = intercept(x, y, p, Pose2 { x: 0.08, y: -0.02, heading: 0.06 }, pivot,
+                             0.05 + delay.remaining(now), if step < 60 { .Some(3.2) } else { .None })
+        let ready = gate.qualify(shot.is_some() && step >= 7 && step <= 55 && step != 38, now / 1_000_000)
+        let request = feed_power(step == 35, if step == 76 { -1.0 } else { 0.0 }, power,
+                                 1.0, manual, ready, step == 64, presets.minimum(step.to_f64() * 0.02))
+        let intake = delay.apply(request, ready, true, now)
+        delay.commit(if step == 18 { .None } else { .Some(ready) }, now)
+        let score = power + 2.0 * intake + (if ready { 5.0 } else { 0.0 })
+        total += if shot is .Some(a) { score + a.turret + (a.flight ?? 0.0) + a.distance } else { score - 100.0 }
+    }
+    total
+}
+
+pub fn auto_bench(count: u64) -> f64 {
+    let goal = Pose2 { x: 58.5, y: 12.0, heading: -std.f64.HALF_PI }
+    let delay = BlockerDelay {}
+    let shot = AutoShot { start: 0, duration: 1_000_000_000 }
+    let second = false
+    let total = 0.0
+    for i in 0..count {
+        let now = i.to_i64() * 40_000_000
+        let offset = if second && i % 16 == 0 { 2.2 } else { (3.5 - 0.2 * i.to_f64()).max(0.1) }
+        let actual = Pose2 { x: goal.x + offset, y: 12.0, heading: goal.heading + (i % 4).to_f64() * 0.01 }
+        let aligned = actual.near(goal, 2.0, 3.0)
+        let open = aligned && i > 13
+        let power = feed_power(false, 0.0, 0.72, 1.0, false, open, false, 0.0)
+        delay.commit(.Some(open), now)
+        let feed = delay.apply(power, open, false, now)
+        let result = shot.tick(now, feed)
+        let value = match result { .Running => 0.0, .Complete => 4.0, .Timeout => 8.0 }
+        total += feed + (if aligned { 2.0 } else { 0.0 }) + value
+        if result != .Running {
+            second = true
+            delay = BlockerDelay {}
+            shot = AutoShot { start: now, duration: 1_000_000_000 }
+        }
+    }
+    total
+}

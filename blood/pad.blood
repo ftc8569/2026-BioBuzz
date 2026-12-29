@@ -1,0 +1,21 @@
+@derive(Copy, std.Json)
+pub struct Pad {
+    pub x: bool = false
+    pub y: bool = false
+    pub a: bool = false
+    pub b: bool = false
+    pub lb: bool = false
+    pub rb: bool = false
+    pub lt: f64 = 0.0
+    pub rt: f64 = 0.0
+    pub left: bool = false
+    pub right: bool = false
+    pub up: bool = false
+    pub down: bool = false
+    pub lx: f64 = 0.0
+    pub ly: f64 = 0.0
+    pub rx: f64 = 0.0
+    pub ls: bool = false
+    pub rs: bool = false
+    pub back: bool = false
+}

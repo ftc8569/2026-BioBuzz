@@ -1,0 +1,285 @@
+// SDK-independent shooter. The caller chooses immediate sample/commit or one commit
+// after all control decisions. Sensor values are stable within a frame.
+@derive(Copy)
+pub struct MechVoltage {
+    pub volts: f64 = 12.0
+    pub valid: bool = false
+}
+
+pub fn mech_voltage(readings: [Option<f64>]) -> MechVoltage {
+    let voltage = MechVoltage {}
+    for reading in readings {
+        if reading is .Some(v) && mech_positive(v) && (!voltage.valid || v < voltage.volts) {
+            voltage = MechVoltage { volts: v, valid: true }
+        }
+    }
+    voltage
+}
+
+@derive(Copy)
+pub struct MechDiagnostics {
+    pub primary_position: i32 = 0
+    pub secondary_position: i32 = 0
+    pub secondary_ticks_per_sec: f64 = 0.0
+}
+
+@derive(Copy, Eq)
+pub enum MechSpeed { Off, Reversing, Normalized, Disabled, Holding, Reaching }
+
+@derive(Copy, Eq)
+pub enum MechFeed { Off, TimedReady, Spinup, Disabled, Latched, Waiting }
+
+@derive(Copy, Eq)
+pub enum MechBlockerStatus { Interlocked, Manual, Feed(MechFeed), OverrideDisabled, Off }
+
+pub struct MechShooter {
+    pub primary_profile: f64 = 28.0
+    pub secondary_profile: f64 = 28.0
+    pub battery: MechVoltage = MechVoltage {}
+    pub primary_ticks_per_sec: f64 = 0.0
+    pub diagnostics: MechDiagnostics = MechDiagnostics {}
+    pub rpm: f64 = 0.0
+    pub secondary_rpm: f64 = 0.0
+
+    pub manual: bool = false
+    pub manual_open: bool = false
+    pub permitted: bool = true
+    pub blocker_started: bool = false
+    pub blocker: MechServo = MechServo {}
+    pub blocker_open: bool = false
+    pub blocker_status: MechBlockerStatus = .Off
+
+    pub speed: MechSpeed = .Off
+    pub feed: MechFeed = .Off
+    pub at_speed: bool = false
+    pub feed_ready: bool = false
+    pub spinup_ns: Option<i64> = .None
+    pub requested: f64 = 0.0
+    pub target_rpm: f64 = 0.0
+    pub power: f64 = 0.0
+    pub flywheels: MechPair = MechPair {}
+
+    pub trim: MechTrim = MechTrim {}
+    pub trim_gain: f64 = 0.0
+    pub last_ns: Option<i64> = .None
+    pub interval_ms: f64 = 0.0
+    pub last_model: Option<MechModel> = .None
+    pub feedback_gain: f64 = 0.0
+    pub requested_volts: f64 = 0.0
+}
+
+pub fn MechShooter.sample(mut s: MechShooter, primary_ticks_per_sec: f64, diagnostics: Option<MechDiagnostics>, battery: MechVoltage) {
+    s.battery = battery
+    s.primary_ticks_per_sec = abs64(primary_ticks_per_sec)
+    // The primary encoder physically has 28 ticks per turn, even on a geared hub profile.
+    s.rpm = if mech_positive(s.primary_profile) { s.primary_ticks_per_sec * 60.0 / 28.0 } else { std.f64.NAN }
+    if diagnostics is .Some(d) {
+        s.diagnostics = d
+        s.diagnostics.secondary_ticks_per_sec = abs64(d.secondary_ticks_per_sec)
+        s.secondary_rpm = if mech_positive(s.secondary_profile) {
+            s.diagnostics.secondary_ticks_per_sec * 60.0 / s.secondary_profile
+        } else { std.f64.NAN }
+    }
+}
+
+pub fn MechShooter.target_ticks_per_sec(s: MechShooter) -> (f64, f64) {
+    let primary = if mech_positive(s.primary_profile) { s.target_rpm * 28.0 / 60.0 } else { 0.0 }
+    let secondary = if mech_positive(s.secondary_profile) { s.target_rpm * s.secondary_profile / 60.0 } else { 0.0 }
+    (primary, secondary)
+}
+
+pub fn MechShooter.frequency_hz(s: MechShooter) -> f64 {
+    if s.interval_ms > 0.0 { 1000.0 / s.interval_ms } else { 0.0 }
+}
+
+priv fn MechShooter.reset_hold(mut s: MechShooter) {
+    s.trim.volts = 0.0
+    s.requested = 0.0
+    s.spinup_ns = .None
+    s.target_rpm = 0.0
+    s.last_ns = .None
+    s.interval_ms = 0.0
+    s.feedback_gain = 0.0
+    s.requested_volts = 0.0
+    s.at_speed = false
+    s.feed_ready = false
+    s.feed = .Off
+}
+
+priv fn MechShooter.update_blocker(mut s: MechShooter) {
+    let manual = s.manual && s.manual_open
+    s.blocker_open = s.permitted && (manual || s.feed_ready)
+    s.blocker_status = if !s.permitted { .Interlocked }
+        else if manual { .Manual }
+        else if s.requested > 0.0 { .Feed(s.feed) }
+        else if s.manual_open { .OverrideDisabled }
+        else { .Off }
+}
+
+pub fn MechShooter.permit(mut s: MechShooter, allowed: bool) {
+    s.permitted = allowed
+    s.update_blocker()
+}
+
+pub fn MechShooter.set_manual(mut s: MechShooter, open: bool) {
+    s.manual_open = open
+    s.update_blocker()
+}
+
+pub fn MechShooter.start_blocker(mut s: MechShooter) {
+    if s.blocker_started { return }
+    s.reset_hold()
+    s.manual_open = false
+    s.blocker_started = true
+    s.update_blocker()
+}
+
+pub fn MechShooter.cancel_blocker(mut s: MechShooter) {
+    s.blocker_started = false
+    s.blocker.cancel()
+}
+
+pub fn MechShooter.set_mode(mut s: MechShooter, manual: bool) {
+    if s.manual == manual { return }
+    s.reset_hold()
+    s.manual = manual
+    s.power = 0.0
+    s.update_blocker()
+}
+
+priv fn MechShooter.normalize(s: MechShooter, power: f64) -> f64 {
+    if finite(power) { (power * (12.0 / s.battery.volts)).clamp(-1.0, 1.0) } else { 0.0 }
+}
+
+pub fn MechShooter.reverse(mut s: MechShooter, power: f64) {
+    let clipped = mech_clip(power, -1.0, 0.0)
+    s.power = s.normalize(clipped)
+    s.reset_hold()
+    s.speed = if clipped < 0.0 { .Reversing } else { .Off }
+    s.update_blocker()
+}
+
+priv fn MechModel.same(model: MechModel, previous: Option<MechModel>) -> bool {
+    let .Some(old) = previous else { return false }
+    model.kv.to_bits() == old.kv.to_bits() && model.ka.to_bits() == old.ka.to_bits() &&
+        model.rpm_tolerance.to_bits() == old.rpm_tolerance.to_bits() &&
+        model.voltage_tolerance.to_bits() == old.voltage_tolerance.to_bits()
+}
+
+priv fn MechShooter.regulate(mut s: MechShooter, now_ns: i64, model: MechModel) {
+    if !model.same(s.last_model) {
+        s.trim.volts = 0.0
+        s.last_model = .Some(model)
+    }
+    let elapsed = std.num.max(now_ns - (s.last_ns ?? now_ns), 0)
+    s.interval_ms = elapsed.to_f64() / 1_000_000.0
+    let dt = if elapsed > 0 { elapsed.to_f64() / 1_000_000_000.0 } else { 0.020 }
+    s.last_ns = .Some(now_ns)
+    let .Some(output) = model.calculate(s.rpm, s.target_rpm, dt) else {
+        s.trim.volts = 0.0
+        s.last_ns = .None
+        s.feedback_gain = 0.0
+        s.requested_volts = 0.0
+        s.power = 0.0
+        s.at_speed = false
+        s.feed_ready = false
+        s.speed = .Disabled
+        s.feed = .Disabled
+        return
+    }
+    s.feedback_gain = output.gain
+    let error = s.target_rpm - s.rpm
+    s.requested_volts = s.trim.apply(output.volts, error, dt, s.battery.volts, s.trim_gain).max(0.0)
+    s.power = s.normalize(s.requested_volts / 12.0)
+    s.at_speed = s.target_rpm > 0.0 && abs64(error) <= s.target_rpm * 0.01
+    s.feed_ready = s.feed_ready || s.at_speed
+    s.speed = if s.at_speed { .Holding } else { .Reaching }
+    s.feed = if s.feed_ready { .Latched } else { .Waiting }
+}
+
+priv fn MechShooter.update(mut s: MechShooter, power: f64, manual: bool, now_ns: i64, model: MechModel, diagnostic: Option<f64>) -> bool {
+    s.set_mode(manual)
+    let clipped = mech_clip(power, 0.0, 1.0)
+    if clipped == 0.0 {
+        s.reverse(0.0)
+        return false
+    }
+    if clipped != s.requested { s.reset_hold() }
+    s.requested = clipped
+    let start = s.spinup_ns ?? now_ns
+    s.spinup_ns = .Some(start)
+    if manual {
+        s.power = s.normalize(clipped)
+        s.feed_ready = now_ns - start >= 3_000_000_000
+        s.feed = if s.feed_ready { .TimedReady } else { .Spinup }
+        s.speed = .Normalized
+    } else {
+        s.target_rpm = diagnostic ?? (clipped * 4500.0)
+        s.regulate(now_ns, model)
+    }
+    s.update_blocker()
+    s.at_speed
+}
+
+pub fn MechShooter.shoot(mut s: MechShooter, power: f64, manual: bool, now_ns: i64, model: MechModel) -> bool {
+    s.update(power, manual, now_ns, model, .None)
+}
+
+pub fn MechShooter.diagnostic(mut s: MechShooter, rpm: f64, now_ns: i64, model: MechModel) -> bool {
+    s.update(rpm / 4500.0, false, now_ns, model, .Some(rpm))
+}
+
+pub fn MechShooter.commit_blocker(mut s: MechShooter, mut bus: MechBus, force: bool) {
+    if !s.blocker_started { return }
+    let position = if s.blocker_open { 0.65 } else { 0.78 }
+    let delay = bus.blocker_delay_ms
+    s.blocker.commit(mut bus, MECH_BLOCKER, position, delay, force)
+}
+
+pub fn MechShooter.commit(mut s: MechShooter, mut bus: MechBus, force: bool) {
+    s.flywheels.commit(mut bus, MECH_FLYWHEEL, [s.power; 2], force)
+    s.commit_blocker(mut bus, force)
+}
+
+pub fn MechShooter.stop(mut s: MechShooter, mut bus: MechBus) {
+    s.reset_hold()
+    s.manual_open = false
+    s.blocker_open = false
+    s.power = 0.0
+    s.commit(mut bus, true)
+}
+
+// Host-driven counterpart of the voltage worker. A poll begins only when its
+// fixed delay from the last completion has expired. Readers see one whole sample.
+@derive(Copy)
+pub struct MechVoltageMonitor {
+    pub sample: MechVoltage = MechVoltage {}
+    pub running: bool = false
+    pub closed: bool = false
+    pub polling: bool = false
+    pub completed_ms: Option<i64> = .None
+}
+
+pub fn MechVoltageMonitor.start(mut monitor: MechVoltageMonitor) {
+    if !monitor.closed { monitor.running = true }
+}
+
+pub fn MechVoltageMonitor.begin(mut monitor: MechVoltageMonitor, now_ms: i64) -> bool {
+    if !monitor.running || monitor.polling { return false }
+    if monitor.completed_ms is .Some(time) && now_ms - time < 250 { return false }
+    monitor.polling = true
+    true
+}
+
+pub fn MechVoltageMonitor.complete(mut monitor: MechVoltageMonitor, readings: [Option<f64>], now_ms: i64) {
+    if !monitor.polling { return }
+    monitor.sample = mech_voltage(readings)
+    monitor.polling = false
+    monitor.completed_ms = .Some(now_ms)
+}
+
+pub fn MechVoltageMonitor.close(mut monitor: MechVoltageMonitor) {
+    monitor.running = false
+    monitor.polling = false
+    monitor.closed = true
+}

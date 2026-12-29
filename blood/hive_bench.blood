@@ -1,0 +1,66 @@
+// Keep inputs, frame cadence and checksum identical to bench/HiveBench.kt.
+pub fn hive_bench(count: u64) -> f64 {
+    let clock = HiveClock {}
+    let probe = clock.probe(1000.0)
+    let reply: [f64; 8] = [-1.0, probe[2], probe[3], 502.0, 503.0, 1.0, 502.0, 1.0]
+    assert clock.accept(reply, 1007.0)
+    let fusion = HiveFusion {}
+    let aim = HiveAim {}
+    let raw: [f64; 32] = [0.0; 32]
+    let packet: Option<HivePacket> = .None
+    let timed: Option<HiveTimedPose> = .None
+    let sum = 0.0
+    for i in 0..count {
+        let j = i.to_f64()
+        let now = 1010.0 + 10.0 * j
+        let odometry = HivePose { x: -0.45 + 0.004 * j, y: -1.25 + 0.001 * j, heading: hive_radians(55.0 + 0.2 * j) }
+        if i % 4 == 0 && (i < 140 || i > 171) {
+            raw[0] = if i % 64 == 0 { 0.0 } else if i % 28 == 0 { 5.0 } else { 7.0 }
+            raw[1] = -0.45 + 0.004 * (j - 4.35) + (if i % 52 == 0 { 0.8 } else { 0.02 })
+            raw[2] = -1.25 + 0.001 * (j - 4.35) - 0.01
+            raw[3] = 0.4
+            raw[4] = 90.0 - (56.0 + 0.2 * (j - 4.35))
+            raw[5] = (i / 2 % 60).to_f64()
+            raw[6] = -(i / 2 % 60).to_f64()
+            raw[7] = now - 507.0
+            assert clock.accept(raw, now)
+            packet = hive_decode(raw, 0.0, 0.0, std.f64.HALF_PI, -1.0, 0.0)
+            let .Some(stamp) = clock.capture(raw, 37.5, now, 2.0) else { return std.f64.NAN }
+            timed = if packet is .Some(p) {
+                .Some(HiveTimedPose { pose: p.robot, capture: stamp.capture, id: p.entry,
+                    uncertainty: stamp.uncertainty, received: .Some(now) })
+            } else { .None }
+        }
+        aim.buttons(i == 0 || i == 196, i == 48 || i == 176, if i == 188 { 0.2 } else { 0.0 })
+        let reading: Option<HivePose> = if i >= 90 && i <= 93 { .None } else { .Some(odometry) }
+        let fused = fusion.update(now, reading, timed, HiveTuning {}, aim.enabled, now)
+        let request = aim.request(packet, fusion.aim, odometry.heading, 0.0)
+        let z = if request.target is .Some(t) { t.point.z } else { 0.0 }
+        sum += fused.x + 2.0 * fused.y + 3.0 * fused.heading +
+            (request.heading ?? 0.0) + (request.error ?? 0.0) + z +
+            fusion.rejection.len().to_f64() + request.status.len().to_f64() +
+            (if aim.red { 1.0 } else { 0.0 })
+    }
+    sum
+}
+
+pub fn solver_bench(count: u64) -> f64 {
+    let ids: [i32; 4] = [30, 31, 38, 40]
+    let sum = 0.0
+    for i in 0..count {
+        let j = i.to_f64()
+        let expected = HivePose { x: -0.26 + 0.012 * j, y: 0.51 - 0.003 * j, heading: -0.61 + 0.02 * j }
+        let inverse = expected.transform().inverse()
+        let observations: Vec<HiveObservation> = Vec.with_capacity(4)
+        for id in ids {
+            let angle = if id < 38 { 0.73 + 0.01 * j } else { -0.92 + 0.005 * j }
+            let .Some(tag) = hive_tag(id) else { return std.f64.NAN }
+            let transform = if i % 8 == 7 && id == 40 { expected.transform() } else { inverse }
+            observations.push(HiveObservation { id, robot_to_tag: transform.compose(tag.tipped(angle)) })
+        }
+        let .Some(fit) = hive_solve(observations) else { return std.f64.NAN }
+        sum += fit.robot.x + 2.0 * fit.robot.y + 3.0 * fit.robot.heading +
+            (fit.red ?? std.f64.NAN) + (fit.blue ?? std.f64.NAN) + fit.count.to_f64() + fit.residual
+    }
+    sum
+}

@@ -1,0 +1,203 @@
+test "hive geometry handles half turns, tag offsets and tipping" {
+    assert abs64(HiveMatrix.z(std.f64.PI).log().norm() - std.f64.PI) < 1e-6
+    assert hive_tip(false, .Some(-std.f64.PI / 6.0)) == HiveTip.Transition
+    assert hive_tip(true, .None) == HiveTip.Unknown
+    assert hive_tag(29).is_none() && hive_tag(46).is_none()
+    for i in 0..14 {
+        for j in 0..4 {
+            let red = j < 2
+            let angle = i.to_f64() * (if red { 0.1 } else { -0.1 })
+            let (front, back) = hive_cells(red, angle)
+            let center = if j == 1 || j == 2 { front } else { back }
+            let sum = hive_xyz(0.0, 0.0, 0.0)
+            for k in 0..4 {
+                let .Some(tag) = hive_tag(30 + (4 * j + k).to_i32()) else {
+                    assert false
+                    return
+                }
+                sum = sum.add(tag.tipped(angle).p)
+            }
+            assert center.sub(sum.scale(0.25)).norm() < 1e-12
+        }
+    }
+}
+
+test "hive clock rejects duplicate replies, expires and resets after camera restart" {
+    let clock = HiveClock {}
+    let probe = clock.probe(1000.0)
+    let reply: [f64; 8] = [-1.0, probe[2], probe[3], 502.0, 503.0, 1.0, 502.0, 1.0]
+    assert clock.accept(reply, 1007.0)
+    assert !clock.accept(reply, 1008.0)
+    let raw: [f64; 8] = [5.0, 0.2, 0.3, 0.4, 90.0, 0.0, -50.0, 600.0]
+    assert clock.accept(raw, 1105.0)
+    assert !clock.accept(raw, 1106.0)
+    assert clock.capture(raw, 40.0, 1105.0, 2.0) is .Some(t) && t.capture == 1061.0 && t.uncertainty >= 5.0
+    assert !clock.ready(20000.0)
+    raw[7] = 10.0
+    assert clock.accept(raw, 1107.0) && !clock.ready(1107.0)
+    assert hive_decode(raw, 0.1, 0.2, std.f64.HALF_PI, -1.0, 0.0) is .Some(p) && abs64(p.robot.x - 0.1) < 1e-9
+}
+
+test "hive scheduler retries failed writes and recovers frozen probes" {
+    let s = HiveScheduler {}
+    let raw: [f64; 8] = [0.0; 8]
+    s.update(raw, 0.0, .None, 40.0) { msg => msg[1] == 1.0 }
+    assert s.waiting()
+    s.update(raw, 350.0, .None, 40.0) { msg => msg[1] == 1.0 }
+    assert s.waiting()
+    s.update(raw, 360.0, .None, 40.0) { msg => msg[1] == 0.0 }
+    assert !s.waiting()
+}
+
+test "hive fusion holds last display on dropout and waits for new odometry" {
+    let f = HiveFusion {}
+    let tune = HiveTuning { gain: 1.0 }
+    let v = HiveTimedPose { pose: HivePose { x: 0.2 }, capture: 100.0, id: 1.0 }
+    let start = HivePose {}
+    assert f.update(100.0, .Some(start), .Some(v), tune, true, 100.0).x == 0.2 && f.aim.is_some()
+    assert f.update(110.0, .None, .Some(v), tune, true, 110.0).x == 0.2 && f.aim.is_none()
+    assert f.update(120.0, .Some(start), .Some(v), tune, true, 120.0).x == 0.0 && f.aim.is_none()
+    let fresh = HiveTimedPose { capture: 125.0, id: 2.0, ..v }
+    assert f.update(130.0, .Some(start), .Some(fresh), tune, true, 130.0).x == 0.2 && f.aim.is_some()
+}
+
+test "hive aim cancels and requires a fresh toggle with held input" {
+    let a = HiveAim {}
+    a.buttons(true, false, 0.0)
+    a.buttons(true, true, 0.0)
+    assert a.enabled && a.red
+    a.buttons(true, true, 0.2)
+    a.buttons(true, true, 0.0)
+    assert !a.enabled && a.red
+    assert hive_upper_cell(false, -std.f64.PI / 6.0).is_none()
+    let lock = HiveLock {}
+    assert lock.calculate(0.6, 0.2, 1.0, 0.0).turn == 0.35
+    assert lock.calculate(0.6, 0.2, -1.0, 0.0).turn == -0.35
+    assert lock.calculate(0.6, 0.2, 0.01, 0.0).turn == 0.0
+    assert lock.calculate(0.6, 0.2, std.f64.PI, 0.0).turn == -0.35
+    assert abs64(hive_bench(256) - 10438.967316269589) < 1e-8
+}
+
+test "hive solver recovers individual tag and two hives with a single outlier" {
+    let expected = HivePose { x: 0.42, y: -0.31, heading: hive_radians(28.0) }
+    let angle = hive_radians(49.0)
+    let observations: Vec<HiveObservation> = []
+    assert hive_solve(observations).is_none()
+    if hive_tag(30) is .Some(tag) {
+        observations.push(HiveObservation { id: 30, robot_to_tag: expected.transform().inverse().compose(tag.tipped(angle)) })
+    }
+    let result = hive_solve(observations)
+    assert result is .Some(fit) && abs64(fit.robot.x - expected.x) < 0.005 &&
+        abs64(fit.robot.y - expected.y) < 0.005 && abs64(fit.robot.heading - expected.heading) < 0.005 &&
+        abs64((fit.red ?? 0.0) - angle) < 0.005 && fit.blue.is_none()
+    assert abs64(solver_bench(8) - 23.187999999999903) < 1e-8
+}
+
+test "hive camera synchronizes, filters missing geometry and expires stale poses" {
+    let tune = HiveTuning {}
+    let mount = HiveMount { configured: true }
+    let c = HiveCamera {}
+    c.start(tune)
+    let raw: [f64; 8] = [0.0; 8]
+    c.tick(1000.0, 8, raw, 0.0, 40.0, mount, tune) { msg => msg[0] == 1.0 }
+    let reply: [f64; 8] = [-1.0, 1.0, 1000.0, 502.0, 503.0, 1.0, 502.0, 1.0]
+    c.tick(1007.0, 8, reply, 0.0, 40.0, mount, tune) { msg => msg[0] == 1.0 }
+    let pose: [f64; 8] = [5.0, 0.0, 0.0, 0.4, 0.0, 0.0, -50.0, 600.0]
+    c.tick(1105.0, 8, pose, 0.0, 40.0, mount, tune) { msg => msg[0] == 1.0 }
+    assert c.read(1105.0).status == "Tracking"
+    let teleop = HiveTeleOp {}
+    teleop.update(c.read(1105.0), 0.0, 0.0, 0.0, true, 1061.0, 1105.0, true, tune)
+    assert teleop.fusion.aim.is_some()
+    assert c.read(1356.0).packet.is_none()
+    assert c.stop().is_some() && c.stop().is_none()
+    let localizer = HiveLocalizer {}
+    let detections: Vec<HiveDetection> = [HiveDetection { id: 30, position: hive_xyz(0.0, 0.0, 0.0),
+        yaw: 0.0, pitch: 0.0, roll: 0.0 }]
+    assert localizer.read(mount, .Some(42), 5, true, detections).ids.is_empty()
+    assert localizer.read(mount, .Some(42), 9, true, detections).age == 9
+}
+
+test "hive trail preserves endpoints and reversals through wrap and delayed refresh" {
+    let plot = HivePlot {}
+    for i in 0..200 {
+        let pose = HivePose { x: i.to_f64() * HIVE_INCH }
+        let strokes = plot.draw(pose, .None, pose, i == 199)
+        if i == 199 {
+            assert strokes.len() == 54
+            assert abs64(strokes[6].x - 20.0) < 1e-9 && abs64(strokes[28].end_x - 199.0) < 1e-9
+        } else { assert strokes.is_empty() }
+    }
+    plot.clear()
+    let origin = HivePose {}
+    let _ = plot.draw(origin, .None, origin, false)
+    let _ = plot.draw(HivePose { x: HIVE_INCH }, .None, origin, false)
+    let strokes = plot.draw(origin, .None, origin, true)
+    assert strokes.len() == 10 && strokes[6].end_x == 1.0 && strokes[7].end_x == 0.0
+}
+
+test "hive history wraps and evicts duplicate timestamps without reusing dropped captures" {
+    let f = HiveFusion {}
+    let tune = HiveTuning { gain: 0.0, max_distance: 15.0 }
+    let current = HivePose { x: 2.0 }
+    let _ = f.update(0.0, .Some(HivePose {}), .None, tune, false, 0.0)
+    let _ = f.update(0.0, .Some(HivePose { x: 1.0 }), .None, tune, false, 0.0)
+    let v = HiveTimedPose { pose: HivePose { x: 10.0 }, capture: 0.0, id: 1.0 }
+    let _ = f.update(0.1, .Some(current), .Some(v), tune, true, 0.1)
+    assert f.aim is .Some(p) && p.x == 12.0
+    for i in 2..1022 {
+        let now = i.to_f64() * 0.1
+        let _ = f.update(now, .Some(current), .None, tune, false, now)
+    }
+    let _ = f.update(103.0, .Some(current), .Some(v), tune, true, 103.0)
+    let _ = f.update(104.0, .Some(current), .Some(v), tune, true, 104.0)
+    assert f.aim is .Some(p) && p.x == 11.0
+    let _ = f.update(2105.0, .Some(current), .Some(v), tune, true, 2105.0)
+    assert f.rejection == "Stale capture" && f.aim.is_none()
+}
+
+test "hive heading and lever arm calibration bypasses native offset for gyro" {
+    let raw: [f64; 8] = [5.0, 1.0, 2.0, 0.4, 90.0, 0.0, -50.0, 1000.0]
+    let a = hive_decode(raw, 0.1, 0.2, std.f64.HALF_PI, -1.0, -std.f64.HALF_PI)
+    assert a is .Some(p) && abs64(p.robot.x - 0.8) < 1e-9 && abs64(p.robot.y - 2.1) < 1e-9
+    raw[0] = 13.0
+    let b = hive_decode(raw, 0.1, 0.2, std.f64.HALF_PI, -1.0, -std.f64.HALF_PI)
+    assert b is .Some(p) && abs64(p.robot.heading) < 1e-9
+    raw[0] = 13.5
+    assert hive_decode(raw, 0.0, 0.0, 0.0, 1.0, 0.0).is_none()
+}
+
+test "hive camera retains the best live clock and sends fresh gyro values" {
+    let clock = HiveClock {}
+    let first = clock.probe(1000.25)
+    let reply: [f64; 8] = [-1.0, first[2], first[3], 502.0, 503.0, 1.0, 502.0, 1.0]
+    assert !clock.accept(reply, 2500.0) && clock.accept(reply, 1007.25)
+    let uncertainty = clock.uncertainty(1010.0)
+    let probe = clock.probe(1500.0)
+    let slow: [f64; 8] = [-1.0, probe[2], probe[3], 1002.0, 1003.0, 1.0, 1002.0, 1.0]
+    assert clock.accept(slow, 1901.0)
+    let gyro = HiveGyro { yaw: 23.0, pitch: 44.0, roll: 68.0, acquired: 1900.0 }
+    let msg = clock.orientation(.Some(gyro), 1901.0, 37.5)
+    assert msg[8] == 1.0 && msg[9] == 501.25 && msg[11] == 1.0 && msg[12] == 37.5
+    assert abs64(msg[10] - uncertainty - 891.0 * 50e-6) < 1e-10
+    assert clock.orientation(.None, 12000.0, 37.5)[11] == 0.0
+}
+
+test "hive fusion validates capture against original receipt and never blends it twice" {
+    let f = HiveFusion {}
+    let tune = HiveTuning { gain: 0.5 }
+    let still = HivePose {}
+    let future = HiveTimedPose { pose: HivePose { x: 0.2 }, capture: 120.0, received: .Some(100.0),
+        uncertainty: 5.0, id: 1.0 }
+    for t in 10..14 {
+        let now = t.to_f64() * 10.0
+        let _ = f.update(now, .Some(still), .Some(future), tune, true, now)
+        assert f.rejection == "Capture is in the future" && f.aim.is_none()
+    }
+    let valid = HiveTimedPose { received: .Some(130.0), ..future }
+    assert f.update(140.0, .Some(still), .Some(valid), tune, false, 140.0).x == 0.1
+    assert f.update(150.0, .Some(still), .Some(valid), tune, true, 150.0).x == 0.1
+    assert f.aim is .Some(p) && p.x == 0.2
+    let other = HiveTimedPose { capture: 121.0, ..valid }
+    let _ = f.update(160.0, .Some(still), .Some(other), tune, true, 160.0)
+    assert f.rejection == "Out-of-order capture" && f.aim.is_none()
+}

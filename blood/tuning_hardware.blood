@@ -1,0 +1,65 @@
+// The host supplies the four names and prompts in this order, then shows the
+// corresponding result and generated SDK configuration.
+pub const TUNING_WHEELS: [str; 4] = ["frontLeft", "frontRight", "backLeft", "backRight"]
+
+@derive(Copy, Eq)
+pub enum TuningSpin { Forward, Reversed, WrongWheel }
+
+@derive(Copy)
+pub struct TuningMecanum {
+    pub index: u64 = 0
+    pub reversed: [bool; 4] = [false; 4]
+    pub aborted: bool = false
+}
+
+pub fn TuningMecanum.powers(t: TuningMecanum, running: bool) -> [f64; 4] {
+    let motors: [f64; 4] = [0.0; 4]
+    if running && !t.aborted && t.index < 4 { motors[t.index] = 0.5 }
+    motors
+}
+
+pub fn TuningMecanum.answer(mut t: TuningMecanum, spin: TuningSpin) {
+    if t.aborted || t.index == 4 { return }
+    if spin == .WrongWheel {
+        t.aborted = true
+        return
+    }
+    t.reversed[t.index] = spin == .Reversed
+    t.index += 1
+}
+
+@derive(Copy, Eq)
+pub enum TuningPod { SwingArm, FourBar, Custom }
+
+@derive(Copy)
+pub struct TuningPinpoint {
+    pub pod: TuningPod = .FourBar
+    pub ticks_per_inch: Option<f64> = .None
+    pub forward_reversed: bool = false
+    pub strafe_reversed: bool = false
+    pub x_offset: f64 = 0.0
+    pub y_offset: f64 = 0.0
+}
+
+pub fn TuningPinpoint.scalar(mut t: TuningPinpoint, ticks: f64, pushed_inches: f64) {
+    if t.pod == .Custom { t.ticks_per_inch = .Some(abs64(ticks / pushed_inches)) }
+}
+
+// Ignore the first update after Stop, when the SDK can reset the pose.
+pub fn TuningPinpoint.direction(mut t: TuningPinpoint, axis: TuningAxis, sample: [f64; 2], stopped: bool) {
+    if stopped { return }
+    match axis {
+        .Forward => t.forward_reversed = sample[0] < 0.0,
+        .Strafe => t.strafe_reversed = sample[1] < 0.0,
+    }
+}
+
+@derive(Copy, Eq)
+pub enum TuningAxis { Forward, Strafe }
+
+// A half-turn moves the pods through a diameter on the opposite axis.
+pub fn TuningPinpoint.offsets(mut t: TuningPinpoint, previous: [f64; 2], last: [f64; 2]) {
+    let pose = if last[0] == 0.0 && last[1] == 0.0 { previous } else { last }
+    t.x_offset = -pose[1] / 2.0
+    t.y_offset = -pose[0] / 2.0
+}

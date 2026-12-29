@@ -85,3 +85,6 @@ lint/tmp/
 
 # Generated code graph
 graphify-out/
+
+# Python tool bytecode
+__pycache__/

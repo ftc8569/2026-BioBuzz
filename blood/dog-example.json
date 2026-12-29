@@ -1,0 +1,22 @@
+{
+  "mode": "pollen",
+  "params": [{"key":"yellowPeakVMin","value":"210"}],
+  "frames": [
+    {
+      "now": 1000000000, "x": -40, "y": -40, "a": true, "b": true,
+      "packets": [[83,7,0,0,0,0,0,0,0,0,0,0,0]],
+      "contours": [{"color":"Y","x":610,"y":336,"radius":14,"area":550,"hsv":[28,190,224,30,210,242]}]
+    },
+    {
+      "now": 1033000000, "capture": 1021000000, "start": 1028000000,
+      "x": -40, "y": -40, "a": true,
+      "contours": [{"color":"Y","x":611,"y":336,"radius":14,"area":550,"hsv":[28,194,235]}]
+    },
+    {
+      "now": 1066000000, "x": -40, "y": -40, "a": true,
+      "contours": [{"color":"Y","x":612,"y":337,"radius":14,"area":550,"hsv":[29,196,245]}]
+    },
+    {"now": 2600000000, "x": -40, "y": -40, "exposure_us":3000, "gain":15, "white_balance":5000},
+    {"now": 3000000000, "x": -40, "y": -40, "a": true, "streaming":false}
+  ]
+}

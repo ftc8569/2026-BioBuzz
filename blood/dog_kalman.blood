@@ -1,0 +1,89 @@
+// Constant velocity estimator in (x, y, vx, vy). Matrices are row-major.
+@derive(Copy)
+pub struct DogFilter {
+    pub x: [f64; 4]
+    pub p: [f64; 16]
+    pub time: f64
+}
+
+pub fn dog_filter(z: DogProjection, time: f64, velocity_var: f64) -> DogFilter {
+    let r = z.cov
+    DogFilter {
+        x: [z.x, z.y, 0.0, 0.0], time,
+        p: [r[0], r[1], 0.0, 0.0, r[2], r[3], 0.0, 0.0,
+            0.0, 0.0, velocity_var, 0.0, 0.0, 0.0, 0.0, velocity_var]
+    }
+}
+
+pub fn dog_predict(mut f: DogFilter, time: f64, accel: f64) {
+    if time <= f.time { return }
+    let dt = time - f.time
+    f.time = time
+    f.x[0] += dt*f.x[2]
+    f.x[1] += dt*f.x[3]
+    // F P F^T, adding the velocity rows and columns to the position block.
+    for i in 0..8 { f.p[i] += dt*f.p[i+8] }
+    for i in 0..4 {
+        f.p[4*i] += f.p[4*i+2]*dt
+        f.p[4*i+1] += f.p[4*i+3]*dt
+    }
+    let c = accel*accel*dt*dt
+    let b = c*dt / 2.0
+    let a = c*dt*dt / 4.0
+    f.p[0] += a
+    f.p[5] += a
+    f.p[2] += b
+    f.p[7] += b
+    f.p[8] += b
+    f.p[13] += b
+    f.p[10] += c
+    f.p[15] += c
+}
+
+priv fn dog_innovation(f: DogFilter, z: DogProjection) -> [f64; 4] {
+    let a = f.p[0] + z.cov[0]
+    let b = f.p[1] + z.cov[1]
+    let c = f.p[4] + z.cov[2]
+    let d = f.p[5] + z.cov[3]
+    let det = a*d - b*c
+    [d/det, -b/det, -c/det, a/det]
+}
+
+pub fn dog_mahalanobis2(f: DogFilter, z: DogProjection) -> f64 {
+    let s = dog_innovation(f, z)
+    let x = z.x - f.x[0]
+    let y = z.y - f.x[1]
+    x*(s[0]*x + s[1]*y) + y*(s[2]*x + s[3]*y)
+}
+
+pub fn dog_correct(mut f: DogFilter, z: DogProjection) {
+    let s = dog_innovation(f, z)
+    let dx = z.x - f.x[0]
+    let dy = z.y - f.x[1]
+    let k: [f64; 8] = [0.0; 8]
+    let ikh: [f64; 16] = [0.0; 16]
+    for i in 0..4 {
+        k[2*i] = s[0]*f.p[i] + s[1]*f.p[i+4]
+        k[2*i+1] = s[2]*f.p[i] + s[3]*f.p[i+4]
+        f.x[i] = f.x[i] + k[2*i]*dx + k[2*i+1]*dy
+        ikh[5*i] = 1.0
+        ikh[4*i] -= k[2*i]
+        ikh[4*i+1] -= k[2*i+1]
+    }
+    // Joseph form: (I-KH) P (I-KH)^T + K R K^T.
+    let tmp: [f64; 16] = [0.0; 16]
+    for i in 0..4 {
+        for j in 0..4 {
+            for m in 0..4 { tmp[4*i+j] += ikh[4*i+m]*f.p[4*m+j] }
+        }
+    }
+    for i in 0..4 {
+        let a = k[2*i]*z.cov[0] + k[2*i+1]*z.cov[2]
+        let b = k[2*i]*z.cov[1] + k[2*i+1]*z.cov[3]
+        for j in 0..4 {
+            let v: f64 = 0.0
+            for m in 0..4 { v += tmp[4*i+m]*ikh[4*j+m] }
+            f.p[4*i+j] = v + (a*k[2*j] + b*k[2*j+1])
+        }
+    }
+}

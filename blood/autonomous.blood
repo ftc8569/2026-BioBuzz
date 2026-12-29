@@ -1,0 +1,127 @@
+// One tick consumes fresh follower and mechanism feedback. The adapter owns actual I/O.
+@derive(Copy)
+pub struct AutoFrame {
+    pub now: i64 = 0
+    pub pose: Pose2 = Pose2 {}
+    pub pinpoint: bool = true
+    pub busy: bool = true
+    pub aim: bool = false
+    pub open_issued: bool = false
+    pub feed_ready: bool = false
+    pub chase_done: bool = false
+    pub fault: bool = false
+}
+
+@derive(Copy, Eq)
+pub enum RouteStatus { Running, Holding, Done, Blocked, PathTimeout, OutsideEndpoint, Fault, Stopped }
+
+pub struct Routine {
+    pub index: u64 = 0
+    pub skipped: u64 = 0
+    pub status: RouteStatus = .Running
+    pub shot: AutoShot = AutoShot { start: 0, duration: 0 }
+    pub delay: BlockerDelay = BlockerDelay {}
+    pub started: Option<i64> = .None
+    pub rest: Pose2 = Pose2 {}
+    pub still_since: Option<i64> = .None
+    pub skip_return: bool = false
+    pub transfer: f64 = 0.0
+    pub flywheel: f64 = 0.0
+    pub permit: bool = false
+    pub wheels: [f64; 4] = [0.0; 4]
+}
+
+pub fn Routine.stop(mut run: Routine, status: RouteStatus) {
+    run.status = status
+    run.started = .None
+    run.transfer = 0.0
+    run.flywheel = 0.0
+    run.permit = false
+    run.wheels = [0.0; 4]
+}
+
+// Commands start in START or on the frame their predecessor finishes. A slow
+// first observation must not grant extra time on a path, a shot or a drive.
+pub fn Routine.begin(mut run: Routine, plan: Route, pose: Pose2, now: i64) {
+    let .Some(step) = plan.steps.get_view(run.index) else {
+        run.stop(.Done)
+        return
+    }
+    run.started = .Some(now)
+    if step.kind == .Shoot {
+        run.shot = AutoShot { start: now, duration: if plan.course == .Collection { 1_000_000_000 } else { 2_000_000_000 } }
+        run.delay = BlockerDelay {}
+    } else if step.kind == .Follow {
+        run.transfer = step.intake
+    } else if step.kind == .Return {
+        run.still_since = .None
+        run.skip_return = (pose.x - step.goal.x).hypot(pose.y - step.goal.y) <= 1.0
+    } else if step.kind == .Diagonal {
+        run.wheels = [0.0, 0.5, 0.5, 0.0]
+    }
+}
+
+pub fn Routine.update(mut run: Routine, plan: Route, frame: AutoFrame) {
+    if run.status != .Running && run.status != .Holding { return }
+    if frame.fault || (!frame.pinpoint && plan.course != .Diagonal) {
+        run.stop(.Fault)
+        return
+    }
+    if run.status == .Holding { return }
+    let .Some(step) = plan.steps.get_view(run.index) else {
+        run.stop(.Done)
+        return
+    }
+    let collection = plan.course == .Collection
+    let now = frame.now
+    if run.started.is_none() { run.begin(plan, frame.pose, now) }
+    let elapsed = now - (run.started ?? now)
+    match step.kind {
+        .Shoot => {
+            run.flywheel = 0.72
+            run.permit = frame.aim && frame.pose.near(step.goal, 2.0, 3.0)
+            let open = run.permit && frame.open_issued
+            run.delay.commit(.Some(open), now)
+            let power = if collection { 1.0 } else { run.flywheel }
+            let request = if frame.feed_ready && open { power } else { 0.0 }
+            run.transfer = run.delay.apply(request, open, false, now)
+            let result = run.shot.tick(now, run.transfer)
+            if result == .Running { return }
+            if result == .Timeout { run.skipped += 1 }
+        }
+        .ReleaseHold => {}
+        .Follow => {
+            if elapsed >= 8_000_000_000 {
+                run.stop(.PathTimeout)
+                return
+            }
+            if frame.busy { return }
+            if collection && !frame.pose.near(step.goal, 3.0, 8.0) {
+                run.stop(.OutsideEndpoint)
+                return
+            }
+        }
+        .Chase => {
+            run.transfer = step.intake
+            if !frame.chase_done { return }
+        }
+        .Return => {
+            let distance = (frame.pose.x - step.goal.x).hypot(frame.pose.y - step.goal.y)
+            if frame.busy && !run.skip_return {
+                if run.still_since.is_none() || distance <= 3.0 || !frame.pose.near(run.rest, 1.0, 5.0) {
+                    run.still_since = .Some(now)
+                    run.rest = frame.pose
+                }
+                if now - (run.still_since ?? now) >= 2_000_000_000 { run.stop(.Blocked) }
+                return
+            }
+        }
+        .Diagonal => {
+            if elapsed < 250_000_000 { return }
+        }
+    }
+    run.index += 1
+    let hold = plan.course == .BackupLeft || plan.course == .BackupRight
+    run.stop(if run.index < plan.steps.len() { .Running } else if hold { .Holding } else { .Done })
+    if run.status == .Running { run.begin(plan, frame.pose, now) }
+}

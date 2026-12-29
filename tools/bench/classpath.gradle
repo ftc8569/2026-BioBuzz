@@ -1,0 +1,13 @@
+// Resolve the same desktop dependencies and Android test stubs as the simulator.
+gradle.projectsEvaluated {
+    def team = gradle.rootProject.project(':TeamCode')
+    def tests = team.tasks.named('testDebugUnitTest').get()
+    team.tasks.register('benchmarkClasspath') {
+        dependsOn tests.classpath
+        doLast {
+            def file = team.layout.buildDirectory.file("bench/classpath").get().asFile
+            file.parentFile.mkdirs()
+            file.text = tests.classpath.asPath
+        }
+    }
+}

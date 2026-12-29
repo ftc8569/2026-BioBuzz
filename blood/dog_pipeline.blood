@@ -1,0 +1,154 @@
+pub struct DogFrame {
+    pub seq: u64
+    pub time: f64
+    pub stamped: bool = true
+    pub latency: f64 = 0.0
+    pub process_ms: f64 = 0.0
+    pub detections: Vec<DogDetection> = []
+}
+
+pub struct DogPipeline {
+    pub cfg: DogConfig = DogConfig {}
+    pub targeting: DogTargeting = DogTargeting {}
+    pub lens: DogLens = DogLens {}
+    pub mount: DogMount = DogMount {}
+    pub selector: DogSelector = DogSelector {}
+    pub tracker: DogTracker = DogTracker {}
+    pub map: DogMap = DogMap {}
+    pub area: Option<DogRect> = .None
+    pub view_range: f64 = 2.5
+    pub max_age: f64 = 0.25
+    pub last_seq: u64 = 0
+    // Capture time of the last frame with an interpolated pose.
+    pub last_at: f64 = std.f64.NEG_INFINITY
+    pub last: Option<DogTick> = .None
+    pub fps: f64 = 0.0
+    pub took_frame: bool = false
+    pub fresh: bool = false
+    pub aim: Option<DogAim> = .None
+}
+
+pub fn dog_contains(rect: DogRect, p: DogXY) -> bool {
+    p.x >= rect.x0 && p.x <= rect.x1 && p.y >= rect.y0 && p.y <= rect.y1
+}
+
+pub fn dog_restart(mut p: DogPipeline, after: u64) {
+    p.tracker = DogTracker {}
+    p.map = DogMap {}
+    p.selector = DogSelector { mode: p.selector.mode }
+    p.last_seq = after
+    p.last_at = std.f64.NEG_INFINITY
+    p.last = .None
+    p.fps = 0.0
+    p.took_frame = false
+    p.fresh = false
+    p.aim = .None
+}
+
+pub fn dog_sees(camera: DogCamera, robot: DogXY, point: DogXY, z: f64, range: f64, margin: f64) -> bool {
+    if dog_dist(point, robot) > range { return false }
+    let .Some(px) = dog_pixel(camera, point, z) else { return false }
+    px.x > margin && px.x < camera.lens.width.to_f64()-margin &&
+        px.y > margin && px.y < camera.lens.height.to_f64()-margin
+}
+
+priv fn dog_update_map(mut p: DogPipeline, pose: DogPose, time: f64) {
+    let confirmed: Vec<DogBall> = []
+    for tr in p.tracker.tracks {
+        if tr.hits >= p.cfg.confirm {
+            let x = tr.filter.x
+            confirmed.push(DogBall { track: tr.id, point: DogXY { x: x[0], y: x[1] },
+                                     vx: x[2], vy: x[3], color: dog_color(tr) })
+        }
+    }
+    let camera = dog_camera(p.lens, p.mount, pose)
+    let foot = dog_footprint(p.cfg.footprint, pose)
+    let z = p.cfg.ball_radius
+    let range = p.view_range
+    dog_remember(mut p.map, p.targeting, time, move confirmed,
+                 { xy => dog_sees(camera, pose.xy(), xy, z, range, 40.0) },
+                 { xy => dog_inside(xy, foot) })
+}
+
+pub fn dog_fresh(now: f64, stamp: f64, max_age: f64) -> bool {
+    let age = now - stamp
+    finite(max_age) && age >= 0.0 && age < max_age
+}
+
+// Passing the last frame again only advances the pose and freshness clocks.
+pub fn dog_update(mut p: DogPipeline, now: f64, pose: DogPose, frame: Option<DogFrame>) {
+    p.took_frame = false
+    if finite(now) {
+        p.tracker.poses.add(now, pose)
+        if frame is .Some(f) && f.seq != p.last_seq {
+            // Consume an invalid sequence once, without contaminating pose lookup or the tracker.
+            p.last_seq = f.seq
+            let age = now - f.time
+            if finite(age) && age >= 0.0 {
+                p.took_frame = true
+                if p.last is .Some(before) {
+                    if f.time > before.time { p.fps = 0.9*p.fps + 0.1/(f.time-before.time) }
+                }
+                let location = p.tracker.poses.at(f.time)
+                let tick = dog_tick(mut p.tracker, p.cfg, p.lens, p.mount, f.time, location, f.detections)
+                if location is .Some(seen_from) {
+                    p.last_at = f.time
+                    dog_update_map(mut p, seen_from, f.time)
+                }
+                p.last = .Some(move tick)
+            } else { p.last_at = std.f64.NEG_INFINITY }
+        }
+    }
+    p.fresh = dog_fresh(now, p.last_at, p.max_age)
+    if !p.fresh {
+        p.aim = .None
+    } else if p.area is .Some(area) {
+        let allowed = p.map.balls.filter { b => dog_contains(area, b.point) }
+        p.aim = dog_select(mut p.selector, p.targeting, allowed, pose.xy())
+    } else {
+        p.aim = dog_select(mut p.selector, p.targeting, p.map.balls, pose.xy())
+    }
+}
+
+@derive(Copy)
+pub struct DogPower {
+    pub forward: f64 = 0.0
+    pub left: f64 = 0.0
+    pub turn: f64 = 0.0
+}
+
+@derive(Copy)
+pub struct DogController {
+    pub turn: f64 = 1.6
+    pub forward: f64 = 1.2
+    pub strafe: f64 = 1.5
+    pub max_forward: f64 = 0.5
+    pub max_strafe: f64 = 0.3
+    pub max_turn: f64 = 0.5
+    pub intake_offset: f64 = 0.20
+    pub strafe_radius: f64 = 0.6
+}
+
+pub fn dog_controller() -> DogController {
+    DogController { max_forward: 0.35, max_strafe: 0.25, max_turn: 0.40, intake_offset: 0.22 }
+}
+
+pub fn dog_chase(c: DogController, robot: DogPose, target: DogXY) -> DogPower {
+    let dx = target.x-robot.x
+    let dy = target.y-robot.y
+    let co = cosine(robot.theta)
+    let si = sine(robot.theta)
+    let fx = co*dx + si*dy
+    let fy = -si*dx + co*dy
+    let range = hypot2(fx, fy)
+    let error = atan_two(fy, fx)
+    let align = std.f64.max(0.0, cosine(error))
+    let to_intake = std.f64.max(0.0, range - c.intake_offset)
+    let left = if range < c.strafe_radius && abs64(error) < std.f64.PI / 3.0 {
+        (c.strafe*fy).clamp(-c.max_strafe, c.max_strafe)
+    } else { 0.0 }
+    DogPower {
+        forward: std.f64.min(c.max_forward, c.forward*(to_intake+0.1)) * (align*align*align),
+        left, turn: (c.turn*error).clamp(-c.max_turn, c.max_turn)
+    }
+}

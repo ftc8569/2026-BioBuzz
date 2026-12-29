@@ -1,0 +1,180 @@
+pub const DIAG_LOOP_INTERVAL: u64 = 0
+pub const DIAG_LOOP_WORK: u64 = 1
+pub const DIAG_READ_INPUTS: u64 = 2
+pub const DIAG_BULK_READ: u64 = 3
+pub const DIAG_MATCH_INPUTS: u64 = 4
+pub const DIAG_COMPUTE: u64 = 5
+pub const DIAG_WRITE_OUTPUTS: u64 = 6
+pub const DIAG_DRIVE_TOTAL: u64 = 7
+pub const DIAG_DRIVE_ENCODERS: u64 = 8
+pub const DIAG_PINPOINT: u64 = 9
+pub const DIAG_VISION_ESTIMATES: u64 = 10
+pub const DIAG_LOCATION_RESET: u64 = 11
+pub const DIAG_DRIVE_HOLD: u64 = 12
+pub const DIAG_DRIVE_OUTPUT: u64 = 13
+pub const DIAG_DRIVE_TELEMETRY: u64 = 14
+pub const DIAG_MECHANISMS_TOTAL: u64 = 15
+pub const DIAG_SHOOTER_CONTROL: u64 = 16
+pub const DIAG_SHOOTER_ENCODERS: u64 = 17
+pub const DIAG_SHOOTER_LQR: u64 = 18
+pub const DIAG_SHOOTER_OUTPUT: u64 = 19
+pub const DIAG_BLOCKER_OUTPUT: u64 = 20
+pub const DIAG_INTAKE_OUTPUT: u64 = 21
+pub const DIAG_TELEMETRY_BUILD: u64 = 22
+pub const DIAG_FIELD_PLOT: u64 = 23
+pub const DIAG_TELEMETRY_UPDATE: u64 = 24
+pub const DIAG_DS_TELEMETRY_UPDATE: u64 = 25
+pub const DIAG_PANELS_TELEMETRY_UPDATE: u64 = 26
+pub const DIAG_TIMING_REPORT: u64 = 27
+pub const DIAG_VOLTAGE_POLL: u64 = 28
+
+pub const DIAG_LABELS: [str; 29] = [
+    "Loop interval",
+    "Loop work total",
+    "Read inputs phase",
+    "Hub cache refresh and explicit bulk reads",
+    "Pollen beam and turret reads",
+    "Control compute phase",
+    "Write outputs phase",
+    "Drive total",
+    "Drive encoder reads",
+    "Pinpoint location read",
+    "Vision and odometry estimates",
+    "Pinpoint initial pose write",
+    "Pedro hold update",
+    "Drive motor output commit",
+    "Drive telemetry build",
+    "Mechanisms total",
+    "Shooter control total",
+    "Shooter encoder and velocity reads",
+    "Shooter LQR calculation",
+    "Shooter motor output commit",
+    "Blocker servo output commit",
+    "Intake motor writes",
+    "Main telemetry build and getters",
+    "Field plot build and publish",
+    "Telemetry update both outputs",
+    "Driver Station telemetry update",
+    "Panels telemetry update",
+    "Timing report overhead",
+    "Async voltage sensor poll (background)",
+]
+
+pub const DIAG_DETAILED_NS: i64 = 50_000_000
+pub const DIAG_MATCH_NS: i64 = 200_000_000
+
+@derive(Copy)
+pub struct DiagRefresh {
+    pub last_ns: Option<i64> = .None
+    pub period_ns: i64 = DIAG_DETAILED_NS
+}
+
+pub fn DiagRefresh.due(mut r: DiagRefresh, now_ns: i64) -> bool {
+    if r.last_ns is .Some(previous) && now_ns - previous < r.period_ns { return false }
+    r.last_ns = .Some(now_ns)
+    true
+}
+
+pub fn DiagRefresh.reset(mut r: DiagRefresh) { r.last_ns = .None }
+
+@derive(Copy)
+pub struct DiagSample {
+    pub stage: u64
+    pub calls: u64
+    pub average_ms: f64
+    pub max_ms: f64
+    pub p95_ms: f64
+    pub p99_ms: f64
+    pub percentile_calls: u64
+}
+
+priv const DIAG_CAPACITY: u64 = 1024
+priv struct DiagBucket {
+    priv calls: u64 = 0
+    priv total_ns: i64 = 0
+    priv max_ns: i64 = 0
+    priv recent: Vec<i64> = Vec.with_capacity(DIAG_CAPACITY)
+}
+
+priv fn diag_bucket_clear(mut b: DiagBucket) {
+    b.calls = 0
+    b.total_ns = 0
+    b.max_ns = 0
+    b.recent.clear()
+}
+
+priv fn diag_bucket_record(mut b: DiagBucket, elapsed_ns: i64) {
+    let duration = std.num.max(elapsed_ns, 0)
+    if b.calls < DIAG_CAPACITY { b.recent.push(duration) }
+    else { b.recent[b.calls % DIAG_CAPACITY] = duration }
+    b.calls += 1
+    b.total_ns += duration
+    b.max_ns = std.num.max(b.max_ns, duration)
+}
+
+priv fn diag_bucket_drain(mut b: DiagBucket, stage: u64) -> DiagSample {
+    b.recent.sort()
+    let size = b.recent.len()
+    let sample = DiagSample {
+        stage, calls: b.calls, percentile_calls: size,
+        average_ms: b.total_ns.to_f64() / b.calls.to_f64() / 1_000_000.0,
+        max_ms: b.max_ns.to_f64() / 1_000_000.0,
+        p95_ms: b.recent[(size * 95 + 99) / 100 - 1].to_f64() / 1_000_000.0,
+        p99_ms: b.recent[(size * 99 + 99) / 100 - 1].to_f64() / 1_000_000.0,
+    }
+    diag_bucket_clear(mut b)
+    sample
+}
+
+priv fn diag_buckets() -> Vec<DiagBucket> {
+    Vec.from_fn(DIAG_LABELS.len()) { _ => DiagBucket {} }
+}
+
+// The host submits elapsed times in one stream, including asynchronous voltage polls.
+// A report drains the whole interval even when only the loop cadence is visible.
+pub struct DiagProfiler {
+    priv buckets: Vec<DiagBucket> = diag_buckets()
+    pub last_report_ns: i64
+    pub previous_ns: Option<i64> = .None
+    pub started_ns: Option<i64> = .None
+    pub interval_ms: f64 = 0.0
+}
+
+pub fn DiagProfiler.record(mut p: DiagProfiler, stage: u64, elapsed_ns: i64) {
+    diag_bucket_record(mut p.buckets[stage], elapsed_ns)
+}
+
+pub fn DiagProfiler.begin(mut p: DiagProfiler, now_ns: i64) {
+    if p.previous_ns is .Some(previous) {
+        let interval = std.num.max(now_ns - previous, 0)
+        p.interval_ms = interval.to_f64() / 1_000_000.0
+        p.record(DIAG_LOOP_INTERVAL, interval)
+    }
+    p.previous_ns = .Some(now_ns)
+    p.started_ns = .Some(now_ns)
+}
+
+pub fn DiagProfiler.end(mut p: DiagProfiler, now_ns: i64) {
+    if p.started_ns is .Some(started) { p.record(DIAG_LOOP_WORK, now_ns - started) }
+    p.started_ns = .None
+}
+
+pub fn DiagProfiler.reset(mut p: DiagProfiler, now_ns: i64) {
+    for b in mut p.buckets { diag_bucket_clear(mut b) }
+    p.previous_ns = .None
+    p.interval_ms = 0.0
+    p.started_ns = .None
+    p.last_report_ns = now_ns
+}
+
+pub fn DiagProfiler.snapshot(mut p: DiagProfiler, now_ns: i64, detailed: bool) -> Option<Vec<DiagSample>> {
+    if now_ns - p.last_report_ns < 1_000_000_000 { return .None }
+    let samples: Vec<DiagSample> = []
+    for i in 0..p.buckets.len() {
+        if p.buckets[i].calls == 0 { continue }
+        if detailed || i == DIAG_LOOP_INTERVAL { samples.push(diag_bucket_drain(mut p.buckets[i], i)) }
+        else { diag_bucket_clear(mut p.buckets[i]) }
+    }
+    p.last_report_ns = now_ns
+    .Some(samples)
+}

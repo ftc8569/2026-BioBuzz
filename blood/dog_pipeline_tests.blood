@@ -1,0 +1,42 @@
+test "dog camera replay" {
+    assert dog_bench(1) == 0.0
+    assert dog_bench(2) == 13.0
+    assert abs64(dog_bench(256) - 3576.9065738443787) < 1.0e-8
+}
+
+test "dog freshness expires from image capture even when processing is delayed" {
+    assert !dog_fresh(2.0, 1.0, std.f64.INFINITY)
+    let p = DogPipeline {}
+    let pose = DogPose {}
+    dog_update(mut p,1.0,pose,.None)
+    dog_update(mut p,1.25,pose,.Some(DogFrame { seq: 1, time: 1.125 }))
+    assert p.fresh
+    dog_update(mut p,1.375,pose,.None)
+    assert !p.fresh && p.aim.is_none()
+    dog_update(mut p,1.75,pose,.Some(DogFrame { seq: 2, time: 1.375 }))
+    assert !p.fresh && p.aim.is_none()
+}
+
+test "dog freshness rejects future and malformed capture times, then recovers" {
+    let p = DogPipeline {}
+    let pose = DogPose {}
+    dog_update(mut p,1.0,pose,.None)
+    let bad: [f64; 4] = [std.f64.NAN, std.f64.INFINITY, std.f64.NEG_INFINITY, 1.26]
+    for i in 0..4 {
+        dog_update(mut p,1.25,pose,.Some(DogFrame { seq: i+1, time: bad[i] }))
+        assert !p.fresh && !p.took_frame && p.last.is_none()
+    }
+    dog_update(mut p,1.5,pose,.Some(DogFrame { seq: 4, time: 1.26 }))
+    assert !p.fresh && !p.took_frame
+    dog_update(mut p,1.5,pose,.Some(DogFrame { seq: 5, time: 1.5 }))
+    assert p.fresh && p.took_frame && finite(p.fps)
+    dog_update(mut p,1.4,pose,.None)
+    assert !p.fresh
+    dog_update(mut p,std.f64.NAN,pose,.None)
+    dog_update(mut p,std.f64.INFINITY,pose,.None)
+    assert !p.fresh && p.tracker.poses.samples.len() == 3
+    dog_update(mut p,1.51,pose,.Some(DogFrame { seq: 6, time: std.f64.NAN }))
+    assert !p.fresh && p.last is .Some(tick) && tick.time == 1.5
+    dog_update(mut p,1.52,pose,.Some(DogFrame { seq: 7, time: 1.52 }))
+    assert p.fresh && p.fps > 0.0 && finite(p.fps)
+}

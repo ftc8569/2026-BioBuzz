@@ -1,0 +1,178 @@
+// A trial takes a frozen copy of the panel settings at the qualifying button edge.
+@derive(Copy)
+pub struct DiagTrialSettings {
+    pub target_rpm: f64 = 3240.0
+    pub duration_seconds: f64 = 6.0
+    pub trim_gain: f64 = 0.008
+    pub model: MechModel = MechModel {}
+}
+
+pub fn DiagTrialSettings.valid(s: DiagTrialSettings) -> bool {
+    s.target_rpm >= 100.0 && s.target_rpm <= 4500.0 &&
+        s.duration_seconds >= 0.1 && s.duration_seconds <= 10.0 &&
+        finite(s.trim_gain) && s.trim_gain >= 0.0 &&
+        mech_positive(s.model.kv) && mech_positive(s.model.ka) &&
+        mech_positive(s.model.rpm_tolerance) && mech_positive(s.model.voltage_tolerance)
+}
+
+@derive(Copy, Eq)
+pub enum DiagTrialEnd { Completed, Released, Canceled, BufferFull, OpModeStop, Failed }
+
+pub fn DiagTrialEnd.name(end: DiagTrialEnd) -> str {
+    match end {
+        .Completed => "COMPLETED",
+        .Released => "RELEASED",
+        .Canceled => "CANCELED",
+        .BufferFull => "BUFFER_FULL",
+        .OpModeStop => "OPMODE_STOP",
+        .Failed => "FAILED",
+    }
+}
+
+@derive(Copy, Eq)
+pub enum DiagTrialPhase { Ready, NeedClose, Invalid, Coasting, Capturing, Writing, Saved, WriteFailed }
+
+@derive(Copy)
+pub struct DiagTrialFrame {
+    pub time_seconds: f64
+    pub rpm: f64
+    pub duty: f64
+    pub battery_volts: f64
+    pub battery_valid: bool
+    pub requested_volts: f64
+    pub trim_volts: f64
+    pub control_dt_seconds: f64
+}
+
+pub struct DiagTrial {
+    pub shooter: MechShooter = MechShooter {}
+    pub refresh: DiagRefresh = DiagRefresh {}
+    pub phase: DiagTrialPhase = .Ready
+    pub settings: DiagTrialSettings = DiagTrialSettings {}
+    pub started: bool = false
+    pub previous_hold: bool = false
+    pub start_ns: i64 = 0
+    pub stopped_seconds: f64 = 0.0
+    pub end: Option<DiagTrialEnd> = .None
+    pub capacity: u64 = 16_384
+    pub frames: Vec<DiagTrialFrame> = []
+}
+
+pub fn DiagTrial.start(mut t: DiagTrial, mut bus: MechBus, pad: Pad) {
+    t.shooter.permit(false)
+    t.shooter.start_blocker()
+    t.shooter.commit(mut bus, false)
+    t.previous_hold = pad.rb
+    t.started = true
+}
+
+priv fn DiagTrial.capture(mut t: DiagTrial, settings: DiagTrialSettings, now_ns: i64) {
+    if t.shooter.blocker.issued != .Some(0.78) {
+        t.phase = .NeedClose
+    } else if !settings.valid() || !finite(t.shooter.rpm) {
+        t.phase = .Invalid
+    } else if t.shooter.rpm > settings.target_rpm * 0.01 {
+        t.phase = .Coasting
+    } else {
+        t.settings = settings
+        t.shooter.trim_gain = settings.trim_gain
+        t.frames = Vec.with_capacity(t.capacity)
+        t.start_ns = now_ns
+        t.end = .None
+        t.phase = .Capturing
+    }
+}
+
+priv fn DiagTrial.elapsed(t: DiagTrial, now_ns: i64) -> f64 {
+    (now_ns - t.start_ns).to_f64() / 1_000_000_000.0
+}
+
+priv fn DiagTrial.reason(t: DiagTrial, pad: Pad, now_ns: i64) -> Option<DiagTrialEnd> {
+    if pad.a { return .Some(.Canceled) }
+    if !pad.rb { return .Some(.Released) }
+    if !finite(t.shooter.rpm) { return .Some(.Failed) }
+    if t.frames.len() >= t.capacity { return .Some(.BufferFull) }
+    if t.elapsed(now_ns) >= t.settings.duration_seconds { return .Some(.Completed) }
+    .None
+}
+
+priv fn DiagTrial.finish(mut t: DiagTrial, end: DiagTrialEnd, now_ns: i64) {
+    t.end = .Some(end)
+    t.stopped_seconds = t.elapsed(now_ns)
+    t.phase = .Writing
+}
+
+// The caller supplies the current encoder and battery sample before each tick.
+pub fn DiagTrial.tick(mut t: DiagTrial, mut bus: MechBus, pad: Pad, settings: DiagTrialSettings) -> bool {
+    if !t.started { return false }
+    if pad.rb && !t.previous_hold && !pad.a && t.phase != .Capturing && t.phase != .Writing {
+        t.capture(settings, bus.now_ns)
+    }
+    t.previous_hold = pad.rb
+    let end: Option<DiagTrialEnd> = if t.phase == .Capturing { t.reason(pad, bus.now_ns) } else { .None }
+    if t.phase == .Capturing && end.is_none() {
+        let _ = t.shooter.diagnostic(t.settings.target_rpm, bus.now_ns, t.settings.model)
+        t.shooter.commit(mut bus, false)
+        if bus.first_failure.is_some() {
+            t.stop(mut bus, .Failed)
+            return false
+        }
+        let dt = if t.shooter.interval_ms > 0.0 { t.shooter.interval_ms / 1000.0 } else { 0.020 }
+        let elapsed = t.elapsed(bus.now_ns)
+        t.frames.push(DiagTrialFrame {
+            time_seconds: elapsed, rpm: t.shooter.rpm, duty: t.shooter.power,
+            battery_volts: t.shooter.battery.volts, battery_valid: t.shooter.battery.valid,
+            requested_volts: t.shooter.requested_volts, trim_volts: t.shooter.trim.volts,
+            control_dt_seconds: dt,
+        })
+    } else {
+        t.shooter.reverse(0.0)
+        t.shooter.commit(mut bus, false)
+        if bus.first_failure.is_some() {
+            t.stop(mut bus, .Failed)
+            return false
+        }
+        if end is .Some(reason) { t.finish(reason, bus.now_ns) }
+    }
+    t.refresh.due(bus.now_ns)
+}
+
+pub fn DiagTrial.stop(mut t: DiagTrial, mut bus: MechBus, reason: DiagTrialEnd) {
+    t.started = false
+    t.shooter.cancel_blocker()
+    t.shooter.stop(mut bus)
+    if t.phase == .Capturing { t.finish(reason, bus.now_ns) }
+}
+
+priv fn diag_json_number(n: f64) -> str {
+    if finite(n) { std.json.encode(n) } else { "null" }
+}
+
+// Match the eight-column schema read by tools/flywheel. The host supplies a trial ID
+// and handles dispatch to its file writer after the motors are stopped.
+pub fn DiagTrial.json(t: DiagTrial, id: str) -> str {
+    let .Some(end) = t.end else { return "" }
+    let s = t.settings
+    let m = s.model
+    let text = "{\"schema_version\":1,\"trial_id\":${std.json.encode(id)},\"source\":\"diagnostic\",\"end\":\"${end.name()}\",\"stopped_seconds\":${t.stopped_seconds},\"settings\":{"
+    text.push("\"target_rpm\":${s.target_rpm},\"duration_seconds\":${s.duration_seconds},\"trim_gain\":${s.trim_gain},\"controller\":{")
+    text.push("\"kV\":${m.kv},\"kA\":${m.ka},\"rpm_tolerance\":${m.rpm_tolerance},\"voltage_tolerance\":${m.voltage_tolerance}}},")
+    text.push("\"columns\":[\"time_seconds\",\"rpm\",\"duty\",\"battery_volts\",\"battery_valid\",\"requested_volts\",\"trim_volts\",\"control_dt_seconds\"],\"frames\":[")
+    for i in 0..t.frames.len() {
+        if i > 0 { text.push(",") }
+        let f = t.frames[i]
+        text.push("[${diag_json_number(f.time_seconds)},${diag_json_number(f.rpm)},${diag_json_number(f.duty)},")
+        text.push("${diag_json_number(f.battery_volts)},${f.battery_valid},${diag_json_number(f.requested_volts)},")
+        text.push("${diag_json_number(f.trim_volts)},${diag_json_number(f.control_dt_seconds)}]")
+    }
+    text.push("]}\n")
+    text
+}
+
+pub fn DiagTrial.export(mut t: DiagTrial, id: str, destination: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    if t.phase != .Writing { return false }
+    errdefer { t.phase = .WriteFailed }
+    std.sys.Fs.write_atomic(destination, t.json(id))?
+    t.phase = .Saved
+    true
+}

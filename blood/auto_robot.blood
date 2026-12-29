@@ -1,0 +1,157 @@
+// The follower consumes plan.steps[run.index] and returns busy, pose and wheel powers.
+// Auto Dog builds a fresh detour after leaving the camera-guided segment.
+pub struct AutoRobot {
+    pub plan: Route
+    pub run: Routine = Routine {}
+    pub config: MatchConfig = MatchConfig {}
+    pub angles: [f64; 2] = [std.f64.NAN; 2]
+    pub started: Option<i64> = .None
+    pub referenced: bool = false
+    pub turret: MechTurret = MechTurret {}
+    pub hardware: MechTurretHardware = MechTurretHardware {}
+    pub shooter: MechShooter = MechShooter {}
+    pub intake: MechIntake = MechIntake {}
+    pub drive: MechDrive = MechDrive {}
+    pub dog: DogSession
+    pub camera: DogPipeline = ball_camera(141.5)
+    pub reserve: f64 = 8.0
+    pub return_path: Vec<DogXY> = []
+}
+
+pub fn autonomous(course: Course, blue: bool) -> AutoRobot {
+    let limits = DogLimits { area: dog_own_half(blue, 0.30, 0.15), no_ball: 4.0 }
+    AutoRobot { plan: route(course, blue), dog: DogSession { limits } }
+}
+
+pub fn AutoRobot.reference(mut a: AutoRobot, pad: Pad, ticks: i32) {
+    if a.started.is_some() { return }
+    a.shooter.blocker.confirm_on_press(pad.y, 0.78)
+    if pad.x && !a.referenced { a.turret.center(ticks) }
+    a.referenced = pad.x
+}
+
+priv fn Route.shoots(plan: Route) -> bool {
+    plan.course != .BackupLeft && plan.course != .BackupRight && plan.course != .Diagonal
+}
+
+pub fn AutoRobot.start(mut a: AutoRobot, mut bus: MechBus) {
+    if a.started.is_some() || a.run.status != .Running { return }
+    a.started = .Some(bus.now_ns)
+    a.run.begin(a.plan, a.plan.start, bus.now_ns)
+    if a.plan.course == .Diagonal {
+        a.drive.request(a.run.wheels, 0.0)
+        a.drive.commit(mut bus, false)
+    } else if a.plan.shoots() {
+        a.intake.stop(mut bus)
+        a.shooter.stop(mut bus)
+        if a.config.turret { a.hardware.stop(mut bus) }
+        a.shooter.permit(false)
+        a.shooter.start_blocker()
+        a.shooter.commit_blocker(mut bus, false)
+    }
+    if bus.first_failure.is_some() { a.stop(.Fault, mut bus) }
+}
+
+pub fn AutoRobot.stop(mut a: AutoRobot, status: RouteStatus, mut bus: MechBus) {
+    a.run.stop(status)
+    dog_halt(mut a.dog)
+    if a.plan.shoots() {
+        a.shooter.cancel_blocker()
+        a.shooter.stop(mut bus)
+        a.intake.stop(mut bus)
+        if a.config.turret { a.hardware.stop(mut bus) }
+    }
+    a.drive.stop(mut bus)
+    if bus.first_failure.is_some() { a.run.stop(.Fault) }
+}
+
+priv fn AutoRobot.track(mut a: AutoRobot, s: Sensors, goal: Pose2, mut bus: MechBus) -> bool {
+    let cfg = a.config
+    if !cfg.turret { return false }
+    let target = a.angles[if a.run.index == 0 { 0 } else { 1 }]
+    let valid = (cfg.left_sign == 1 || cfg.left_sign == -1) && (cfg.right_sign == 1 || cfg.right_sign == -1)
+    let reference: Option<f64> = if valid && s.odometry.near(goal, 2.0, 3.0) { .Some(target) } else { .None }
+    let command = a.turret.track(s.turret_ticks, reference, cfg.calibration, s.now / 1_000_000)
+    a.hardware.write(mut bus, command, cfg.left_sign, cfg.right_sign)
+    a.turret.ready
+}
+
+pub fn AutoRobot.step(mut a: AutoRobot, s: Sensors, busy: bool, balls: Option<DogFrame>, mut bus: MechBus) {
+    let .Some(start) = a.started else { return }
+    if a.run.status != .Running && a.run.status != .Holding { return }
+    bus.begin(s.now)
+    if a.plan.course != .Diagonal && !s.located() {
+        a.stop(.Fault, mut bus)
+        return
+    }
+    if a.run.status == .Holding {
+        a.drive.request(s.hold_powers, 0.0)
+        a.drive.commit(mut bus, false)
+        if bus.first_failure.is_some() { a.stop(.Fault, mut bus) }
+        return
+    }
+    let index = a.run.index
+    let goal = a.plan.steps[index].goal
+    let kind = a.plan.steps[index].kind
+    let frame = AutoFrame { now: s.now, pose: s.odometry, busy }
+    let now = s.now.to_f64() / 1e9
+    let inches = DogPose { x: s.odometry.x, y: s.odometry.y, theta: s.odometry.heading }
+    let powers = s.hold_powers
+    if a.plan.course == .Dog && kind != .Chase {
+        a.camera.area = .Some(a.dog.limits.area)
+        dog_update(mut a.camera, now, dog_pedro_to_tracker(inches), balls)
+    }
+    if kind == .Shoot {
+        frame.aim = a.track(s, goal, mut bus)
+        a.shooter.permit(frame.aim)
+        a.shooter.sample(s.flywheel_ticks, s.diagnostics, s.battery)
+        let _ = a.shooter.shoot(0.72, false, s.now, a.config.model)
+        // Autonomous uses immediate I/O. Feed travel starts on the successful
+        // open write, even when the next observation is already 200 ms later.
+        a.shooter.commit(mut bus, false)
+        if bus.first_failure.is_some() {
+            a.stop(.Fault, mut bus)
+            return
+        }
+        frame.feed_ready = a.shooter.feed_ready
+        frame.open_issued = a.shooter.blocker_open && a.shooter.blocker.issued == .Some(0.65)
+        if a.plan.course != .Collection { powers = [0.0; 4] }
+    } else if kind == .Chase {
+        // Follower.update applies the previous manual command before the
+        // chase computes its next one. A completed chase stops immediately.
+        powers = pedro_normalize(a.dog.power)
+        frame.chase_done = dog_auto_frame(mut a.dog, mut a.camera, now, inches, balls, dog_controller(), a.config.dog_intake) != .Running
+        if frame.chase_done { powers = [0.0; 4] }
+    }
+    a.run.update(a.plan, frame)
+    if a.run.status != .Running && a.run.status != .Holding {
+        let status = a.run.status
+        a.stop(status, mut bus)
+        return
+    }
+    if kind == .Shoot && a.run.index != index {
+        a.shooter.stop(mut bus)
+        if a.config.turret { a.hardware.stop(mut bus) }
+        powers = [0.0; 4]
+    }
+    if a.run.index != index && a.run.status == .Running {
+        let next = a.plan.steps[a.run.index]
+        if next.kind == .Chase {
+            a.dog.limits.budget = dog_budget((s.now - start).to_f64() / 1e9, a.reserve, a.dog.limits.budget, 30.0)
+            dog_start(mut a.dog, now)
+        } else if next.kind == .Return && !a.run.skip_return {
+            let from = DogXY { x: inches.x, y: inches.y }
+            let to = DogXY { x: next.goal.x, y: next.goal.y }
+            a.return_path = dog_detour(dog_bars(141.5, 1.0), from, to, a.camera.targeting.clearance / DOG_INCH)
+            a.return_path.push(to)
+        }
+    }
+    if a.plan.shoots() {
+        if kind != .Shoot { a.shooter.commit_blocker(mut bus, false) }
+        a.intake.set_power(if kind == .Chase { a.dog.intake } else { a.run.transfer })
+        a.intake.commit(mut bus, false)
+    }
+    a.drive.request(if kind == .Diagonal { a.run.wheels } else { powers }, 0.0)
+    a.drive.commit(mut bus, false)
+    if bus.first_failure.is_some() { a.stop(.Fault, mut bus) }
+}

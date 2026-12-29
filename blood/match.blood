@@ -1,0 +1,239 @@
+// The host supplies sensor observations and consumes committed outputs. All state is per OpMode.
+pub struct Match {
+    pub cfg: MatchConfig = MatchConfig {}
+    pub running: bool = false
+    pub driver: Driver = Driver {}
+    pub presets: Presets = Presets {}
+    pub automatic: Automatic = Automatic {}
+    pub delay: BlockerDelay = BlockerDelay {}
+    pub shooter: MechShooter = MechShooter {}
+    pub pollen: MechPollen = MechPollen {}
+    pub turret: MechTurretHardware = MechTurretHardware {}
+    pub drive: MechDrive = MechDrive {}
+    pub intake: MechIntake = MechIntake {}
+    pub flowers: MechFlowers = MechFlowers {}
+    pub hubs: [MechHub; 2] = [MechHub { feedback: true, diagnostics: true }, MechHub { diagnostics: true }]
+    pub frame: MechFrame = MechFrame {}
+    pub detailed: bool = false
+    pub previous_log: bool = false
+    pub telemetry: bool = false
+    pub refresh: DiagRefresh = DiagRefresh { period_ns: DIAG_MATCH_NS }
+    pub last_pose: Option<i64> = .None
+    pub read_pose: bool = false
+}
+
+pub fn Match.init_sample(mut m: Match, y: bool) {
+    if !m.running { m.shooter.blocker.confirm_on_press(y, 0.78) }
+}
+
+pub fn Match.start(mut m: Match, back: bool, mut bus: MechBus) {
+    if m.running { return }
+    if !mech_cache(mut m.hubs, .Manual) {
+        m.stop(mut bus)
+        return
+    }
+    m.pollen.fourth_enabled = m.cfg.fourth
+    if m.cfg.automatic {
+        if m.cfg.turret { m.turret.stop(mut bus) }
+        m.shooter.trim_gain = m.cfg.trim
+        m.shooter.permit(false)
+    }
+    m.drive.stop(mut bus)
+    m.intake.stop(mut bus)
+    m.shooter.start_blocker()
+    m.shooter.commit(mut bus, false)
+    if bus.first_failure.is_some() {
+        m.stop(mut bus)
+        return
+    }
+    if m.cfg.flowers {
+        m.flowers.start(back)
+        m.flowers.commit(mut bus, back)
+        if bus.first_failure.is_some() {
+            m.stop(mut bus)
+            return
+        }
+    }
+    m.running = true
+}
+
+pub fn Match.stop(mut m: Match, mut bus: MechBus) {
+    m.running = false
+    m.driver.hold = .None
+    m.driver.aim.cancel()
+    m.flowers.cancel()
+    m.shooter.cancel_blocker()
+    m.drive.stop(mut bus)
+    m.intake.stop(mut bus)
+    m.shooter.stop(mut bus)
+    if m.cfg.automatic && m.cfg.turret { m.turret.stop(mut bus) }
+    let _ = mech_restore(mut m.hubs)
+}
+
+priv fn Match.schedule(mut m: Match, s: Sensors) {
+    if s.g1.rs && !m.previous_log {
+        m.detailed = !m.detailed
+        m.refresh.reset()
+    }
+    m.previous_log = s.g1.rs
+    m.refresh.period_ns = if m.detailed { DIAG_DETAILED_NS } else { DIAG_MATCH_NS }
+    m.telemetry = m.refresh.due(s.now)
+    m.read_pose = !m.cfg.automatic || (s.g1.rb && !s.g1.a) || m.driver.chasing ||
+        m.last_pose.is_none() || s.now - (m.last_pose ?? s.now) >= 20_000_000
+    if m.read_pose { m.last_pose = .Some(s.now) }
+}
+
+priv fn Match.mechanisms(mut m: Match, s: Sensors, power: f64, manual: bool) {
+    let g = s.g1
+    m.shooter.set_mode(manual)
+    if power > 0.0 { let _ = m.shooter.shoot(power, manual, s.now, m.cfg.model) }
+    else { m.shooter.reverse(power) }
+    let request = 0.0
+    let wait_close = m.cfg.automatic || m.driver.collecting
+    if m.cfg.automatic {
+        request = m.automatic.compute(s, m.cfg, m.pollen, m.shooter, m.delay)
+        m.shooter.permit(m.automatic.pulse.feeding)
+    } else {
+        let override_open = g.b || s.g2.b
+        m.shooter.set_manual(override_open)
+        let roller = if g.rt > 0.05 { g.rt } else if g.lt > 0.05 { -g.lt } else { 0.0 }
+        if !g.a && power > 0.0 && !m.shooter.blocker_open && roller > 0.0 {
+            request = roller
+            wait_close = true
+        } else {
+            request = feed_power(g.a, roller, power, 1.0, manual, m.shooter.feed_ready, override_open,
+                                 m.presets.minimum(m.drive.magnitude))
+        }
+    }
+    if request == 0.0 && !g.a && m.driver.collecting { request = m.cfg.dog_intake }
+    let open = m.shooter.blocker_open
+    let issued = m.shooter.blocker.issued
+    let reached = if open { issued == .Some(0.65) }
+        else { m.shooter.blocker.reference.is_none() || issued == .Some(0.78) }
+    if request > 0.0 && !reached { request = 0.0 }
+    m.intake.set_power(m.delay.apply(request, open, wait_close, s.now))
+}
+
+pub fn Match.tick(mut m: Match, s: Sensors, mut bus: MechBus) {
+    if !m.running { return }
+    if m.begin(s, mut bus) is .Some(cmd) { m.finish(s, cmd, mut bus) }
+}
+
+@derive(Copy)
+priv struct Intent { shooting: bool, manual: bool, power: f64 }
+
+priv fn Match.begin(mut m: Match, s: Sensors, mut bus: MechBus) -> Option<Intent> {
+    bus.begin(s.now)
+    let g = s.g1
+    let automatic = m.cfg.automatic
+    let shooting = m.driver.select(m.cfg, s)
+    let direct = automatic && !m.driver.chasing
+    if direct {
+        m.drive.drive(-g.ly, g.lx, g.rx)
+        m.drive.commit(mut bus, false)
+    }
+    m.schedule(s)
+    m.presets.buttons(g.up || s.g2.up, g.down || s.g2.down, !automatic && g.ls)
+    let manual = !automatic && g.y
+    let power = if automatic && (g.a || m.cfg.dry) { 0.0 }
+        else { m.presets.request(!automatic && g.lb, manual || g.rb) }
+    let plan = MechRead { feedback: power > 0.0 && !manual, diagnostics: m.telemetry && m.detailed }
+    if bus.first_failure.is_some() || !m.frame.begin(mut m.hubs, plan) {
+        m.stop(mut bus)
+        return .None
+    }
+    if plan.feedback || plan.diagnostics { m.shooter.sample(s.flywheel_ticks, s.diagnostics, s.battery) }
+    else { m.shooter.battery = s.battery }
+    m.pollen.sample(s.beams, s.now / 1_000_000)
+    .Some(Intent { shooting, manual, power })
+}
+
+priv fn Match.finish(mut m: Match, s: Sensors, cmd: Intent, mut bus: MechBus) {
+    let automatic = m.cfg.automatic
+    let direct = automatic && !m.driver.chasing
+    if !direct { m.driver.apply(mut m.drive, s, m.cfg, cmd.shooting, m.pollen.full()) }
+    m.mechanisms(s, cmd.power, cmd.manual)
+    if !m.frame.take() { return }
+    if !direct { m.drive.commit(mut bus, false) }
+    if automatic && m.cfg.turret {
+        m.turret.write(mut bus, m.automatic.command, m.cfg.left_sign, m.cfg.right_sign)
+    }
+    m.shooter.commit(mut bus, false)
+    if m.shooter.blocker.reference.is_some() {
+        let issued = m.shooter.blocker.issued
+        let open: Option<bool> = if issued == .Some(0.65) { .Some(true) }
+            else if issued == .Some(0.78) { .Some(false) } else { .None }
+        m.delay.commit(open, bus.now_ns)
+    }
+    m.intake.commit(mut bus, false)
+    if bus.first_failure.is_none() { m.automatic.pulse.committed(m.intake.power, bus.now_ns / 1_000_000) }
+    if m.cfg.flowers { m.flowers.commit(mut bus, s.g1.back) }
+    if bus.first_failure.is_some() { m.stop(mut bus) }
+}
+
+pub fn ball_camera(field_inches: f64) -> DogPipeline {
+    let size = field_inches * DOG_INCH
+    DogPipeline {
+        cfg: DogConfig { width: size, height: size },
+        mount: DogMount { z: 0.28, pitch: 28.0 * (std.f64.PI / 180.0) },
+        targeting: dog_targeting(size)
+    }
+}
+
+pub struct TeleOp {
+    pub controls: Match = Match {}
+    pub hive: HiveTeleOp = HiveTeleOp {}
+    pub tuning: HiveTuning = HiveTuning {}
+    pub dog: DogTeleOp = DogTeleOp { pipeline: ball_camera(144.0) }
+    pub display: DiagDisplay = DiagDisplay {}
+    pub profiler: DiagProfiler = DiagProfiler { last_report_ns: 0 }
+}
+
+pub fn TeleOp.start(mut op: TeleOp, back: bool, seq: u64, mut bus: MechBus) {
+    dog_restart(mut op.dog.pipeline, seq)
+    op.hive.fusion.reset()
+    op.profiler.reset(bus.now_ns)
+    op.display.select(false)
+    op.controls.start(back, mut bus)
+}
+
+// Use the same sample for vision, control, and display. Camera transport is external.
+pub fn TeleOp.step(mut op: TeleOp, input: Sensors, move hive: HiveFrame, balls: Option<DogFrame>,
+                   encoders: [i32; 4], mut bus: MechBus) {
+    if !op.controls.running { return }
+    let s = input
+    op.profiler.begin(s.now)
+    let .Some(cmd) = op.controls.begin(s, mut bus) else {
+        op.profiler.end(s.now + s.work_ns)
+        return
+    }
+    let chasing = op.controls.driver.chasing
+    if !chasing { dog_release(mut op.dog) }
+    s.chase = .None
+    let now = s.now.to_f64() / 1e9
+    if op.controls.read_pose {
+        let p = s.odometry
+        let ms = now * 1000.0
+        let project = if op.controls.cfg.automatic { cmd.shooting && !s.g1.a }
+            else { op.controls.driver.aim.enabled || s.g1.right }
+        op.hive.update(move hive, p.x, p.y, p.heading, s.pinpoint, ms, ms, project, op.tuning)
+        if op.controls.cfg.camera {
+            let local: Option<DogPose> = if s.located() { .Some(DogPose { x: p.x, y: p.y, theta: p.heading }) } else { .None }
+            dog_teleop_update(mut op.dog, now, local, balls)
+        }
+    }
+    s.projected = op.hive.fusion.aim
+    s.packet = op.hive.frame.packet
+    s.fused = op.hive.fusion.field
+    if chasing && s.located() {
+        // The push watchdog must not advance while storage is full.
+        if !op.controls.pollen.full() { s.chase = dog_teleop_power(mut op.dog, dog_controller(), now) }
+    }
+    op.controls.finish(s, cmd, mut bus)
+    if op.controls.telemetry {
+        if op.display.detailed != op.controls.detailed { op.display.select(op.controls.detailed) }
+        let _ = op.display.publish(s.now, mut op.profiler, op.controls.pollen, op.controls.shooter, encoders, op.hive)
+    }
+    // Recorded host work time is independent of the synthetic sensor clock.
+    op.profiler.end(s.now + s.work_ns)
+}

@@ -1,0 +1,140 @@
+// Pedro's Tests procedure. The SDK supplies follower completion, poses, elapsed
+// seconds and gamepad samples. It owns device construction and the start gate.
+@derive(Copy, Eq)
+pub enum TuningCheck { Hold, Line, Curve, Interpolation, Localization, Odometry, Driving, Pose }
+
+@derive(Copy)
+pub struct CheckHardware {
+    pub drivetrain: bool
+    pub localizer: bool
+    pub algorithm: bool
+}
+
+pub fn check_available(which: TuningCheck, hw: CheckHardware) -> bool {
+    match which {
+        .Driving => hw.drivetrain
+        .Pose => hw.localizer
+        .Odometry | .Localization => hw.drivetrain && hw.localizer
+        _ => hw.drivetrain && hw.localizer && hw.algorithm
+    }
+}
+
+@derive(Copy, Eq)
+pub enum CheckHeading { Zero, Tangent, HalfTurn, TangentThenZero }
+
+pub struct CheckLeg {
+    pub start: Pose2
+    pub end: Pose2
+    pub control: Option<Pose2>
+    pub heading: CheckHeading
+}
+
+@derive(Copy)
+pub struct CheckPath {
+    pub which: TuningCheck
+    pub returning: bool = false
+    pub started: bool = false
+}
+
+// The original line, curve and interpolation checks have a fixed 48-inch
+// calibration path regardless of the tuning menu's distance field.
+pub fn check_leg(mut path: CheckPath, at_end: bool) -> Option<CheckLeg> {
+    if !(path.which is .Line | .Curve | .Interpolation) { return .None }
+    if path.started {
+        if !at_end { return .None }
+        path.returning = !path.returning
+    }
+    path.started = true
+    let origin = Pose2 {}
+    let straight = path.which == .Line
+    let far = Pose2 { x: 48.0, y: if straight { 0.0 } else { 48.0 } }
+    let heading: CheckHeading = match path.which {
+        .Line => .Zero
+        .Interpolation => if path.returning { .TangentThenZero } else { .HalfTurn }
+        _ => .Tangent
+    }
+    .Some(CheckLeg {
+        start: if path.returning { far } else { origin },
+        end: if path.returning { origin } else { far },
+        control: if straight { .None } else { .Some(Pose2 { x: 48.0 }) }, heading
+    })
+}
+
+pub fn check_heading(kind: CheckHeading, t: f64, tangent: f64) -> f64 {
+    match kind {
+        .Zero => 0.0
+        .Tangent => tangent
+        .HalfTurn => std.f64.PI
+        .TangentThenZero => if t <= 0.5 { tangent } else { 0.0 }
+    }
+}
+
+@derive(Copy)
+pub struct CheckDrive {
+    pub forward: f64 = 0.0
+    pub left: f64 = 0.0
+    pub turn: f64 = 0.0
+    pub manual: bool = false
+}
+
+pub fn check_sticks(p: Pad) -> CheckDrive {
+    CheckDrive { forward: -p.ly, left: -p.lx, turn: -p.rx, manual: true }
+}
+
+@derive(Copy, Eq)
+pub enum CheckAxis { Flipped, TooHigh, TooLow, Good }
+
+pub fn check_axis(value: f64, low: f64, high: f64) -> CheckAxis {
+    if value < 0.0 { .Flipped }
+    else if value < low { .TooHigh }
+    else if value > high { .TooLow }
+    else { .Good }
+}
+
+@derive(Copy, Eq)
+pub enum CheckPhase { Forward, Left, Turn, Idle }
+
+@derive(Copy)
+pub struct CheckOdometry {
+    pub phase: CheckPhase = .Forward
+    pub started: f64
+    pub previous: f64 = 0.0
+    pub total: f64 = 0.0
+    pub passed_x: bool = false
+    pub passed_y: bool = false
+    pub passed_heading: bool = false
+}
+
+pub fn CheckOdometry.passed(s: CheckOdometry) -> bool {
+    s.passed_x && s.passed_y && s.passed_heading
+}
+
+// Deliver the current command before switching to the next timed phase.
+pub fn check_odometry(mut s: CheckOdometry, now: f64, pose: Pose2, power: f64) -> CheckDrive {
+    if pose.x != 0.0 || pose.y != 0.0 || pose.heading != 0.0 {
+        let delta = (pose.heading - s.previous).rem_euclid(std.f64.TAU)
+        s.total += if delta >= std.f64.PI { delta - std.f64.TAU } else { delta }
+        s.previous = pose.heading
+    }
+    if s.phase == .Idle {
+        s.passed_x = s.passed_x || check_axis(pose.x, 2.0, 144.0) == .Good
+        s.passed_y = s.passed_y || check_axis(pose.y, 2.0, 144.0) == .Good
+        s.passed_heading = s.passed_heading || check_axis(s.total, 0.02, std.f64.TAU) == .Good
+        return CheckDrive { manual: true }
+    }
+    let drive = match s.phase {
+        .Forward => CheckDrive { forward: power }
+        .Left => CheckDrive { left: power }
+        _ => CheckDrive { turn: power }
+    }
+    if now - s.started > 1.0 {
+        s.started = now
+        if s.phase == .Forward { s.phase = .Left }
+        else if s.phase == .Left {
+            s.phase = .Turn
+            s.previous = pose.heading
+            s.total = 0.0
+        } else { s.phase = .Idle }
+    }
+    drive
+}

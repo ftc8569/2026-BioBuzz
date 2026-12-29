@@ -1,0 +1,287 @@
+pub struct DogTargeting {
+    pub memory: f64 = 4.0
+    pub gone: f64 = 1.5
+    pub relink: f64 = 0.25
+    pub group_link: f64 = 0.30
+    pub group_min: u64 = 2
+    pub group_range: f64 = 1.0
+    pub group_exit: f64 = 0.15
+    pub switch_margin: f64 = 0.25
+    pub nectar: Vec<u8> = ['R', 'B']
+    pub keep_out: Vec<DogCircle> = []
+    pub max_speed: f64 = 0.0
+    pub bars: Vec<DogRect> = []
+    pub clearance: f64 = 0.0
+}
+
+pub fn dog_targeting(size: f64) -> DogTargeting {
+    DogTargeting { bars: dog_bars(size, DOG_INCH), keep_out: dog_flowers(size, 0.25), clearance: 0.26, max_speed: 2.5 }
+}
+
+@derive(Copy)
+pub struct DogBall {
+    pub id: u64 = 0
+    // A track ID of zero means that only the map remembers this ball.
+    pub track: u64
+    pub point: DogXY
+    pub vx: f64 = 0.0
+    pub vy: f64 = 0.0
+    pub color: u8 = 0
+    pub seen: f64 = 0.0
+}
+
+pub struct DogMap { pub balls: Vec<DogBall> = [], pub next_id: u64 = 1 }
+
+priv fn dog_same(a: DogBall, b: DogBall) -> bool {
+    a.color == 0 || b.color == 0 || a.color == b.color
+}
+
+// Link to existing track IDs first, then reuse the closest compatible remembered ball.
+pub fn dog_remember(mut map: DogMap, cfg: DogTargeting, time: f64, move confirmed: Vec<DogBall>,
+                    in_view: (DogXY) -> bool, under_robot: (DogXY) -> bool) {
+    confirmed.sort_by_key { ball => ball.track }
+    for b in mut map.balls {
+        let found = false
+        for tr in confirmed {
+            if b.track == tr.track { found = true }
+        }
+        if !found {
+            b.track = 0
+            b.vx = 0.0
+            b.vy = 0.0
+        }
+    }
+    for tr in confirmed {
+        let index = map.balls.len()
+        let best = cfg.relink
+        for i in 0..map.balls.len() {
+            let b = map.balls[i]
+            if b.track == tr.track {
+                index = i
+                break
+            }
+            if b.track == 0 && dog_same(b, tr) {
+                let d = dog_dist(b.point, tr.point)
+                if d < best {
+                    best = d
+                    index = i
+                }
+            }
+        }
+        if index == map.balls.len() {
+            map.balls.push(DogBall { id: map.next_id, seen: time, ..tr })
+            map.next_id += 1
+        } else {
+            let old = map.balls[index]
+            let color = if tr.color == 0 { old.color } else { tr.color }
+            map.balls[index] = DogBall { id: old.id, seen: time, color, ..tr }
+        }
+    }
+    let kept: Vec<DogBall> = Vec.with_capacity(map.balls.len())
+    for b in map.balls {
+        if b.track == 0 {
+            let age = time-b.seen
+            if age > cfg.memory || (age > cfg.gone && in_view(b.point)) || under_robot(b.point) { continue }
+            let duplicate = false
+            for live in map.balls {
+                if live.track != 0 && dog_same(live,b) && dog_dist(live.point, b.point) < cfg.relink {
+                    duplicate = true
+                    break
+                }
+            }
+            if duplicate { continue }
+        }
+        kept.push(b)
+    }
+    map.balls = move kept
+}
+
+@derive(Copy, Eq)
+pub enum DogMode { Ball, Pollen, Nectar, Group, PollenGroup, NectarGroup }
+
+pub fn dog_label(mode: DogMode) -> str {
+    match mode {
+        .Ball => "ball"
+        .Pollen => "pollen"
+        .Nectar => "nectar"
+        .Group => "group"
+        .PollenGroup => "pollen_group"
+        .NectarGroup => "nectar_group"
+    }
+}
+
+pub fn dog_mode(label: str) -> DogMode {
+    match label {
+        "pollen" => .Pollen
+        "nectar" => .Nectar
+        "group" => .Group
+        "pollen_group" => .PollenGroup
+        "nectar_group" => .NectarGroup
+        _ => .Ball
+    }
+}
+
+pub struct DogAim {
+    pub point: DogXY
+    pub distance: f64
+    pub group: bool
+    pub ball_id: u64
+    pub members: Vec<u64>
+    pub color: u8
+}
+
+@derive(Copy)
+pub struct DogSelector {
+    pub mode: DogMode = .Ball
+    pub ball_id: u64 = 0
+    pub close: bool = false
+    pub held: bool = false
+}
+
+pub fn dog_cycle(mut s: DogSelector, down: bool, right: bool) {
+    if down && !s.held {
+        let modes: [DogMode; 6] = [.Ball, .Pollen, .Nectar, .Group, .PollenGroup, .NectarGroup]
+        for i in 0..6 {
+            if modes[i] == s.mode {
+                s.mode = modes[if right { (i+1)%6 } else { (i+5)%6 }]
+                break
+            }
+        }
+    }
+    s.held = down
+}
+
+priv fn dog_eligible(cfg: DogTargeting, mode: DogMode, b: DogBall, robot: DogXY) -> bool {
+    let color_ok = match mode {
+        .Pollen | .PollenGroup => b.color == 'Y'
+        .Nectar | .NectarGroup => cfg.nectar.contains(b.color)
+        _ => true
+    }
+    if !color_ok || (cfg.max_speed > 0.0 && hypot2(b.vx, b.vy) > cfg.max_speed) { return false }
+    if dog_blocked(cfg.bars, robot, b.point, cfg.clearance) { return false }
+    for zone in cfg.keep_out {
+        if hypot2(b.point.x-zone.x, b.point.y-zone.y) <= zone.radius { return false }
+    }
+    true
+}
+
+priv fn dog_component(mut parents: Vec<u64>, start: u64) -> u64 {
+    let i = start
+    while parents[i] != i {
+        parents[i] = parents[parents[i]]
+        i = parents[i]
+    }
+    i
+}
+
+// Single-linkage components in stable ball order.
+pub fn dog_groups(balls: [DogBall], link: f64) -> Vec<Vec<DogBall>> {
+    let parents = Vec.from_fn(balls.len()) { i => i }
+    for i in 0..balls.len() {
+        for j in (i+1)..balls.len() {
+            if dog_dist(balls[i].point, balls[j].point) < link {
+                let a = dog_component(mut parents, i)
+                let b = dog_component(mut parents, j)
+                parents[std.num.max(a,b)] = std.num.min(a,b)
+            }
+        }
+    }
+    let groups: Vec<Vec<DogBall>> = []
+    let indices = Vec.filled(balls.len(), balls.len())
+    for i in 0..balls.len() {
+        let key = dog_component(mut parents, i)
+        if indices[key] == balls.len() {
+            indices[key] = groups.len()
+            groups.push([])
+        }
+        groups[indices[key]].push(balls[i])
+    }
+    groups
+}
+
+priv fn dog_center(group: [DogBall]) -> DogXY {
+    let p = DogXY { x: 0.0, y: 0.0 }
+    for b in group {
+        p.x += b.point.x
+        p.y += b.point.y
+    }
+    p.x /= group.len().to_f64()
+    p.y /= group.len().to_f64()
+    p
+}
+
+priv fn dog_nearest(balls: [DogBall], robot: DogXY, current: u64, margin: f64) -> DogBall {
+    let retained: Option<DogBall> = .None
+    let best = balls[0]
+    let nearest = std.f64.INFINITY
+    for b in balls {
+        let d = dog_dist(b.point, robot)
+        if d < nearest {
+            best = b
+            nearest = d
+        }
+        if b.id == current { retained = .Some(b) }
+    }
+    if retained is .Some(b) {
+        if dog_dist(b.point, robot)-nearest <= margin { return b }
+    }
+    best
+}
+
+pub fn dog_select(mut s: DogSelector, cfg: DogTargeting, balls: [DogBall], robot: DogXY) -> Option<DogAim> {
+    let pool: Vec<DogBall> = []
+    for b in balls {
+        if dog_eligible(cfg, s.mode, b, robot) { pool.push(b) }
+    }
+    if pool.is_empty() {
+        s.ball_id = 0
+        s.close = false
+        return .None
+    }
+    let groups: Vec<Vec<DogBall>> = []
+    if s.mode is .Group | .PollenGroup | .NectarGroup { groups = dog_groups(pool, cfg.group_link) }
+    let nearest = std.f64.INFINITY
+    let retained = std.f64.INFINITY
+    let best = groups.len()
+    let current = groups.len()
+    for i in 0..groups.len() {
+        if groups[i].len() < cfg.group_min { continue }
+        let d = dog_dist(dog_center(groups[i]), robot)
+        if d < nearest {
+            best = i
+            nearest = d
+        }
+        for b in groups[i] {
+            if b.id == s.ball_id {
+                current = i
+                retained = d
+            }
+        }
+    }
+    if best == groups.len() {
+        let b = dog_nearest(pool, robot, s.ball_id, cfg.switch_margin)
+        s.ball_id = b.id
+        s.close = false
+        return .Some(DogAim { point: b.point, distance: dog_dist(b.point, robot), group: false,
+                              ball_id: b.id, members: [b.id], color: b.color })
+    }
+    if current < groups.len() && retained-nearest <= cfg.switch_margin {
+        best = current
+        nearest = retained
+    } else {
+        s.ball_id = 0
+        s.close = false
+    }
+    let anchor = dog_nearest(groups[best], robot, s.ball_id, cfg.switch_margin)
+    s.ball_id = anchor.id
+    let exit = if s.close { cfg.group_exit } else { 0.0 }
+    s.close = nearest <= cfg.group_range + exit
+    let members: Vec<u64> = []
+    let color = anchor.color
+    for b in groups[best] {
+        members.push(b.id)
+        if !s.close && b.color != anchor.color { color = 0 }
+    }
+    let point = if s.close { anchor.point } else { dog_center(groups[best]) }
+    .Some(DogAim { point, distance: dog_dist(point, robot), group: !s.close, ball_id: anchor.id, members, color })
+}

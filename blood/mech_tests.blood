@@ -1,0 +1,227 @@
+test "mechanism beam debounce and readiness" {
+    let p = MechPollen {}
+    let high: [Option<bool>; 4] = [.Some(true); 4]
+    p.sample(high, 0)
+    assert p.installed && !p.sampled()
+    p.sample(high, 40)
+    assert p.sampled() && !p.full()
+    assert p.occupied() == 0
+}
+test "mechanism model rejects bad samples and responds to speed" {
+    let model = MechModel {}
+    assert model.calculate(std.f64.NAN, 3240.0, 0.02).is_none()
+    let .Some(output) = model.calculate(3240.0, 3240.0, 0.02) else {
+        assert false
+        return
+    }
+    assert output.volts == model.kv * 3240.0
+}
+
+test "mechanism deterministic batch" {
+    assert mech_bench(256) > 0.0
+}
+
+test "mechanism motor deadband, sign crossings and forced attempts" {
+    let drive = MechDrive {}
+    let bus = MechBus {}
+    drive.drive(1.0, 0.0, 0.0)
+    drive.commit(mut bus, false)
+    drive.request([0.91, -0.01, 0.0, std.f64.NAN], 1.0)
+    assert drive.magnitude == 0.9
+    drive.commit(mut bus, false)
+    assert bus.output[0] == 0.9 && bus.attempts[0] == 1
+    assert bus.output[1] == -0.01 && bus.output[2] == 0.0 && bus.output[3] == 0.0
+    bus.offline[0] = true
+    bus.offline[1] = true
+    drive.stop(mut bus)
+    assert bus.first_failure == .Some(0)
+    assert bus.failures[1] && bus.attempts[3] == 3
+    let intake = MechIntake {}
+    intake.stop(mut bus)
+    let turret = MechTurretHardware {}
+    turret.stop(mut bus)
+}
+
+test "mechanism feed latch, interlock, delayed closure, held invalid feedback and recovery" {
+    let bus = MechBus {}
+    let s = MechShooter { primary_profile: 2786.0 }
+    let model = MechModel {}
+    let battery = mech_voltage([.Some(10.0), .Some(14.0), .None, .Some(std.f64.NAN)])
+    s.blocker.confirm_on_press(true, 0.78)
+    assert s.blocker.reference.is_none()
+    s.blocker.confirm_on_press(false, 0.78)
+    s.blocker.confirm_on_press(true, 0.78)
+    s.start_blocker()
+    s.sample(-1512.0, .Some(MechDiagnostics { secondary_ticks_per_sec: std.f64.NAN }), battery)
+    assert s.shoot(0.72, false, 0, model) && s.feed_ready && s.blocker_open
+    assert s.target_ticks_per_sec().0 == 1512.0
+    s.commit(mut bus, false)
+    assert bus.output[MECH_BLOCKER] == 0.65
+    assert abs64(bus.output[MECH_FLYWHEEL] - model.kv * 3240.0 / 10.0) < 1e-12
+    s.sample(1200.0, .None, battery)
+    assert !s.shoot(0.72, false, 20_000_000, model) && s.feed_ready
+    assert s.frequency_hz() == 50.0
+    s.permit(false)
+    bus.begin(20_000_000)
+    s.commit(mut bus, false)
+    assert !s.blocker_open && bus.output[MECH_BLOCKER] == 0.65
+    bus.begin(150_000_000)
+    s.commit(mut bus, false)
+    assert bus.output[MECH_BLOCKER] == 0.78
+    s.permit(true)
+    s.sample(std.f64.NAN, .None, battery)
+    assert !s.shoot(0.72, false, 170_000_000, model)
+    assert !s.feed_ready && s.power == 0.0
+    s.sample(1250.0, .None, battery)
+    assert !s.shoot(0.72, false, 190_000_000, model) && !s.feed_ready
+    assert s.frequency_hz() == 0.0
+    s.stop(mut bus)
+}
+
+test "mechanism bulk feedback, interrupted frames and cache restoration" {
+    let hub = MechHub.resolve("usb:1", ["usb:1", "usb:1"], ["usb:1"], .Auto)
+    let hubs: [MechHub; 3] = [hub, MechHub { diagnostics: true, mode: .Off }, MechHub {}]
+    assert mech_cache(mut hubs, .Manual)
+    let frame = MechFrame {}
+    assert frame.begin(mut hubs, MechRead { feedback: true, diagnostics: true })
+    assert hubs[0].reads == 1 && hubs[1].reads == 1 && hubs[2].reads == 0
+    assert frame.take() && !frame.take()
+    assert frame.begin(mut hubs, MechRead { feedback: true })
+    assert hubs[0].reads == 2 && hubs[1].reads == 1
+    hubs[1].read_failed = true
+    assert !frame.begin(mut hubs, MechRead { diagnostics: true })
+    assert !frame.take()
+    assert mech_cache(mut hubs, .Off)
+    hubs[0].mode_failed = true
+    assert !mech_restore(mut hubs)
+    assert hubs[0].original == .Some(.Auto)
+    assert hubs[1].mode == .Off && hubs[2].mode == .Auto
+    hubs[0].mode_failed = false
+    assert mech_restore(mut hubs) && hubs[0].mode == .Auto
+}
+
+test "mechanism manual spinup, live tuning, reverse and diagnostic model" {
+    let s = MechShooter {}
+    let model = MechModel {}
+    s.sample(1512.0, .None, MechVoltage { volts: 10.0, valid: true })
+    assert !s.shoot(0.5, true, 0, model) && s.power == 0.6
+    assert !s.shoot(0.5, true, 2_999_999_999, model) && !s.feed_ready
+    assert !s.shoot(0.5, true, 3_000_000_000, model) && s.feed_ready
+    assert !s.shoot(0.6, true, 3_020_000_000, model) && !s.feed_ready
+    s.set_manual(true)
+    assert s.blocker_open
+    s.set_mode(false)
+    assert !s.blocker_open && s.power == 0.0
+    assert s.diagnostic(3240.013, 3_040_000_000, model) && s.target_rpm == 3240.013
+    assert !s.shoot(0.72, false, 3_060_000_000, MechModel { ka: 0.0 })
+    assert !s.blocker_open && s.power == 0.0
+    assert s.shoot(0.72, false, 3_080_000_000, model)
+    s.reverse(-1.0)
+    assert s.power == -1.0 && !s.feed_ready
+    s.cancel_blocker()
+    assert s.blocker.reference.is_none()
+}
+
+test "mechanism LQR iterative reference, saturation and trim" {
+    let model = MechModel { kv: 0.002436, ka: 0.000609, rpm_tolerance: 150.0 }
+    let a = (-model.kv / model.ka * 0.02).exp()
+    let b = (1.0 - a) / model.kv
+    let q = 1.0 / (model.rpm_tolerance * model.rpm_tolerance)
+    let r = 1.0 / (model.voltage_tolerance * model.voltage_tolerance)
+    let p = q
+    for _ in 0..1000 {
+        let abp = a * b * p
+        p = q + a * a * p - abp * abp / (r + b * b * p)
+    }
+    let .Some(output) = model.calculate(2800.0, 3000.0, 0.02) else {
+        assert false
+        return
+    }
+    assert abs64(output.gain - b * p * a / (r + b * b * p)) < 1e-12
+    assert output.volts > model.kv * 3000.0
+    let trim = MechTrim {}
+    assert trim.apply(14.0, 100.0, 0.02, 12.0, 0.008) == 14.0 && trim.volts == 0.0
+    assert trim.apply(11.99, 100.0, 0.10, 12.0, 0.008) == 12.0
+    assert trim.apply(10.0, 100.0, 0.02, 12.0, 0.0) == 10.0 && trim.volts == 0.0
+}
+
+test "mechanism flower edges, waypoint delay and failed write retry" {
+    let pair = MechFlowers {}
+    let bus = MechBus {}
+    pair.start(true)
+    pair.commit(mut bus, true)
+    assert !pair.deployed && bus.output[MECH_FLOWER] == 0.80
+    pair.commit(mut bus, false)
+    bus.offline[MECH_FLOWER] = true
+    pair.commit(mut bus, true)
+    assert pair.deployed && pair.left.issued == .Some(0.80)
+    assert bus.attempts[MECH_FLOWER + 1] == 1
+    bus.offline[MECH_FLOWER] = false
+    bus.begin(20_000_000)
+    pair.commit(mut bus, true)
+    assert bus.output[MECH_FLOWER] == 0.55
+    bus.begin(169_999_999)
+    pair.commit(mut bus, true)
+    assert bus.output[MECH_FLOWER] == 0.55
+    bus.begin(170_000_000)
+    pair.commit(mut bus, true)
+    assert bus.output[MECH_FLOWER] == 0.5125 && bus.output[MECH_FLOWER + 1] == 0.4875
+    pair.cancel()
+    assert pair.right.issued.is_none()
+}
+
+test "mechanism turret stall, limits, signs and recenter" {
+    let c = MechCalibration { ticks_per_turn: 360.0, encoder_sign: 1, min_degrees: -90.0, max_degrees: 90.0 }
+    let t = MechTurret {}
+    assert t.jog(100, 1, c) == 0.0
+    t.center(100)
+    assert t.jog(190, 1, c) == 0.0 && t.jog(190, -1, c) < 0.0
+    assert t.track(100, .Some(40.0), c, 0) == 0.25
+    assert t.track(100, .Some(40.0), c, 400) == 0.0 && t.faulted
+    assert t.track(100, .Some(-40.0), c, 420) == 0.0
+    t.center(100)
+    assert t.track(100, .Some(120.0), c, 440) == 0.0 && !t.ready
+    assert t.track(100, .Some(1.0), c, 460) == 0.0 && t.ready
+    let hw = MechTurretHardware {}
+    let bus = MechBus {}
+    hw.write(mut bus, 0.35, 1, -1)
+    assert bus.output[MECH_TURRET] == 0.25 && bus.output[MECH_TURRET + 1] == -0.25
+    hw.write(mut bus, 0.25, 1, 0)
+    assert bus.output[MECH_TURRET] == 0.0 && bus.output[MECH_TURRET + 1] == 0.0
+}
+
+test "mechanism fourth beam chatter and unplugged primary input" {
+    let p = MechPollen {}
+    let levels: [Option<bool>; 4] = [.Some(false); 4]
+    levels[3] = .Some(true)
+    p.sample(levels, 0)
+    p.sample(levels, 120)
+    assert p.occupied() == 3 && !p.full()
+    levels[3] = .Some(false)
+    p.sample(levels, 121)
+    p.sample(levels, 240)
+    assert !p.full()
+    p.sample(levels, 241)
+    assert p.full()
+    levels[0] = .None
+    p.sample(levels, 242)
+    assert !p.installed && !p.sampled() && !p.full()
+}
+
+test "mechanism voltage poll uses fixed delay and stable frame snapshot" {
+    let monitor = MechVoltageMonitor {}
+    let s = MechShooter {}
+    monitor.start()
+    assert monitor.begin(0) && !monitor.begin(10)
+    monitor.complete([.None, .Some(12.6), .Some(11.9)], 15)
+    s.sample(0.0, .None, monitor.sample)
+    assert !monitor.begin(264) && monitor.begin(265)
+    monitor.complete([.Some(-1.0), .Some(std.f64.NAN), .None], 270)
+    assert !monitor.sample.valid && monitor.sample.volts == 12.0
+    assert s.battery.volts == 11.9
+    assert monitor.begin(520)
+    monitor.close()
+    monitor.start()
+    monitor.complete([.Some(14.0)], 526)
+    assert !monitor.begin(1000) && !monitor.sample.valid
+}
