@@ -47,3 +47,20 @@ test "dog camera restarts settle time and bounds JPEG cadence" {
     assert dog_jpeg(mut last,100000000,0.25,80).is_none()
     assert dog_jpeg(mut last,250000000,0.25,120) == .Some(100)
 }
+
+priv fn dog_test_remote(stamp: f64, receipt: f64, x: f64, vy: f64) -> Option<DogXY> {
+    let target = DogRemote { time: stamp, received_at: receipt, has: true, id: 1, color: 'Y',
+        point: DogXY { x, y: 3.0 }, velocity: DogXY { x: 1.0, y: vy } }
+    dog_laptop_target(DogLink { latest: .Some(move target) }, 1.125, 0.25)
+}
+
+test "dog freshness requires two recent timestamps and finite predictions for a laptop target" {
+    assert dog_test_remote(1.0,1.125,2.0,-1.0) is .Some(pt) && pt.x == 2.125 && pt.y == 2.875
+    let bad: [f64; 5] = [0.875, 1.126, std.f64.NAN, std.f64.INFINITY, std.f64.NEG_INFINITY]
+    for t in bad {
+        assert dog_test_remote(t,1.125,2.0,-1.0).is_none()
+        assert dog_test_remote(1.0,t,2.0,-1.0).is_none()
+    }
+    assert dog_test_remote(1.0,1.125,std.f64.NAN,-1.0).is_none()
+    assert dog_test_remote(1.0,1.125,2.0,std.f64.INFINITY).is_none()
+}

@@ -171,6 +171,12 @@ data class AutoDogTarget(
         return Pair(x + vx * dt, y + vy * dt)
     }
 
+    /** Check both the synchronized capture time and the local UDP receipt before driving. */
+    internal fun chasePoint(now: Double, maxAgeS: Double): Pair<Double, Double>? {
+        if (!hasTarget || !freshDogSample(now, tRc, maxAgeS) || !freshDogSample(now, receivedAt, maxAgeS)) return null
+        return predictedTo(now).takeIf { (x, y) -> x.isFinite() && y.isFinite() }
+    }
+
     fun age(now: Double): Double = now - tRc
 }
 

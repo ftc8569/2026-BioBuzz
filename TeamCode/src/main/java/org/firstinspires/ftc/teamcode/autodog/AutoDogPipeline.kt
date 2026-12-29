@@ -103,13 +103,13 @@ class AutoDogPipeline(
     /** True when the last [update] processed a new camera frame. */
     var tookFrame = false
         private set
-    /** False when the camera has stalled: the newest processed frame is too old to act on. */
+    /** The newest frame with a known capture pose is still recent enough to act on. */
     var visionFresh = false
         private set
     var aim: Aim? = null
         private set
     private var lastSeq = startAfterSeq
-    private var lastTickAt = Double.NEGATIVE_INFINITY
+    private var lastCaptureAt = Double.NEGATIVE_INFINITY
 
     /** Drop the map, pose history and old frames while retaining the configuration selected at START. */
     internal fun restartTracking() = AutoDogPipeline(
@@ -119,27 +119,35 @@ class AutoDogPipeline(
 
     /** [now] is on the System.nanoTime clock in seconds, as the frames' capture times are. */
     fun update(now: Double, rx: Double, ry: Double, theta: Double): Aim? {
-        tracker.poses.add(now, rx, ry, theta)
-        val frame = frames()
-        tookFrame = frame != null && frame.seq != lastSeq
-        if (frame != null && tookFrame) process(frame, now)
-        // Camera stalled or unplugged: no aim rather than a chase after a stale map.
-        visionFresh = now - lastTickAt < maxTargetAgeS()
+        tookFrame = false
+        if (now.isFinite()) {
+            tracker.poses.add(now, rx, ry, theta)
+            val frame = frames()
+            if (frame != null && frame.seq != lastSeq) {
+                // Consume a bad sequence exactly once. Never feed an invalid time to pose lookup or prediction.
+                lastSeq = frame.seq
+                val age = now - frame.t
+                if (age.isFinite() && age >= 0.0) process(frame)
+                else lastCaptureAt = Double.NEGATIVE_INFINITY
+            }
+        }
+        visionFresh = freshDogSample(now, lastCaptureAt, maxTargetAgeS())
         val filter = allowed
         aim = if (visionFresh) selector.select(if (filter == null) balls else balls.filter(filter), rx, ry) else null
         return aim
     }
 
-    private fun process(frame: FrameBalls, now: Double) {
+    private fun process(frame: FrameBalls) {
+        tookFrame = true
         val before = lastFrame
         if (before != null && frame.t > before.t) fps = 0.9 * fps + 0.1 / (frame.t - before.t)
-        lastSeq = frame.seq
         lastFrame = frame
         val tick = tracker.tick(frame.t, frame.detections)
         lastTick = tick
         // A frame without a capture pose cannot refresh or clear a remembered ball.
         val seenFrom = tick.pose ?: return
-        lastTickAt = now
+        // Processing and queueing consume part of the allowed target age.
+        lastCaptureAt = frame.t
         val confirmed = tracker.tracks.mapNotNull {
             if (it.confirmed(cfg.confirmHits)) TrackState(it.id, it.x[0], it.x[1], it.x[2], it.x[3], it.color)
             else null
@@ -174,4 +182,9 @@ class AutoDogPipeline(
                 ChaseMode.of(tune.chaseMode), frames, startAfterSeq = startAfterSeq)
         }
     }
+}
+
+internal fun freshDogSample(now: Double, timestamp: Double, maxAgeS: Double): Boolean {
+    val age = now - timestamp
+    return maxAgeS.isFinite() && age >= 0.0 && age < maxAgeS
 }

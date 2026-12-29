@@ -59,16 +59,16 @@ class AutoDogLaptopChaseTeleOp : LinearOpMode() {
                 link.sendPose(rx, ry, theta, now)
 
                 val target = link.latestTarget
-                val prediction = target?.takeIf { it.hasTarget }?.predictedTo(now)
-                val fresh = target != null && target.age(now) < tune.maxTargetAgeS
-                driver.step(gamepad1, rx, ry, theta, if (fresh) prediction else null)
+                val prediction = target?.chasePoint(now, tune.maxTargetAgeS)
+                driver.step(gamepad1, rx, ry, theta, prediction)
 
                 out.addData("Mode", driver.mode)
                 out.addData("Laptop", if (link.pingsAnswered > 0) "synced (${link.pingsAnswered} pings)" else "waiting for ping")
                 out.addData("Pose (tracker m)", "%.2f, %.2f, %.0f deg".format(rx, ry, Math.toDegrees(theta)))
                 val targetText = when {
                     target == null -> "none received"
-                    prediction == null -> "laptop sees no ball"
+                    !target.hasTarget -> "laptop sees no ball"
+                    prediction == null -> "stale or invalid target"
                     else -> {
                         val (gx, gy) = prediction
                         "#%d %c at %.2f, %.2f (age %.0f ms)".format(

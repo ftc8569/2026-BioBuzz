@@ -99,9 +99,10 @@ pub fn dog_receive(mut link: DogLink, packet: [u8], received: f64, sent: f64) ->
 
 pub fn dog_laptop_target(link: DogLink, now: f64, max_age: f64) -> Option<DogXY> {
     let .Some(t) = link.latest else { return .None }
-    if !t.has || !(now-t.time < max_age) { return .None }
-    let dt = (now-t.time).clamp(0.0,0.5)
-    .Some(DogXY { x: t.point.x+t.velocity.x*dt, y: t.point.y+t.velocity.y*dt })
+    if !t.has || !dog_fresh(now, t.time, max_age) || !dog_fresh(now, t.received_at, max_age) { return .None }
+    let dt = (now - t.time).min(0.5)
+    let point = DogXY { x: t.point.x + t.velocity.x * dt, y: t.point.y + t.velocity.y * dt }
+    if finite(point.x) && finite(point.y) { .Some(point) } else { .None }
 }
 
 // TCP stream uses big-endian lengths. UDP tracker messages above use little endian.
