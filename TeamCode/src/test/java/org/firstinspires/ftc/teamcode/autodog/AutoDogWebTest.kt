@@ -115,6 +115,31 @@ class AutoDogWebTest {
     }
 
     @Test
+    fun `the camera settings can be set, all or none, and nothing else of the tuning`() {
+        val t = AutoDogTuning
+        val saved = t.cameraLock()
+        try {
+            served { port ->
+                val a = call(port, "/camera", "camLock=true&camExposureMs=12.5&camGain=20&camWhiteBalanceK=5000")
+                assertEquals(a.text, 200, a.code)
+                assertEquals("{\"camLock\":true,\"camExposureMs\":12.5,\"camGain\":20,\"camWhiteBalanceK\":5000}", a.text)
+                assertEquals(CameraLockSettings(true, t.camSettleS, 12.5, 20, 5000), t.cameraLock())
+                for (bad in listOf("camGain=5&camExposureMs=NaN", "camGain=5&camExposureMs=-1", "camGain=1.5",
+                    "camGain=5&camLock=yes", "camGain=5&maxForward=1.0", "")) {
+                    assertEquals(bad, 400, call(port, "/camera", bad).code)
+                }
+                assertEquals(a.text, call(port, "/camera.json").text)
+                assertEquals("not among the thresholds", 400, call(port, "/set", "camGain=5").code)
+            }
+        } finally {
+            t.camLock = saved.enabled
+            t.camExposureMs = saved.exposureMs
+            t.camGain = saved.gain
+            t.camWhiteBalanceK = saved.whiteBalanceK
+        }
+    }
+
+    @Test
     fun `the thresholds by name are exactly the detector's`() {
         val names = VisionParams.names()
         for (n in listOf("yellowHMin", "yellowHMax", "yellowSMin", "yellowVMin", "yellowSatHMin", "yellowSatSMin",

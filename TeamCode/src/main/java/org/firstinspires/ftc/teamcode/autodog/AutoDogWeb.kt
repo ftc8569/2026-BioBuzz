@@ -22,6 +22,8 @@ import java.util.concurrent.Executors
  *   GET  /params.json  every AutoDogVision threshold
  *   POST /set          name=value&name=value (form body or query): sets AutoDogVision thresholds.
  *                      An unknown name or a value that does not parse gives 400 and changes nothing.
+ *   GET  /camera.json  the camera settings of AutoDogTuning: camLock, camExposureMs, camGain, camWhiteBalanceK
+ *   POST /camera       name=value&...: sets those, with the same rules. The OpMode loop applies them.
  *
  * No FTC and no Android classes, so it runs in a unit test on a laptop. Requests are served
  * on a few daemon threads and never touch the OpMode loop: the providers only read values
@@ -130,16 +132,18 @@ class AutoDogWeb(
         }
         method == "GET" && path == "/state.json" -> text("200 OK", state())
         method == "GET" && path == "/params.json" -> text("200 OK", params())
-        (method == "POST" || method == "GET") && path == "/set" -> {
+        method == "GET" && path == "/camera.json" -> text("200 OK", CameraParams.json())
+        (method == "POST" || method == "GET") && (path == "/set" || path == "/camera") -> {
+            val camera = path == "/camera"
             val values = LinkedHashMap<String, String>()
             for (pair in (query + "&" + body).split('&')) {
                 if (pair.isBlank()) continue
                 val name = URLDecoder.decode(pair.substringBefore('='), "UTF-8").trim()
                 values[name] = URLDecoder.decode(pair.substringAfter('=', ""), "UTF-8").trim()
             }
-            val error = if (values.isEmpty()) "nothing to set" else set(values)
+            val error = if (values.isEmpty()) "nothing to set" else if (camera) CameraParams.set(values) else set(values)
             if (error != null) text("400 Bad Request", "{\"error\":\"${VisionParams.escape(error)}\"}")
-            else text("200 OK", params())
+            else text("200 OK", if (camera) CameraParams.json() else params())
         }
         else -> text("404 Not Found", "{\"error\":\"no such page\"}")
     }
@@ -224,6 +228,40 @@ object VisionParams {
     }
 }
 
+/** The ball camera's settings in [AutoDogTuning] that the web page may change, and no others. */
+object CameraParams {
+    fun json(): String {
+        val t = AutoDogTuning
+        return "{\"camLock\":${t.camLock},\"camExposureMs\":${t.camExposureMs},\"camGain\":${t.camGain}," +
+            "\"camWhiteBalanceK\":${t.camWhiteBalanceK}}"
+    }
+
+    /** Sets every named value, or none of them. Returns what is wrong, or null. */
+    @Synchronized
+    fun set(values: Map<String, String>): String? {
+        val t = AutoDogTuning
+        var lock = t.camLock
+        var exposure = t.camExposureMs
+        var gain = t.camGain
+        var kelvin = t.camWhiteBalanceK
+        for ((name, text) in values) {
+            val bad = "$name: '$text' is not allowed"
+            when (name) {
+                "camLock" -> lock = when (text) { "true" -> true; "false" -> false; else -> return bad }
+                "camExposureMs" -> exposure = text.toDoubleOrNull()?.takeIf { it in 0.0..1000.0 } ?: return bad
+                "camGain" -> gain = text.toIntOrNull()?.takeIf { it in 0..100_000 } ?: return bad
+                "camWhiteBalanceK" -> kelvin = text.toIntOrNull()?.takeIf { it in 0..20_000 } ?: return bad
+                else -> return "no camera setting named $name"
+            }
+        }
+        t.camLock = lock
+        t.camExposureMs = exposure
+        t.camGain = gain
+        t.camWhiteBalanceK = kelvin
+        return null
+    }
+}
+
 /** The JSON of /state.json. */
 object WebJson {
     /** The detections of the frame that /frame.jpg serves, so that the page circles the right picture. */
@@ -241,11 +279,13 @@ object WebJson {
         flowers: List<DoubleArray>,
         camera: String,
         phase: String,
+        cameraLimits: String = "null",
     ): String {
         val zones = flowers.joinToString(",", "[", "]") { z -> z.joinToString(",", "[", "]") { StreamJson.num(it) } }
         return "{\"meta\":$meta,\"tick\":${tick ?: "null"},\"frame\":{\"n\":$frameSeq,\"dets\":$frameDets}," +
             "\"field\":${StreamJson.num(fieldSize)},\"flowers\":$zones," +
             "\"camera\":\"${VisionParams.escape(camera)}\",\"phase\":\"${VisionParams.escape(phase)}\"," +
+            "\"cameraSettings\":${CameraParams.json()},\"cameraLimits\":$cameraLimits," +
             "\"params\":${VisionParams.json()}}"
     }
 }

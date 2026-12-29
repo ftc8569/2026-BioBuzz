@@ -6,7 +6,7 @@ import org.firstinspires.ftc.robotcore.external.hardware.camera.controls.WhiteBa
 import java.util.concurrent.TimeUnit
 
 /** What to hold the ball camera at. A value of zero or less keeps what the camera chose for itself. */
-class CameraLockSettings(
+data class CameraLockSettings(
     /** False leaves the camera on automatic. */
     val enabled: Boolean = true,
     /** Seconds of streaming before the camera's own choice is frozen. */
@@ -29,6 +29,11 @@ class CameraLockSettings(
  * Point the robot at the FIELD while it is in init: what it sees then decides the picture for
  * the whole run. A control that the camera does not have is left alone and named in [status].
  *
+ * While the stream settles, and when the lock is off, the camera is put on automatic first: it
+ * keeps a manual exposure from an earlier run until it loses power. The settings may change while
+ * it runs (the diagnostics page does that): they are applied at the next [update]. A value of zero
+ * then means what the camera had chosen before anything was held.
+ *
  * Call [update] every loop. The controls come from suppliers so that it is tested off the robot.
  */
 class CameraLock(
@@ -42,28 +47,88 @@ class CameraLock(
         private set
     var locked = false
         private set
+    /** What the camera accepts, as JSON, once it streams; null for a control it does not have. */
+    var limits = "null"
+        private set
     private var streamingSince = Double.NaN
+    private var applied: CameraLockSettings? = null
+    // What the camera had chosen for itself, read when the first lock is made.
+    private var chosenUs: Long? = null
+    private var chosenGain: Int? = null
+    private var chosenK: Int? = null
 
     fun update(now: Double) {
         val s = settings()
-        if (locked) return
-        if (!s.enabled) {
-            status = "off: the camera adjusts itself"
-            return
-        }
         if (!streaming()) {
             streamingSince = Double.NaN
+            applied = null
+            locked = false
             status = "waiting for the camera"
             return
         }
-        if (streamingSince.isNaN()) streamingSince = now
+        if (streamingSince.isNaN()) {
+            streamingSince = now
+            limits = readLimits()
+            release()
+        }
+        val before = applied
+        if (s == before) return
+        if (!s.enabled) {
+            if (locked) release()
+            locked = false
+            applied = s
+            status = "off: the camera adjusts itself"
+            return
+        }
+        if (before != null && !before.enabled) { // switched on again: let it settle from here
+            streamingSince = now
+            applied = null
+        }
         val left = s.settleS - (now - streamingSince)
-        if (left > 0) {
+        if (!locked && left > 0) {
             status = "letting the camera settle, %.1f s".format(left)
             return
         }
         status = listOf(lockExposure(s), lockGain(s), lockWhiteBalance(s)).joinToString(", ")
+        applied = s
         locked = true
+    }
+
+    /** Back to automatic, as far as the camera can. */
+    private fun release() {
+        quietly {
+            val c = exposure()
+            if (c != null && c.isExposureSupported) {
+                listOf(ExposureControl.Mode.AperturePriority, ExposureControl.Mode.ContinuousAuto, ExposureControl.Mode.Auto)
+                    .firstOrNull { c.isModeSupported(it) }?.let { c.setMode(it) }
+            }
+        }
+        quietly { chosenGain?.let { gain()?.setGain(it) } }
+        quietly { whiteBalance()?.setMode(WhiteBalanceControl.Mode.AUTO) }
+        chosenUs = null
+        chosenGain = null
+        chosenK = null
+    }
+
+    private fun readLimits(): String {
+        var e = "null"
+        var g = "null"
+        var w = "null"
+        quietly {
+            exposure()?.let {
+                e = "[${it.getMinExposure(TimeUnit.MICROSECONDS) / 1000.0},${it.getMaxExposure(TimeUnit.MICROSECONDS) / 1000.0}]"
+            }
+        }
+        quietly { gain()?.let { g = "[${it.minGain},${it.maxGain}]" } }
+        quietly { whiteBalance()?.let { w = "[${it.minWhiteBalanceTemperature},${it.maxWhiteBalanceTemperature}]" } }
+        return "{\"camExposureMs\":$e,\"camGain\":$g,\"camWhiteBalanceK\":$w}"
+    }
+
+    private inline fun quietly(action: () -> Unit) {
+        try {
+            action()
+        } catch (e: RuntimeException) { // a camera that refuses a control is still a camera
+        }
     }
 
     private fun lockExposure(s: CameraLockSettings): String = try {
@@ -72,8 +137,14 @@ class CameraLock(
             "exposure not lockable"
         } else {
             // Read before the mode changes: in manual mode the camera reports what it was last set to.
-            val chosenUs = c.getExposure(TimeUnit.MICROSECONDS)
-            val us = if (s.exposureMs > 0) (s.exposureMs * 1000).toLong() else chosenUs
+            val chosen = chosenUs ?: c.getExposure(TimeUnit.MICROSECONDS).also { chosenUs = it }
+            val least = c.getMinExposure(TimeUnit.MICROSECONDS)
+            val most = c.getMaxExposure(TimeUnit.MICROSECONDS)
+            val us = when {
+                s.exposureMs <= 0 -> chosen
+                least in 1 until most -> (s.exposureMs * 1000).toLong().coerceIn(least, most)
+                else -> (s.exposureMs * 1000).toLong()
+            }
             if (us <= 0 || us == ExposureControl.unknownExposure) {
                 "exposure unknown, left on automatic"
             } else if (c.setMode(ExposureControl.Mode.Manual) && c.setExposure(us, TimeUnit.MICROSECONDS)) {
@@ -91,7 +162,7 @@ class CameraLock(
         if (c == null) {
             "gain not lockable"
         } else {
-            val g = (if (s.gain > 0) s.gain else c.gain).coerceIn(c.minGain, maxOf(c.minGain, c.maxGain))
+            val g = (chosenGain ?: c.gain.also { chosenGain = it }).let { if (s.gain > 0) s.gain else it }.coerceIn(c.minGain, maxOf(c.minGain, c.maxGain))
             if (c.setGain(g)) "gain $g" else "gain refused"
         }
     } catch (e: RuntimeException) {
@@ -103,7 +174,7 @@ class CameraLock(
         if (c == null) {
             "white balance not lockable"
         } else {
-            val chosen = c.whiteBalanceTemperature
+            val chosen = chosenK ?: c.whiteBalanceTemperature.also { chosenK = it }
             val k = if (s.whiteBalanceK > 0) s.whiteBalanceK else chosen
             if (k <= 0) {
                 "white balance unknown, left on automatic"

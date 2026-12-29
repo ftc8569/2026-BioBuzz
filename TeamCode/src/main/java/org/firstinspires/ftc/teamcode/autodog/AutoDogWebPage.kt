@@ -24,19 +24,21 @@ object AutoDogWebPage {
   table { border-collapse: collapse; width: 100%; }
   td, th { padding: 2px 8px 2px 0; text-align: left; }
   td.n { text-align: right; font-variant-numeric: tabular-nums; }
-  #params { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 6px 12px; }
-  #params label { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
-  #params input[type=number], #params input[type=text] { width: 72px; background: #0e1116; color: #e6e9ee; border: 1px solid #3a4250; border-radius: 4px; padding: 3px 5px; font: inherit; }
+  #params, #camset { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 6px 12px; }
+  #params label, #camset label { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+  #camset input[type=number], #params input[type=number], #params input[type=text] { width: 72px; background: #0e1116; color: #e6e9ee; border: 1px solid #3a4250; border-radius: 4px; padding: 3px 5px; font: inherit; }
   #params .group { grid-column: 1 / -1; color: #9aa4b2; margin-top: 4px; font-weight: 600; }
-  #params label.changed input { border-color: #f2cc60; }
-  #msg { min-height: 1.4em; }
+  #camset label.changed input, #params label.changed input { border-color: #f2cc60; }
+  #msg, #cmsg { min-height: 1.4em; }
   button { font: inherit; background: #2f3743; color: #e6e9ee; border: 1px solid #3a4250; border-radius: 4px; padding: 3px 10px; }
 </style></head><body>
 <header><b>Auto Dog Diagnostics</b><div id="status">connecting...</div>
   <label><input type="checkbox" id="pause"> pause</label></header>
 <main>
   <section><h2>Camera, as the detector sees it</h2><canvas id="cam" width="1280" height="720"></canvas>
-    <div id="seen"></div></section>
+    <div id="seen"></div>
+    <h2 style="margin-top:10px">Camera settings (apply at once while camLock is on; 0: the camera's own choice)</h2>
+    <div id="cmsg"></div><div id="camset"></div><div id="camlim"></div></section>
   <section><h2>Field map (meters, origin at a field corner)</h2><canvas id="map" width="600" height="600"></canvas>
     <div id="aim"></div></section>
   <section><h2>Detections that the tracker rejected, this frame</h2>
@@ -150,12 +152,38 @@ function send(name, value, lab) {
   x.onerror = function () { el('msg').className = 'bad'; el('msg').textContent = 'no answer from the robot'; };
   x.send(encodeURIComponent(name) + '=' + encodeURIComponent(value));
 }
+var camBuilt = false;
+function showCamera(c, lim) {
+  Object.keys(c).forEach(function (name) {
+    var inp = el('c_' + name);
+    if (!camBuilt) {
+      var lab = document.createElement('label'); inp = document.createElement('input'); inp.id = 'c_' + name;
+      inp.type = typeof c[name] === 'boolean' ? 'checkbox' : 'number';
+      if (name === 'camExposureMs') inp.step = '0.1';
+      lab.appendChild(document.createTextNode(name)); lab.appendChild(inp); el('camset').appendChild(lab);
+      inp.onchange = function () { sendCamera(name, inp.type === 'checkbox' ? String(inp.checked) : inp.value, lab); };
+    }
+    if (inp !== document.activeElement) { if (inp.type === 'checkbox') inp.checked = c[name]; else inp.value = c[name]; }
+  });
+  camBuilt = true;
+  el('camlim').textContent = lim ? 'This camera takes: ' + Object.keys(lim).map(function (n) {
+    return n + ' ' + (lim[n] ? lim[n][0] + ' to ' + lim[n][1] : 'not at all'); }).join(', ') : '';
+}
+function sendCamera(name, value, lab) {
+  var x = new XMLHttpRequest(); x.open('POST', '/camera');
+  x.setRequestHeader('Content-Type', 'application/x-www-form-urlencoded');
+  x.onload = function () { var r = {}; try { r = JSON.parse(x.responseText); } catch (e) {}
+    var ok = x.status === 200; el('cmsg').className = ok ? 'ok' : 'bad';
+    el('cmsg').textContent = ok ? name + ' = ' + value : r.error || ('refused: ' + x.status); if (ok) lab.className = 'changed'; };
+  x.onerror = function () { el('cmsg').className = 'bad'; el('cmsg').textContent = 'no answer from the robot'; };
+  x.send(encodeURIComponent(name) + '=' + encodeURIComponent(value));
+}
 function poll() {
   if (el('pause').checked) { setTimeout(poll, 300); return; }
   get('/state.json', function (x) {
     if (x) { try { state = JSON.parse(x.responseText); lastOk = Date.now(); } catch (e) {} }
     if (state) { if (Date.now() - lastOk > 3000) el('status').innerHTML = '<span class="bad">no answer from the robot</span>';
-      else drawText(); drawMap(); showParams(state.params);
+      else drawText(); drawMap(); showParams(state.params); showCamera(state.cameraSettings, state.cameraLimits);
       if (state.frame.n !== imgN) { imgN = state.frame.n; img.onload = drawCam; img.src = '/frame.jpg?n=' + imgN; } else drawCam(); }
     else el('status').innerHTML = '<span class="bad">no answer from the robot</span>';
     setTimeout(poll, 250);

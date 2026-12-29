@@ -73,6 +73,51 @@ class CameraLockTest {
     }
 
     @Test
+    fun `settings changed while it runs are applied at once, and zero goes back to the camera's choice`() {
+        `when`(exposure.getMinExposure(TimeUnit.MICROSECONDS)).thenReturn(100L)
+        `when`(exposure.getMaxExposure(TimeUnit.MICROSECONDS)).thenReturn(50_000L)
+        var s = CameraLockSettings(settleS = 0.0)
+        val lock = CameraLock({ s }, { true }, { exposure }, { gain }, { white })
+        lock.update(0.0)
+        assertEquals("exposure 8.0 ms, gain 37, white balance 4600 K", lock.status)
+        s = s.copy(exposureMs = 30.0, gain = 60)
+        lock.update(0.1)
+        assertEquals("exposure 30.0 ms, gain 60, white balance 4600 K", lock.status)
+        verify(exposure).setExposure(30_000L, TimeUnit.MICROSECONDS)
+        lock.update(0.2)
+        verify(gain, org.mockito.Mockito.times(1)).setGain(60) // applied once, not every loop
+        s = s.copy(exposureMs = 400.0)
+        lock.update(0.3)
+        assertEquals("no more than the camera takes", "exposure 50.0 ms, gain 60, white balance 4600 K", lock.status)
+        // The camera now reports what it was set to; its own first choice is what zero means.
+        `when`(exposure.getExposure(TimeUnit.MICROSECONDS)).thenReturn(50_000L)
+        `when`(gain.gain).thenReturn(60)
+        s = s.copy(exposureMs = 0.0, gain = 0)
+        lock.update(0.4)
+        assertEquals("exposure 8.0 ms, gain 37, white balance 4600 K", lock.status)
+        assertTrue(lock.limits, lock.limits.contains("\"camExposureMs\":[0.1,50.0],\"camGain\":[0,100]"))
+    }
+
+    @Test
+    fun `a manual exposure left from an earlier run is released, and the lock can go off and on`() {
+        `when`(exposure.isModeSupported(ExposureControl.Mode.AperturePriority)).thenReturn(true)
+        var s = CameraLockSettings(enabled = false)
+        val lock = CameraLock({ s }, { true }, { exposure }, { gain }, { white })
+        lock.update(0.0)
+        verify(exposure).setMode(ExposureControl.Mode.AperturePriority)
+        verify(white).setMode(WhiteBalanceControl.Mode.AUTO)
+        s = CameraLockSettings()
+        lock.update(9.0)
+        assertFalse("it settles again first", lock.locked)
+        lock.update(10.6)
+        assertTrue(lock.locked)
+        s = CameraLockSettings(enabled = false)
+        lock.update(11.0)
+        assertFalse(lock.locked)
+        verify(exposure, org.mockito.Mockito.times(2)).setMode(ExposureControl.Mode.AperturePriority)
+    }
+
+    @Test
     fun `switched off, nothing is touched`() {
         val lock = CameraLock({ CameraLockSettings(enabled = false) }, { true }, { exposure }, { gain }, { white })
         lock.update(0.0)

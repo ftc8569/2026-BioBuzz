@@ -108,8 +108,12 @@ with nothing loaded from the internet. It shows:
 - how many detections the tracker rejected in the newest frame and why (`projection`,
   `field`, `ramp`, `robot`, `raised`);
 - frame rate, detection time and latency;
+- the camera's exposure, gain and white balance (`camLock`, `camExposureMs`, `camGain`,
+  `camWhiteBalanceK`), applied at once, with the range that the camera takes. They only count while
+  `camLock` is on; 0 is the camera's own choice. They last until the robot code restarts, so
+  put good values into `AutoDogTuning`;
 - an input for every threshold of `AutoDogVision`. A change applies at once and lasts
-  until the OpMode stops. Only these detector thresholds can be set from the web: nothing
+  until the OpMode stops. Only the camera settings and these detector thresholds can be set from the web: nothing
   there drives the robot. To keep a value, put it into the defaults of `AutoDogVision`.
 
 | Request | Answer |
@@ -118,6 +122,7 @@ with nothing loaded from the internet. It shows:
 | `GET /frame.jpg` | the newest camera frame; header `X-Frame-N` is its number |
 | `GET /state.json` | the newest tick (as in the test stream), the meta, the FLOWER zones, the detections of that frame, the thresholds |
 | `GET /params.json` | every `AutoDogVision` threshold |
+| `GET /camera.json`, `POST /camera` | the camera settings; set like `/set`. The status in `/state.json` (`camera`) says what was applied, `cameraLimits` the ranges. |
 | `POST /set` | `name=value&name=value` as a form body or a query. An unknown name or a value that does not parse gives 400 and changes nothing. |
 
 From the laptop (BioBuzzAutoDog, `python/`), a tuning session under the real lights:

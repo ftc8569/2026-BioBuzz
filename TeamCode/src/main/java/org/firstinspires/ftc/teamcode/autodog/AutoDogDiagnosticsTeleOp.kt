@@ -87,7 +87,7 @@ class AutoDogDiagnosticsTeleOp : LinearOpMode() {
                 board.state = WebJson.state(
                     StreamJson.meta(intrinsics, mount, tune.camUpsideDown, AutoDogVision, tune), tickJson,
                     board.frame?.seq ?: 0L, board.frameDets, cfg.fieldWidth, targeting.keepOut, cameraText,
-                    if (opModeIsActive()) "running" else "init")
+                    if (opModeIsActive()) "running" else "init", cameraLock.limits)
 
                 out.addLine("Auto Dog Diagnostics: the motors are never driven")
                 out.addData("Web page", when {
