@@ -149,7 +149,9 @@ section has run on a robot.
 | `autodog/AutoDogCamera`, `AutoDogPipeline` | The ball camera, and everything from a frame to the point to drive at. The two auto dog TeleOps run on the same two classes. |
 | `autodog/PedroDogEyes` | Feeds the pipeline the follower's pose and lets only balls inside the chase area be the aim. |
 | `autodog/ChasePlan.kt` | The limits and the decisions (`ChaseLimits`, `ChaseArea`, `ChaseSession`, `ChaseBudget`, `PickupCounter`, `PedroFrame`). No robot classes; tested on a laptop. |
-| `autos/AutoDogTestAuto.kt` | "Auto Dog TEST: red preload, chase, park" and the blue one: the preload shot of the preload-park autos, a chase, then a new path to the close parking spot. A test routine, not a match routine. |
+| `autodog/FlowerRoute.kt` | Keeps the robot away from the FLOWERS: refuses balls that lie behind one, and bends the paths after a chase around them. |
+| `commands/DeadlineCommand` | Runs a step only while there is time, then cuts it short. |
+| `autos/AutoDogTestAuto.kt` | "Auto Dog TEST: red preload, chase, shoot, park" and the blue one: the preload shot of the preload-park autos, a chase, the drive back to the starting pose and a second shot, then a new path to the close parking spot. A test routine, not a match routine. |
 
 **How the drivetrain changes hands.** The chase does not follow a Pedro path: its aim moves
 with every camera frame, and a path rebuilt every frame would make the follower start over
@@ -167,20 +169,21 @@ val camera = AutoDogCamera(hardwareMap)
 
 // START
 val limits = AutoDogTuning.autoLimits(blue)                  // own half of the FIELD
+val route = FlowerRoute(AutoDogTuning.autoFlowerClearanceM, limits.robotArea)
 val eyes = PedroDogEyes({ follower.pose() },
-    AutoDogPipeline.fromTuning({ camera.processor.latest }), limits.area)
+    AutoDogPipeline.fromTuning({ camera.processor.latest }), limits.area, route)
 val chase = ChaseBallsCommand(follower, intake, eyes, limits, nanoTime)
 startRoutine(SequentialGroup(
     FollowPathCommand(follower, pathToTheBalls, { !follower.isBusy }),
     chase,
-    DriveToPoseCommand(follower, launchPose)))
+    DriveToPoseCommand(follower, launchPose, pathTo = route::path)))
 
 // LOOP, as every auto here does
 follower.update()
 updateRoutine()
 ```
 
-Call `camera.lock.update(now)` in the loop so that the camera's exposure and white balance
+Call `camera.lock.update(now)` in the loop, and before START from `updateInit`, so that the camera's exposure and white balance
 are held. Calling `eyes.look(now)` in the loop before the chase starts fills the ball map
 early; it is safe to call more than once per loop.
 
@@ -197,11 +200,23 @@ which one ended the chase)
 | Balls this close to a wall are not chased | 0.15 m | `autoWallMarginM` |
 | It ends when the robot's center is this far outside the area of the balls | 0.15 m | `autoRobotSlackM` |
 | A ball this close to the robot's center counts as at the intake | 0.35 m | `autoPickupDistanceM` |
+| It also ends when the robot's center is this close to the center line (G402). Set it to at least half the robot's length, and below 0.31 m, where the autos start | 0.28 m | `autoCenterClearanceM` |
+| The robot's center stays this far from a FLOWER's center; 0 to not avoid them | 0.40 m | `autoFlowerClearanceM` |
+| Drive back and launch before parking | true | `autoSecondShot` |
+| Time kept for that, besides the parking reserve | 7 s | `autoScoreReserveS` |
 | Turn power while there is nothing to chase; 0 to stand still | 0.25 | `autoSearchTurn` |
 
 The speed caps, the gains and the intake power are the chase's own (`maxForward` and the rest
 of `AutoDogTuning`). The FLOWER zones and the checks for balls that are not on the floor apply
 as in TeleOp.
+
+**The second shot.** It is skipped when the chase never had a ball to drive at. When only
+`autoParkReserveS` is left of the 30 s, the drive back or the shot is cut short and the robot parks.
+
+**FLOWERS.** `FlowerRoute` works on the robot's center. A ball is not chased while the straight way
+to it passes a FLOWER closer than the clearance; a robot that is already closer may only move away.
+It does not know the HIVE's structure or other robots. Check on the FIELD that the ways back to
+launch and to parking miss the HIVE.
 
 **The area.** `ChaseArea.ownHalf` takes red's half to be the low-x half of Pedro's FIELD and
 blue's the high-x half, because the team's autos start and park red at x = 58.5 in and 11.3 in
@@ -232,8 +247,11 @@ FLOWER zones sit up to 3 cm off in an auto; the zones are 25 cm in radius.
    path then starts and ends as it does in the preload-park autos.
 5. The timing: the loop rate with the camera running next to the shooter's control loop, and
    whether 8 s of reserve is enough to park from the far end of the area.
-6. That the camera lock, which only starts after START in an auto, settles on a usable picture
-   while the robot is shooting.
+6. That the camera lock settles on a usable picture in init, from the starting pose. The Driver
+   Station shows "Ball camera", "Camera lock" and "Balls in view" before START; a camera that did
+   not open says PROBLEM there.
+7. The second shot: that the robot gets back to its starting pose by the wall, and that the shot
+   from there scores as the preload does.
 
 ## Test stream to a laptop
 

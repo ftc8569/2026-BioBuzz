@@ -46,6 +46,9 @@ class ChaseBallsCommand @JvmOverloads constructor(
         private set
     var power = DrivePower.STOP
         private set
+    /** True once there was a ball to drive at, so there may be something to launch. */
+    var chased = false
+        private set
     val why: ChaseEnd get() = session?.end ?: ChaseEnd.RUNNING
     val collected: Int get() = session?.pickups?.collected ?: 0
     override val isDone: Boolean get() = session?.running == false
@@ -60,6 +63,7 @@ class ChaseBallsCommand @JvmOverloads constructor(
         s.start(nanoTime() / 1e9)
         power = DrivePower.STOP
         halted = false
+        chased = false
         active = s.running
         // The follower may still be holding the end of a path. From here it only passes powers on.
         if (active) follower.manual(0.0, 0.0, 0.0) else halt()
@@ -83,6 +87,7 @@ class ChaseBallsCommand @JvmOverloads constructor(
         chase.maxTurn = tune.maxTurn
         chase.intakeOffset = tune.intakeOffset
         val aim = look.aim
+        if (aim != null) chased = true
         // Nothing to chase: turn on the spot to look around, which cannot leave the area.
         power = if (aim != null) chase.compute(look.x, look.y, look.theta, aim.x, aim.y)
             else DrivePower(0.0, 0.0, limits.searchTurn)

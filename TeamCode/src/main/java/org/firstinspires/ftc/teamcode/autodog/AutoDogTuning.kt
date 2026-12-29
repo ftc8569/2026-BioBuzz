@@ -132,12 +132,29 @@ object AutoDogTuning {
     /** Turn power while there is nothing to chase. 0: stand still. */
     @JvmField var autoSearchTurn = 0.25
 
+    /**
+     * The chase ends when the robot's center is this close to the FIELD's center line (m), which G402
+     * keeps robots behind in AUTO. At least half the robot's length. The autos start 0.31 m from the
+     * line, so a value above that ends every chase at once.
+     */
+    @JvmField var autoCenterClearanceM = 0.28
+    /** The robot's center stays this far from a FLOWER's center in an auto (m). 0: do not avoid them. */
+    @JvmField var autoFlowerClearanceM = 0.40
+    /** Drive back to the starting pose and launch what was collected before parking. */
+    @JvmField var autoSecondShot = true
+    /** Seconds kept for that drive and shot, besides autoParkReserveS. */
+    @JvmField var autoScoreReserveS = 7.0
+
     /** The limits of a chase on the own half of the FIELD. */
-    fun autoLimits(blue: Boolean) = ChaseLimits(
-        area = ChaseArea.ownHalf(blue, autoCenterMarginM, autoWallMarginM),
-        budgetS = autoChaseBudgetS, maxBalls = autoMaxBalls, noBallS = autoNoBallS,
-        robotSlack = autoRobotSlackM, pickupDistance = autoPickupDistanceM, searchTurn = autoSearchTurn,
-    )
+    fun autoLimits(blue: Boolean): ChaseLimits {
+        val area = ChaseArea.ownHalf(blue, autoCenterMarginM, autoWallMarginM)
+        return ChaseLimits(
+            area = area,
+            budgetS = autoChaseBudgetS, maxBalls = autoMaxBalls, noBallS = autoNoBallS,
+            robotSlack = autoRobotSlackM, pickupDistance = autoPickupDistanceM, searchTurn = autoSearchTurn,
+            robotArea = area.grownBy(autoRobotSlackM).shortOfCenter(blue, autoCenterClearanceM),
+        )
+    }
 
     /** Laptop tracker OpMode only: the Limelight pipeline whose stream the laptop reads. */
     @JvmField var limelightPipeline = 0

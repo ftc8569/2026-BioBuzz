@@ -39,6 +39,9 @@ abstract class GuardedAuto : OpMode() {
     /** Closes what a subclass opened besides the follower, intake and shooter. Runs after the motors are stopped. */
     protected open fun releaseAuto() {}
 
+    /** Runs over and over between INIT and START, for checks and telemetry. Must not move anything. */
+    protected open fun updateInit() {}
+
     protected val routineRunning: Boolean get() = routine != null
 
     // Each iterative auto owns a single root. Keep callbacks inside the guarded OpMode phases.
@@ -105,6 +108,11 @@ abstract class GuardedAuto : OpMode() {
 
     final override fun init_loop() {
         failureMessage?.let(::displayFailure)
+        if (!ready) return
+        // Only a look at the robot before START: a failure here must not cost the autonomous.
+        attemptCleanup(null, ::updateInit)?.let { error ->
+            attemptCleanup(null) { RobotLog.ee("BioBuzzAuto", error, "INIT loop") }
+        }
     }
 
     final override fun start() {

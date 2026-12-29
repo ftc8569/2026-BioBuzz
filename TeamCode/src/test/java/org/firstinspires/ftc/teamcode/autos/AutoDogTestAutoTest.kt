@@ -44,7 +44,12 @@ class AutoDogTestAutoTest {
 
     @Test fun `blue does the same on the other half`() = run(blue = true)
 
-    private fun run(blue: Boolean) {
+    @Test fun `after chasing a ball red drives back, shoots, and parks when the time for it comes`() =
+        run(blue = false, chased = true)
+
+    @Test fun `after chasing a ball blue does the same`() = run(blue = true, chased = true)
+
+    private fun run(blue: Boolean, chased: Boolean = false) {
         fun coordinate(red: Double) = if (blue) 141.5 - red else red
         val follower = mock(Follower::class.java)
         val map = mock(HardwareMap::class.java)
@@ -66,7 +71,7 @@ class AutoDogTestAutoTest {
         var now = 0L
         val auto: AutoDogTestAuto = if (blue) BlueAutoDogTest { now } else RedAutoDogTest { now }
         assertEquals(
-            "Auto Dog TEST: ${if (blue) "blue" else "red"} preload, chase, park",
+            "Auto Dog TEST: ${if (blue) "blue" else "red"} preload, chase, shoot, park",
             auto.javaClass.getAnnotation(Autonomous::class.java).name)
         auto.hardwareMap = map
         auto.telemetry = mock(Telemetry::class.java)
@@ -79,6 +84,10 @@ class AutoDogTestAutoTest {
         val failed = ArgumentCaptor.forClass(Any::class.java)
         verify(auto.telemetry, org.mockito.Mockito.atLeast(0)).addData(org.mockito.ArgumentMatchers.eq("Auto error"), failed.capture())
         assertEquals("INIT failed", emptyList<Any>(), failed.allValues)
+        // The missing camera is on the Driver Station before START, not only after it.
+        auto.init_loop()
+        verify(auto.telemetry).addData(org.mockito.ArgumentMatchers.eq("Ball camera"),
+            org.mockito.ArgumentMatchers.startsWith("PROBLEM") as Any?)
         auto.start()
         auto.loop()
         // The shooter never reaches speed: the shot gives up after 7 s, as in the preload-park autos.
@@ -95,10 +104,47 @@ class AutoDogTestAutoTest {
         verify(follower, never()).follow(any(Path::class.java))
         for (name in listOf("intake1", "intake2")) verify(motors.getValue(name), atLeastOnce()).power = AutoDogTuning.intakePower
 
+        if (chased) {
+            // As if a ball had been the aim; the robot is now somewhere else on its half.
+            val dog = AutoDogTestAuto::class.java.getDeclaredField("chase").apply { isAccessible = true }.get(auto)
+            dog.javaClass.getDeclaredField("chased").apply { isAccessible = true }.setBoolean(dog, true)
+            val away = Pose(coordinate(40.0), coordinate(40.0), 0.0)
+            `when`(follower.pose()).thenReturn(away)
+            clearInvocations(follower, *motors.values.toTypedArray())
+            now = 7_000_000_000L + (AutoDogTuning.autoNoBallS * 1e9).toLong()
+            auto.loop()
+            val back = ArgumentCaptor.forClass(Path::class.java)
+            verify(follower).follow(back.capture())
+            assertEquals(coordinate(58.4934), back.value.endPose().x(), 1e-6)
+            assertEquals(coordinate(6.6), back.value.endPose().y(), 1e-6)
+            // Back at the launch spot the shooter spins up.
+            `when`(follower.pose()).thenReturn(start)
+            `when`(follower.isBusy).thenReturn(false)
+            now = 16_000_000_000L
+            auto.loop()
+            now += 100_000_000L
+            auto.loop()
+            verify(motors.getValue("shooter1"), atLeastOnce()).power = org.mockito.ArgumentMatchers.doubleThat { it > 0.0 }
+            // It never reaches speed. With autoParkReserveS left the shot is cut short and the robot parks.
+            clearInvocations(follower, *motors.values.toTypedArray())
+            `when`(follower.isBusy).thenReturn(true)
+            now = ((30.0 - AutoDogTuning.autoParkReserveS) * 1e9).toLong()
+            auto.loop()
+            verify(motors.getValue("shooter1"), atLeastOnce()).power = 0.0
+            auto.loop()
+            val park = ArgumentCaptor.forClass(Path::class.java)
+            verify(follower).follow(park.capture())
+            assertEquals(coordinate(11.3267), park.value.endPose().x(), 1e-6)
+            assertEquals(coordinate(94.1791), park.value.endPose().y(), 1e-6)
+            auto.stop()
+            return
+        }
+
         // Nothing to chase for autoNoBallS: the dog lets go and the robot starts for the parking spot.
         clearInvocations(follower, *motors.values.toTypedArray())
         now = 7_000_000_000L + (AutoDogTuning.autoNoBallS * 1e9).toLong()
         auto.loop()
+        auto.loop() // the second shot is skipped: there is nothing to launch
         val order = inOrder(follower)
         order.verify(follower).stop()
         val parking = ArgumentCaptor.forClass(Path::class.java)

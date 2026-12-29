@@ -34,6 +34,13 @@ class ChaseArea(val xMin: Double, val xMax: Double, val yMin: Double, val yMax: 
     /** The same rectangle, larger by [m] on every side. */
     fun grownBy(m: Double) = ChaseArea(xMin - m, xMax + m, yMin - m, yMax + m)
 
+    /** The same rectangle, cut back so that it ends [clearance] m short of the center line. */
+    fun shortOfCenter(blue: Boolean, clearance: Double): ChaseArea {
+        val mid = PedroFrame.FIELD_INCHES * FieldFrame.INCH / 2
+        return if (blue) ChaseArea(maxOf(xMin, mid + clearance), xMax, yMin, yMax)
+        else ChaseArea(xMin, minOf(xMax, mid - clearance), yMin, yMax)
+    }
+
     override fun toString() = "x %.2f to %.2f, y %.2f to %.2f m".format(xMin, xMax, yMin, yMax)
 
     companion object {
@@ -71,13 +78,12 @@ class ChaseLimits(
     val pickupDistance: Double = 0.35,
     /** Turn rate while there is nothing to chase (the chase controller's units). 0: stand still. */
     val searchTurn: Double = 0.25,
+    /** Where the robot's center may be; the chase ends when it is outside. */
+    val robotArea: ChaseArea = area.grownBy(robotSlack),
 ) {
     init {
         require(budgetS >= 0 && noBallS > 0 && robotSlack >= 0 && pickupDistance > 0 && maxBalls >= 0)
     }
-
-    /** Where the robot itself may be. */
-    val robotArea = area.grownBy(robotSlack)
 }
 
 /** Why a chase ended. */
