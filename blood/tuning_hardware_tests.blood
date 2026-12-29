@@ -1,0 +1,28 @@
+test "mecanum tests one wheel at a time and aborts for incorrect wiring" {
+    let t = TuningMecanum {}
+    for i in 0..4 {
+        let power = t.powers(true)
+        for j in 0..4 {
+            assert power[j] == (if i == j { 0.5 } else { 0.0 })
+        }
+        t.answer(if i % 2 == 0 { .Reversed } else { .Forward })
+    }
+    assert t.index == 4 && t.reversed[0] && !t.reversed[1]
+    let invalid = TuningMecanum {}
+    invalid.answer(.WrongWheel)
+    assert invalid.aborted && invalid.powers(true)[0] == 0.0
+}
+
+test "pinpoint uses signed axis displacement and ignores a reset pose on stop" {
+    let t = TuningPinpoint { pod: .Custom }
+    t.scalar(-480.0, 48.0)
+    assert t.ticks_per_inch == .Some(10.0)
+    t.direction(.Forward, [-5.0, 1.0], false)
+    t.direction(.Forward, [0.0, 0.0], true)
+    t.direction(.Strafe, [-5.0, 1.0], false)
+    assert t.forward_reversed && !t.strafe_reversed
+    t.offsets([3.0, -5.0], [0.0, 0.0])
+    assert t.x_offset == 2.5 && t.y_offset == -1.5
+    t.offsets([3.0, -5.0], [0.0, 4.0])
+    assert t.x_offset == -2.0 && t.y_offset == 0.0
+}

@@ -1,0 +1,186 @@
+// Foresight uses inches for translation, radians for heading and seconds for time.
+@derive(Copy, Eq)
+pub enum ForesightAxis { Forward, Strafe, Heading }
+
+pub struct ForesightSpeed {
+    priv samples: [f64; 10] = [0.0; 10]
+    priv index: u64 = 0
+}
+
+pub fn ForesightSpeed.record(mut speed: ForesightSpeed, velocity: f64) {
+    speed.samples[speed.index] = velocity.abs()
+    speed.index = (speed.index + 1) % 10
+}
+
+pub fn ForesightSpeed.average(speed: ForesightSpeed) -> f64 {
+    let sum: f64 = 0.0
+    for i in 0..10 { sum += speed.samples[(speed.index + i) % 10] }
+    sum / 10.0
+}
+
+pub struct ForesightDeceleration {
+    pub velocity: f64
+    pub time: f64
+    priv sum: f64 = 0.0
+    priv count: u64 = 0
+}
+
+pub fn ForesightDeceleration.sample(mut d: ForesightDeceleration, time: f64, velocity: f64) -> bool {
+    if time > d.time {
+        d.sum += (velocity - d.velocity) / (time - d.time)
+        d.count += 1
+    }
+    d.velocity = velocity
+    d.time = time
+    velocity.abs() <= 1.0
+}
+
+pub fn ForesightDeceleration.average(d: ForesightDeceleration) -> f64 {
+    if d.count == 0 { 0.0 } else { (d.sum / d.count.to_f64()).abs() }
+}
+
+@derive(Copy)
+pub struct ForesightResponse { pub gain: f64, pub tau: f64 }
+
+pub fn ForesightResponse.kp(r: ForesightResponse, alpha: f64) -> f64 { r.tau * alpha * alpha / r.gain }
+
+pub fn ForesightResponse.gains(r: ForesightResponse) -> [f64; 5] {
+    let coast = 1.0 / r.gain
+    [r.kp(10.2), r.kp(6.2), coast, coast * 0.85, r.kp(18.25)]
+}
+
+/// A 0.4 step for 1.2 seconds. Fit the log of the remaining speed over the 10–80% rise.
+pub fn foresight_response(samples: [[f64; 2]]) -> Option<ForesightResponse> {
+    let n = samples.len()
+    if n < 4 { return .None }
+    let tail = std.num.min(n, 15)
+    let sum: f64 = 0.0
+    for i in n - tail..n { sum += samples[i][1].abs() }
+    let gain = sum / tail.to_f64() / 0.4
+    if !finite(gain) || gain <= 0.0 { return .None }
+    let sx: f64 = 0.0
+    let sy: f64 = 0.0
+    let sxx: f64 = 0.0
+    let sxy: f64 = 0.0
+    let count: f64 = 0.0
+    for point in samples {
+        let speed = point[1].abs() / 0.4
+        if speed > 0.8 * gain || speed < 0.1 * gain { continue }
+        let x = point[0]
+        let y = (gain - speed).ln()
+        sx += x
+        sy += y
+        sxy += x * y
+        sxx += x * x
+        count += 1.0
+    }
+    let denom = count * sxx - sx * sx
+    if count < 2.0 || denom == 0.0 { return .None }
+    let slope = (count * sxy - sx * sy) / denom
+    if slope == 0.0 || !finite(slope) { return .None }
+    .Some(ForesightResponse { gain, tau: -1.0 / slope })
+}
+
+@derive(Copy)
+pub struct ForesightBrake { pub linear: f64, pub quadratic: f64 }
+
+/// Fit braking distance = linear * speed + quadratic * speed² through the origin.
+pub fn foresight_brake(samples: [[f64; 2]]) -> Option<ForesightBrake> {
+    let s2: f64 = 0.0
+    let s3: f64 = 0.0
+    let s4: f64 = 0.0
+    let xy: f64 = 0.0
+    let xxy: f64 = 0.0
+    for point in samples {
+        let x = point[0]
+        let y = point[1]
+        let xx = x * x
+        s2 += xx
+        s3 += x * xx
+        s4 += xx * xx
+        xy += x * y
+        xxy += xx * y
+    }
+    let d = s2 * s4 - s3 * s3
+    if d.abs() < 1e-12 { return .None }
+    .Some(ForesightBrake { linear: (xy * s4 - xxy * s3) / d, quadratic: (s2 * xxy - s3 * xy) / d })
+}
+
+priv fn foresight_normalize(x: f64) -> f64 {
+    let a = x.rem_euclid(std.f64.TAU)
+    if a >= std.f64.PI { a - std.f64.TAU } else { a }
+}
+
+pub fn ForesightBrake.turn(b: ForesightBrake, kp: f64, heading: f64, omega: f64) -> f64 {
+    let stopping = b.linear * omega + b.quadratic * omega * omega * omega.signum()
+    (kp * (foresight_normalize(-heading) - stopping)).clamp(-0.3, 1.0) / 2.0
+}
+
+@derive(Copy, Eq)
+pub enum ForesightPhase { Drive, Brake, Wait, Done }
+
+pub struct ForesightTrials {
+    pub axis: ForesightAxis
+    pub phase: ForesightPhase = .Drive
+    pub samples: Vec<[f64; 2]> = []
+    pub distance: f64 = 36.0
+    pub heading: ForesightBrake = ForesightBrake { linear: 0.0, quadratic: 0.0 }
+    pub kp: f64 = 0.0
+    priv since: f64 = 0.0
+    priv previous: f64 = 0.0
+    priv total: f64 = 0.0
+    priv speed: f64 = 0.0
+    priv start: [f64; 3] = [0.0; 3]
+}
+
+pub fn ForesightTrials.count(t: ForesightTrials) -> u64 { if t.axis == .Heading { 12 } else { 5 } }
+
+pub fn ForesightTrials.power(t: ForesightTrials) -> f64 {
+    let max_power = if t.axis == .Forward { 0.7 } else { 1.0 }
+    let min_power = if t.axis == .Heading { 0.2 } else { 0.3 }
+    let fraction = t.samples.len().to_f64() / (t.count() - 1).to_f64()
+    min_power + (1.0 - fraction.pow(1.5)) * (max_power - min_power)
+}
+
+/// Return forward, left and turn powers. Each sample uses the latest localizer pose and velocity.
+pub fn ForesightTrials.update(mut t: ForesightTrials, now: f64, pose: [f64; 3], velocity: [f64; 3]) -> [f64; 3] {
+    let stop: [f64; 3] = [0.0; 3]
+    let age = now - t.since
+    if t.phase == .Done { return stop }
+    if t.phase == .Wait {
+        if age > 1.0 { t.phase = .Drive }
+        return stop
+    }
+    let spin = t.axis == .Heading
+    let positive = t.samples.len() % 2 == 0
+    let direction = if positive { 1.0 } else { -1.0 }
+    let speed = if spin { velocity[2].abs() } else { hypot2(velocity[0], velocity[1]) }
+    t.total += foresight_normalize(pose[2] - t.previous)
+    t.previous = pose[2]
+    if t.phase == .Drive {
+        let reached = match t.axis {
+            .Heading => age > 2.0,
+            .Forward => if positive { pose[0].abs() >= t.distance.max(15.0) } else { pose[0].abs() <= 12.0 },
+            .Strafe => if positive { pose[1].abs() > t.distance.max(15.0) } else { pose[1].abs() <= 6.0 }
+        }
+        if reached {
+            t.phase = .Brake
+            t.since = now
+            t.start = [pose[0], pose[1], t.total]
+            t.speed = speed
+        }
+    } else if (spin && (speed <= 0.001 || age >= 3.0)) || (!spin && (speed <= 0.25 || age >= 7.0)) {
+        let distance = if spin { (t.total - t.start[2]).abs() } else { hypot2(pose[0] - t.start[0], pose[1] - t.start[1]) }
+        t.samples.push([t.speed, distance])
+        t.since = now
+        t.phase = if t.samples.len() == t.count() { .Done } else if spin { .Drive } else { .Wait }
+        return stop
+    }
+    let turn = if spin { 0.0 } else { t.heading.turn(t.kp, pose[2], velocity[2]) }
+    let power = direction * (if t.phase == .Brake { -(turn.abs() + 0.001) } else { t.power() })
+    match t.axis {
+        .Heading => [0.0, 0.0, power],
+        .Forward => [power, 0.0, turn],
+        .Strafe => [0.0, power, turn]
+    }
+}

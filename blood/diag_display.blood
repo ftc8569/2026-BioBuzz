@@ -38,6 +38,7 @@ pub struct DiagDisplay {
     pub previous: Option<[i32; 4]> = .None
     pub rpm: [f64; 2] = [0.0; 2]
     pub target_rpm: f64 = 0.0
+    pub target_ticks: [f64; 2] = [0.0; 2]
     pub requested_volts: f64 = 0.0
     pub feedback_gain: f64 = 0.0
     pub model: Option<MechModel> = .None
@@ -72,6 +73,8 @@ pub fn DiagDisplay.publish(mut d: DiagDisplay, now_ns: i64, mut profiler: DiagPr
     d.previous = .Some(encoders)
     d.rpm = [shooter.rpm, shooter.secondary_rpm]
     d.target_rpm = shooter.target_rpm
+    let (primary, secondary) = shooter.target_ticks_per_sec()
+    d.target_ticks = [primary, secondary]
     d.requested_volts = shooter.requested_volts
     d.feedback_gain = shooter.feedback_gain
     d.model = shooter.last_model

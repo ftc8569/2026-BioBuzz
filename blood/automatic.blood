@@ -28,6 +28,7 @@ pub struct MatchConfig {
 @derive(Copy)
 pub struct Sensors {
     pub now: i64
+    pub work_ns: i64 = 0
     pub g1: Pad = Pad {}
     pub g2: Pad = Pad {}
     pub beams: [Option<bool>; 4] = [.None; 4]
@@ -92,8 +93,8 @@ pub fn Pulse.remaining(p: Pulse, now_ms: i64, release: f64) -> f64 {
 }
 
 pub fn Pulse.update(mut p: Pulse, ready: bool, detected: bool, closed: bool, release: f64, now: i64) -> bool {
-    let done = p.started is .Some(start) && (now - start).to_f64() >= p.duration * 1000.0
-    let available = detected || (p.feeding && p.last_seen is .Some(last) && now - last <= 300)
+    let done = p.started is .Some(start) && (now < start || (now - start).to_f64() >= p.duration * 1000.0)
+    let available = detected || (p.feeding && p.last_seen is .Some(last) && now >= last && now - last <= 300)
     let qualify = ready && !done && release > 0.0 && release <= 1.0 && available && (closed || p.feeding)
     p.feeding = p.gate.qualify(qualify, now)
     if p.feeding {
@@ -107,7 +108,7 @@ pub fn Pulse.update(mut p: Pulse, ready: bool, detected: bool, closed: bool, rel
 }
 
 pub fn Pulse.committed(mut p: Pulse, power: f64, now: i64) {
-    if p.feeding && power > 0.0 && p.started.is_none() { p.started = .Some(now) }
+    if p.feeding && power.is_finite() && power > 0.0 && p.started.is_none() { p.started = .Some(now) }
 }
 
 pub struct Automatic {

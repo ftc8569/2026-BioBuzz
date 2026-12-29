@@ -15,6 +15,21 @@ priv fn replay(name: str, count: u64) -> f64 {
 pub fn main() -> u8 fails { std.sys.IoError } {
     provide { std.sys.Host } {
         let args = std.os.args()
+        if args.len() == 3 && args[0] == "trial" {
+            let source = std.sys.Fs.read_text(args[1]) ?? ""
+            let scene = std.json.decode<Scenario>(source) ?? Scenario { mode: "", frames: [] }
+            let trial = DiagTrial {}
+            if scene.mode != "trial" || run_scenario(scene, mut trial).is_none() { return 2 }
+            if !trial.export("replay", args[2])? { return 3 }
+            return 0
+        }
+        if args.len() == 2 && (args[0] == "dog" || args[0] == "tune") {
+            let source = std.sys.Fs.read_text(args[1]) ?? ""
+            let result = if args[0] == "dog" { dog_host(source) } else { tune(source) }
+            let .Some(trace) = result else { return 2 }
+            std.sys.Stdio.write_out(trace)?
+            return 0
+        }
         if args.len() == 2 && args[0] == "replay" {
             let source = std.sys.Fs.read_text(args[1]) ?? ""
             let scenario = std.json.decode<Scenario>(source) ?? Scenario { mode: "", frames: [] }

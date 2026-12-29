@@ -1,0 +1,11 @@
+{
+  "mode": "odometry",
+  "power": 0.5,
+  "frames": [
+    { "seconds": 0.0 },
+    { "seconds": 1.1, "pose": { "x": 10 } },
+    { "seconds": 2.2, "pose": { "x": 10, "y": 5, "heading": 6.1 } },
+    { "seconds": 3.3, "pose": { "x": 10, "y": 5, "heading": 0.3 } },
+    { "seconds": 3.4, "pose": { "x": 10, "y": 5, "heading": 0.3 } }
+  ]
+}

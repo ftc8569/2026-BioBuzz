@@ -34,6 +34,7 @@ pub fn Match.start(mut m: Match, back: bool, mut bus: MechBus) {
     }
     m.pollen.fourth_enabled = m.cfg.fourth
     if m.cfg.automatic {
+        if m.cfg.turret { m.turret.stop(mut bus) }
         m.shooter.trim_gain = m.cfg.trim
         m.shooter.permit(false)
     }
@@ -202,7 +203,10 @@ pub fn TeleOp.step(mut op: TeleOp, input: Sensors, move hive: HiveFrame, balls: 
     if !op.controls.running { return }
     let s = input
     op.profiler.begin(s.now)
-    let .Some(cmd) = op.controls.begin(s, mut bus) else { return }
+    let .Some(cmd) = op.controls.begin(s, mut bus) else {
+        op.profiler.end(s.now + s.work_ns)
+        return
+    }
     let chasing = op.controls.driver.chasing
     if !chasing { dog_release(mut op.dog) }
     s.chase = .None
@@ -230,5 +234,6 @@ pub fn TeleOp.step(mut op: TeleOp, input: Sensors, move hive: HiveFrame, balls: 
         if op.display.detailed != op.controls.detailed { op.display.select(op.controls.detailed) }
         let _ = op.display.publish(s.now, mut op.profiler, op.controls.pollen, op.controls.shooter, encoders, op.hive)
     }
-    op.profiler.end(bus.now_ns)
+    // Recorded host work time is independent of the synthetic sensor clock.
+    op.profiler.end(s.now + s.work_ns)
 }

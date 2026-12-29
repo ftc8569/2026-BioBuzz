@@ -66,12 +66,28 @@ def measure(cmd, name, reference):
     data = {k: list(map(float, vs)) for k, *vs in (row.split() for row in out.splitlines())}
     trace = data["trace"]
     times = sorted(t / n for t in data["ns"])
-    if len(times) != samples or min(times) <= 0 or len(trace) != n:
+    if len(times) != samples or len(trace) != n or any(not math.isfinite(t) or t <= 0 for t in times):
         raise ValueError(f"invalid {name} measurement")
     verify(name, reference if reference is not None else trace, trace)
     return trace, dict(median=statistics.median(times), p95=times[math.ceil(samples * .95) - 1],
                        p99=times[math.ceil(samples * .99) - 1], mean=statistics.mean(times),
                        bytes_per_frame=data.get("bytes", [None])[0])
+
+
+def load_reference(path):
+    data = json.loads(path.read_text())
+    if data.get("cases") != {name: list(spec) for name, spec in CASES.items()}:
+        raise ValueError("reference uses a different replay or sampling protocol")
+    traces = data.get("traces")
+    if not isinstance(traces, dict) or traces.keys() != CASES.keys():
+        raise ValueError("reference must include exactly the six workloads")
+    for name, (size, _, _) in CASES.items():
+        trace = traces[name]
+        if not isinstance(trace, list) or len(trace) != size:
+            raise ValueError(f"reference is missing frames for {name}")
+        if any(type(v) not in (float, int) or not math.isfinite(v) for v in trace):
+            raise ValueError(f"reference has invalid values for {name}")
+    return traces
 
 
 def main():
@@ -83,7 +99,9 @@ def main():
     args = p.parse_args()
     if args.forks < 1:
         p.error("need at least one fork")
-    reference = json.loads(args.reference.read_text())["traces"] if args.reference else {}
+    if args.reference and args.reference.resolve() == args.output.resolve():
+        p.error("choose an output path distinct from the reference")
+    reference = load_reference(args.reference) if args.reference else {}
     cmd = command(args.runtime)
     check_match(cmd, args.runtime)
     results = dict(runtime=args.runtime, platform=platform.platform(), cases=CASES, traces={},

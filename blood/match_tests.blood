@@ -92,3 +92,14 @@ test "idle odometry skips a frame, shot resamples and missing camera never autho
     op.step(input, HiveFrame {}, .None, [0; 4], mut bus)
     assert op.controls.read_pose && !op.controls.automatic.pulse.feeding
 }
+
+test "match zeroes a stale turret and stops on a failed startup write" {
+    let m = Match {}
+    let bus = MechBus {}
+    bus.output[8] = 0.35
+    bus.output[9] = -0.35
+    bus.offline[8] = true
+    m.start(false, mut bus)
+    assert !m.running && bus.first_failure == .Some(8)
+    assert bus.output[9] == 0.0
+}

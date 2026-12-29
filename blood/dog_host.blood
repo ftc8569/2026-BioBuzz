@@ -1,0 +1,228 @@
+// Desktop adapter for recorded OpenCV contour geometry and companion packets.
+// HSV triplets are H (0..180), S and V (0..255). Positions at the host boundary
+// use center-origin inches, headings use radians and timestamps use nanoseconds.
+@derive(std.Json)
+pub struct DogHostContour {
+    pub color: str
+    pub x: f64
+    pub y: f64
+    pub radius: f64
+    pub area: f64
+    pub hsv: Vec<u8> = []
+    pub outline: Vec<Vec<f64>> = []
+    pub box: Vec<f64> = []
+    pub short: f64 = 0.0
+    pub long: f64 = 0.0
+    pub hull_area: f64 = 0.0
+    pub centroid: Vec<f64> = []
+}
+
+@derive(std.Json)
+pub struct DogHostRow {
+    pub now: i64
+    pub start: Option<i64> = .None
+    pub capture: Option<i64> = .None
+    pub x: f64 = 0.0
+    pub y: f64 = 0.0
+    pub heading: f64 = 0.0
+    pub a: bool = false
+    pub b: bool = false
+    pub lx: f64 = 0.0
+    pub ly: f64 = 0.0
+    pub rx: f64 = 0.0
+    pub streaming: bool = true
+    pub exposure_us: i64 = 0
+    pub gain: i64 = 0
+    pub white_balance: i64 = 0
+    pub packets: Vec<Vec<u8>> = []
+    pub jpeg: Vec<u8> = []
+    pub hsv: Vec<u8> = []
+    pub contours: Vec<DogHostContour> = []
+}
+
+@derive(std.Json)
+pub struct DogHostSetting { pub key: str, pub value: str }
+
+@derive(std.Json)
+pub struct DogRecording {
+    pub frames: Vec<DogHostRow>
+    pub width: u64 = 1280
+    pub height: u64 = 720
+    pub mode: str = "ball"
+    pub laptop: bool = false
+    pub rotate_180: bool = false
+    pub latency: f64 = 0.0
+    pub jpeg_every: f64 = 0.25
+    pub quality: u64 = 80
+    pub params: Vec<DogHostSetting> = []
+}
+
+priv fn dog_host_mask(vision: DogVision, color: u8, hsv: [u8]) -> Vec<u8> {
+    let values: Vec<u8> = Vec.with_capacity(hsv.len() / 3)
+    for i in 0..hsv.len() / 3 {
+        let pass = dog_hsv(vision, color, hsv[3*i].to_u64(), hsv[3*i+1].to_u64(), hsv[3*i+2].to_u64())
+        values.push(if pass { 255 } else { 0 })
+    }
+    values
+}
+
+priv fn dog_host_contour(mut blobs: DogBlobs, v: DogVision, c: DogHostContour,
+    width: u64, height: u64, hsv: [u8], mask: [u8]) -> bool {
+    if c.radius <= 0.0 || c.area < 0.0 || c.hsv.len() % 3 != 0 { return false }
+    let color = c.color.byte(0)
+    let box = DogStack { color, x: c.x-c.radius, y: c.y-c.radius, width: 2.0*c.radius, height: 2.0*c.radius }
+    if !c.box.is_empty() {
+        if c.box.len() != 4 || c.box[2] <= 0.0 || c.box[3] <= 0.0 { return false }
+        box = DogStack { color, x: c.box[0], y: c.box[1], width: c.box[2], height: c.box[3] }
+    }
+    let center = DogXY { x: c.x, y: c.y }
+    if !c.centroid.is_empty() {
+        if c.centroid.len() != 2 { return false }
+        center = DogXY { x: c.centroid[0], y: c.centroid[1] }
+    }
+    let peak: f64 = 0.0
+    if !c.hsv.is_empty() {
+        peak = dog_peak(c.hsv, dog_host_mask(v, color, c.hsv))
+    } else {
+        // Full image input retains the mask above each contour for the stack check.
+        if hsv.len() == 0 { return false }
+        let x0 = box.x.floor().clamp(0.0, width.to_f64()).to_u64()
+        let y0 = box.y.floor().clamp(0.0, height.to_f64()).to_u64()
+        let x1 = (box.x+box.width).ceil().clamp(0.0, width.to_f64()).to_u64()
+        let y1 = (box.y+box.height).ceil().clamp(0.0, height.to_f64()).to_u64()
+        let crop: Vec<u8> = []
+        let selected: Vec<u8> = []
+        for y in y0..y1 {
+            let first = y*width+x0
+            let last = y*width+x1
+            crop.push_bytes(hsv[3*first..3*last])
+            selected.push_bytes(mask[first..last])
+        }
+        peak = dog_peak(crop,selected)
+    }
+    let outline: Vec<DogXY> = []
+    for point in c.outline {
+        if point.len() != 2 { return false }
+        outline.push(DogXY { x: point[0], y: point[1] })
+    }
+    let contour = DogContour { outline, enclosing: DogCircle { x: c.x, y: c.y, radius: c.radius },
+        box, area: c.area, peak, short: c.short, long: c.long, hull_area: c.hull_area, centroid: center }
+    dog_collect(mut blobs, v, contour, width, height, mask)
+    true
+}
+
+priv fn dog_host_frame(v: DogVision, row: DogHostRow, recording: DogRecording, seq: u64) -> Option<DogFrame> {
+    let start = row.start ?? row.now
+    let capture = row.capture ?? start
+    if start < 0 || start > row.now { return .None }
+    let k = std.num.clamp(v.shrink, 1, 4)
+    let width = recording.width / k
+    let height = recording.height / k
+    if width == 0 || height == 0 || (!row.hsv.is_empty() && row.hsv.len() != 3*width*height) { return .None }
+    let blobs = DogBlobs {}
+    for contour in row.contours {
+        if contour.color != "Y" && contour.color != "R" && contour.color != "B" { return .None }
+    }
+    let colors: [u8; 3] = ['Y', 'R', 'B']
+    for color in colors {
+        let mask = dog_host_mask(v, color, row.hsv)
+        for contour in row.contours {
+            if contour.color.byte(0) == color &&
+                !dog_host_contour(mut blobs, v, contour, width, height, row.hsv, mask) { return .None }
+        }
+    }
+    dog_mark(mut blobs)
+    .Some(dog_frame(blobs, seq, recording.width, recording.height, recording.rotate_180, v.drop_stacked,
+        start, capture, row.now, recording.latency))
+}
+
+/// Return one JSON document with a dashboard snapshot, wire data and driver response per row.
+pub fn dog_host(source: str) -> Option<str> {
+    let recording = std.json.decode<DogRecording>(source) ?? DogRecording { frames: [] }
+    if recording.frames.is_empty() || recording.width == 0 || recording.height == 0 ||
+        recording.width > 4096 || recording.height > 4096 || recording.latency < 0.0 { return .None }
+    let mode = dog_mode(recording.mode)
+    if dog_label(mode) != recording.mode { return .None }
+    let controller = dog_controller()
+    let pipeline = DogPipeline {
+        lens: DogLens {}.scaled(recording.width, recording.height),
+        mount: DogMount { z: 0.28, pitch: 0.4886921905584123 },
+        targeting: dog_targeting(144.0 * DOG_INCH),
+        selector: DogSelector { mode }
+    }
+    let vision = DogVision {}
+    let changes = recording.params.map { p => DogParam { key: p.key.clone(), value: p.value.clone() } }
+    if !changes.is_empty() && !dog_set_params(mut vision, changes) { return .None }
+    let meta = dog_meta(pipeline, vision, controller, recording.rotate_180, recording.latency)
+    let stream = DogStream {}
+    let hello = dog_connect(mut stream, meta)
+    let link = DogLink {}
+    let lock = DogCameraLock {}
+    let jpeg_at: i64 = 0
+    let photo: Option<DogFrame> = .None
+    let seq: u64 = 0
+    let last: i64 = 0
+    let w = std.json.Writer.new()
+    w.begin_object()
+    w.field_u64("metadata_bytes", hello.len())
+    w.field_raw("params", dog_params_json(vision)) catch { std.json.Bad { .. } => return .None }
+    w.key("frames")
+    w.begin_array()
+    for row in recording.frames {
+        if row.now < last || row.now > 86_400_000_000_000 { return .None }
+        last = row.now
+        let time = row.now.to_f64() / 1.0e9
+        let pose = dog_centered(DogPose { x: row.x, y: row.y, theta: row.heading })
+        let chosen = DogCameraValues { exposure_us: row.exposure_us, gain: row.gain, white_balance: row.white_balance }
+        let settings = dog_lock(mut lock, time, row.streaming, chosen, 0, 255)
+        let replies: Vec<Vec<u8>> = []
+        for packet in row.packets {
+            if dog_receive(mut link, packet, time, time) is .Some(reply) { replies.push(move reply) }
+        }
+        if row.streaming { seq += 1 }
+        let .Some(frame) = dog_host_frame(vision, row, recording, seq) else { return .None }
+        if row.streaming { dog_update(mut pipeline, time, pose, .Some(frame.clone())) }
+        else { dog_update(mut pipeline, time, pose, .None) }
+        let target: Option<DogXY> = .None
+        if recording.laptop { target = dog_laptop_target(link, time, pipeline.max_age) }
+        else if pipeline.aim is .Some(aim) { target = .Some(aim.point) }
+        let sticks = DogPose { x: row.lx, y: row.ly, theta: row.rx }
+        let driver = dog_driver(controller, pose, target, row.a, row.b, sticks, 1.0, 0.25)
+        let drive = match driver.mode {
+            .Manual => "manual", .Chase => "CHASE", .Search => "SEARCH", .Hold => "HOLD (no target)"
+        }
+        let tick = dog_tick_json(pipeline, frame, pose, drive, driver.power)
+        dog_offer(mut stream, dog_pack('T', std.bytes.of_str(tick)))
+        w.begin_object()
+        if row.streaming && !row.jpeg.is_empty() &&
+            dog_jpeg(mut jpeg_at, row.now, recording.jpeg_every, recording.quality) is .Some(quality) {
+            photo = .Some(frame.clone())
+            dog_offer(mut stream, dog_pack_frame(seq, row.jpeg))
+            w.field_u64("jpeg_quality", quality)
+        }
+        let status = if !row.streaming { "offline" } else if lock.locked { "locked" } else { "settling" }
+        let web = dog_web(pipeline, vision, meta, tick, photo, status, true) ?? ""
+        w.field_raw("web", web) catch { std.json.Bad { .. } => return .None }
+        w.field_f64("intake", driver.intake)
+        w.field("pose_packet", dog_pose_packet(pose, time))
+        w.field("replies", replies)
+        w.field_u64("bad_packets", link.bad_packets)
+        if settings is .Some(s) {
+            w.key("camera_lock")
+            w.begin_object()
+            w.field_i64("exposure_us", s.exposure_us)
+            w.field_i64("gain", s.gain)
+            w.field_i64("white_balance", s.white_balance)
+            w.end_object()
+        }
+        let sizes = stream.queue.map { message => message.len() }
+        w.field("stream_bytes", sizes)
+        stream.queue.clear()
+        w.end_object()
+    }
+    w.end_array()
+    w.end_object()
+    let output = std.json.Writer.finish(move w)
+    output.push("\n")
+    .Some(output)
+}

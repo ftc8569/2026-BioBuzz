@@ -1,0 +1,10 @@
+{
+  "mode": "trial",
+  "init": [{}, {"y": true}],
+  "frames": [
+    {"now": 0, "g1": {"rb": true}},
+    {"now": 20000000, "g1": {"rb": true}, "ticks": 100},
+    {"now": 40000000, "g1": {"rb": true}, "ticks": 190},
+    {"now": 60000000}
+  ]
+}
