@@ -31,9 +31,15 @@ public class Constants {
                 new Foresight(foresightConfig));
     }
 
-    public static Follower create(HardwareMap h, Runnable checkPinpointSample) {
-        return create(new PinpointHeadingLocalizer(new PinpointLocalizer(h, localizerConfig), checkPinpointSample),
-                new Mecanum(h, drivetrainConfig));
+    public static Follower create(HardwareMap h, Runnable checkPinpointSample, double maxSpeedInchesPerSecond) {
+        // Keep route-specific limits local to this follower, including concurrent desktop simulations.
+        ForesightConfig config = foresightConfig;
+        if (Double.isFinite(maxSpeedInchesPerSecond)) {
+            config = newForesightConfig();
+            config.maxVelocityConstraint.set(maxSpeedInchesPerSecond);
+        }
+        return new Follower(new PinpointHeadingLocalizer(new PinpointLocalizer(h, localizerConfig), checkPinpointSample),
+                new Mecanum(h, drivetrainConfig), new Foresight(config));
     }
 
     /** TeleOp supplies snapshot-only localization and its shared buffered motor owner. */
@@ -68,7 +74,10 @@ public class Constants {
     });
 
     // Tuned Foresight settings from the manual-shooter branch.
-    public static ForesightConfig foresightConfig = new ForesightConfig(
+    public static ForesightConfig foresightConfig = newForesightConfig();
+
+    private static ForesightConfig newForesightConfig() {
+        return new ForesightConfig(
             c -> {
                 Controller primaryTranslationalForward = Controller.proportional(0.28906605721852313);
                 Controller secondaryTranslationalForward = Controller.proportional(0.10680218415494071);
@@ -97,5 +106,6 @@ public class Constants {
                 // robot has arrived: 2 to 3 in short in the simulator (docs/simulation.md).
                 c.timeoutConstraint.set(1000.0);
             }
-    );
+        );
+    }
 }

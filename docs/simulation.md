@@ -25,6 +25,26 @@ uses active-low beams derived from the simulated hopper. The live drive page
 and the original driving and shooting scenarios select chassis aim with no beams,
 so they can also test manual shots and the camera-only push timeout.
 
+## Collection routes
+
+`BioBuzzRed1.5` and `BioBuzz Auto Blue` now collect in the near corner, return to the same side of the HIVE for their second feed and pass outside the HIVE frame to park. The blue path rotates the red one 180° about the center of the 141.5-inch field. The first shot and the two-inch, three-degree aiming window are unchanged.
+
+| Pose | Red x, y, heading | Blue x, y, heading |
+| --- | --- | --- |
+| Pickup | 13.5, 13.5, −165° | 128.0, 128.0, 15° |
+| Second feed | 58.5, 12.0, −90° | 83.0, 129.5, 90° |
+| Park | 14.5, 108.0, 4.39° | 127.0, 33.5, 184.39° |
+
+Only these two routes cap Pedro's requested velocity at 28 in/s to reduce corner overshoot. Each segment waits for Pedro to settle and checks its endpoint. Both nominal replays run two one-second transfers, collect two balls, fire four and park in about 15.6 seconds without contact. Three shots score in the model. The fourth goes long after the HIVE tips. The second turret angle needs a new measurement at the revised pose.
+
+With seed 1228, all 200 randomized red runs finished and parked without hitting a HIVE or FLOWER. Eleven touched the wall, with a peak hit of 10.4 in/s. In 114 runs the robot fired at least four balls. In 43 runs it never fired. The simulation varies the flywheel and transfer behavior as well as the drive, and the RPM interlock remains active. All ten paired blue checks matched red on completion, parking, shot count and tipping.
+
+To repeat just this check without replacing the historical all-route data, run the following from the project root.
+
+```sh
+SIM_STRESS_ONLY=BioBuzzRed1_5 SIM_STRESS_JSON="$PWD/TeamCode/build/sim/collection-stress.json" tools/sim/stress.sh 200 1228
+```
+
 ## What is real and what is simulated
 
 Real: every match autonomous OpMode, the match TeleOp from INIT to STOP, their commands and subsystems, Pedro's follower and path math, the shooter controller, the ball detector and tracker, the ball camera's exposure lock, and the chase. Simulated: the motors, the blocker servo, the Pinpoint, the battery, the hub, the cameras' pictures, the balls, the FIELD, and the clock (also Pedro's).
@@ -104,7 +124,7 @@ Feeding for 4 s instead of 2 s, tried on the same 200 runs of preload park far:
 
 The code still has 2 s: it is a tuning value, for the team to change.
 
-For every other unknown the effect was close to what chance gives. The exception is the old collecting auto, which jams against the HIVE frame or a FLOWER when it is set down crooked.
+The original collection path could jam against the HIVE frame or a FLOWER. The [revised routes](#collection-routes) avoid that crossing.
 
 To look at one run again, take its number from `TeamCode/build/sim/stress-runs.csv`. `SIM_STRESS_ONLY=RedPreloadParkFar tools/sim/stress.sh 26` repeats runs 0 to 25 of that auto; it also overwrites `stress.json`, so restore that afterwards.
 
@@ -123,7 +143,7 @@ Left alone, for the team to decide:
 - **Which way does the shooter point?** Every shooting auto starts with its rear toward its own HIVE, so the simulator shoots out of the rear. `HiveAimTuning.shooterYawLeftDegrees` is 0, which means out of the front. One of them is wrong. If the shooter fires backward, set it to 180.
 - **The basic red auto (`BioBuzzAuto`) starts facing the wrong way.** It starts at 90° but its path holds 270°, and its blue twin starts with the rear to the HIVE. In the simulator all its shots leave the FIELD.
 - **The 4th preload ball misses.** Three POLLEN and the 3 NECTAR already there tip the HIVE, so the 4th arrives when the other side is up.
-- **The old basic and collecting autos hit things.** Basic red and blue meet the HIVE frame at about 50 in/s. In the Sideswipe replay, `BioBuzzRed1.5` and `BioBuzz Auto Blue` fire two balls, collect two and hit a FLOWER at 36–37 in/s. They stop outside the two-inch firing window, skip the second feed after seven seconds and park. The replay checks that the interlock holds. The stress test still counts fewer than four shots as a miss. Keep these routes off the robot until their paths are corrected.
+- **The old basic autos hit the HIVE frame.** Basic red and blue meet the frame at about 50 in/s. Keep them off the robot until their paths change.
 - **Close-park autos start at y = 6.6 in facing the wall.** That fits only a robot up to 13.2 in long. An 18 in robot also grazes the end of a HIVE bar.
 - **The shooter may refuse to fire.** The blocker opens only within 1% of the target speed, and the controller cannot remove a steady error. With flywheels that give 8% fewer RPM per volt than `kV` says, every auto waits 7 s, keeps its balls and parks. With `kA` set from the real spin-up time, the same flywheels shoot. In chassis-aim mode, the right bumper uses the RPM gate and G1 Y uses the manual timer. Automatic mode also requires a valid turret solution and detected pollen.
 - **Being set down 2 degrees crooked** moves the far parking spot about 3 in, sometimes out of the LOADING ZONE.

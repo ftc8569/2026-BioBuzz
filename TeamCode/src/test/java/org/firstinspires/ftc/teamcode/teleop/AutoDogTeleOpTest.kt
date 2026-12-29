@@ -111,6 +111,34 @@ class AutoDogTeleOpTest {
         verify(camera).close()
     }
 
+    @Test fun `chassis aim still reads the HIVE toggle during a chase`() {
+        val r = TeleOpTestRig(autoDog = dog(DrivePower(0.3, 0.0, 0.0), ball)).apply { start() }
+        r.op.gamepad2.a = true
+        r.op.gamepad1.dpad_right = true
+        r.frame()
+        verify(r.telemetry).addData("HIVE tracking (G1 D-pad right)", true)
+        verify(r.motors[6]).power = eq(AutoDogTuning.intakePower, 1e-9)
+    }
+
+    @Test fun `a chase between chassis shots clears manual HIVE takeover`() {
+        val r = TeleOpTestRig(autoDog = dog(DrivePower(0.3, 0.0, 0.0), ball)).apply { start() }
+        r.op.gamepad1.right_bumper = true
+        r.op.gamepad1.dpad_right = true
+        r.frame()
+        r.op.gamepad1.dpad_right = false
+        r.op.gamepad1.right_stick_x = .2f
+        r.frame()
+        r.op.gamepad1.right_stick_x = 0f
+        r.op.gamepad1.right_bumper = false
+        r.op.gamepad2.a = true
+        r.frame()
+        clearInvocations(r.telemetry)
+        r.op.gamepad1.right_bumper = true
+        r.displayNanos += 50_000_000L
+        r.frame()
+        verify(r.telemetry).addData("Shooting position hold", true)
+    }
+
     @Test fun `a lost Pinpoint stops an active chase on that frame`() {
         val camera = dog(DrivePower(0.3, 0.0, 0.0), ball)
         val r = TeleOpTestRig(autoDog = camera, useMatchDefault = true).apply { start() }

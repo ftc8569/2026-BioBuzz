@@ -46,7 +46,8 @@ class PhasedSubsystemTest {
         var now = 0L
         val shooter = ShooterSubsystem(map) { now }
         shooter.enablePhasedIo()
-        shooter.confirmBlockerClosed()
+        shooter.sampleBlockerReference(false)
+        shooter.sampleBlockerReference(true)
         shooter.startBlockerControl()
         clearInvocations(m1, m2, servo)
         shooter.beginFrame()
@@ -105,7 +106,8 @@ class PhasedSubsystemTest {
         var now = 0L
         val shooter = ShooterSubsystem(map) { now }
         shooter.enablePhasedIo()
-        shooter.confirmBlockerClosed()
+        shooter.sampleBlockerReference(false)
+        shooter.sampleBlockerReference(true)
         shooter.startBlockerControl()
         shooter.batteryVoltage.pollOnce()
         shooter.beginFrame()

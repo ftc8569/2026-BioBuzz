@@ -32,7 +32,7 @@ class BioBuzzRed1_5Test {
         val hub = mock(LynxModule::class.java)
         var shotReady = false
         val paths = mutableListOf<Path>()
-        var following = false
+        var busy = false
         var intakePower = 0.0
         var startPose: Pose? = null
         init {
@@ -41,10 +41,10 @@ class BioBuzzRed1_5Test {
             `when`(hub.bulkCachingMode).thenReturn(LynxModule.BulkCachingMode.OFF)
             Follower::class.java.getField("holdEnd").apply { isAccessible = true }
                 .set(follower, ConfigVar.of(true))
-            `when`(follower.following()).thenAnswer { following }
+            `when`(follower.isBusy()).thenAnswer { busy }
             `when`(follower.pose()).thenAnswer { startPose }
             doAnswer { startPose = it.getArgument(0); null }.`when`(follower).setPose(any(Pose::class.java))
-            doAnswer { paths += it.getArgument<Path>(0); following = true; null }
+            doAnswer { paths += it.getArgument<Path>(0); busy = true; null }
                 .`when`(follower).follow(any(Path::class.java))
             auto.hardwareMap = map
             auto.telemetry = mock(Telemetry::class.java)
@@ -54,7 +54,7 @@ class BioBuzzRed1_5Test {
             val path = paths.last()
             val end = path.endPose()
             startPose = Pose(end.x(), end.y(), path.heading(1.0))
-            following = false
+            busy = false
         }
         fun finishShot() {
             val pathsBeforeShot = paths.size
@@ -129,25 +129,24 @@ class BioBuzzRed1_5Test {
         assertEquals(0.0, rig.intakePower, 0.0)
 
         val (one, two, three) = rig.paths
-        assertEquals(10.7034, one.get(1.0).x(), 1e-9)
-        assertEquals(8.5727, one.get(1.0).y(), 1e-9)
-        assertEquals(34.50185, one.get(0.5).x(), 1e-9)
-        assertEquals(10.8717, one.get(0.5).y(), 1e-9)
+        assertEquals(13.5, one.get(1.0).x(), 1e-9)
+        assertEquals(13.5, one.get(1.0).y(), 1e-9)
+        assertEquals(34.99835, one.get(0.5).x(), 1e-9)
+        assertEquals(16.634725, one.get(0.5).y(), 1e-9)
         assertAngle(-90.0, one.heading(0.0))
         assertAngle(-165.0, one.heading(1.0))
-        assertEquals(33.92818671875, two.get(0.25).x(), 1e-9)
-        assertEquals(58.101080859375, two.get(0.25).y(), 1e-9)
-        assertEquals(36.2916875, two.get(0.5).x(), 1e-9)
-        assertEquals(100.91414375, two.get(0.5).y(), 1e-9)
-        assertAngle(-115.0, two.heading(0.0))
-        assertAngle(90.0, two.heading(1.0))
-        assertEquals(46.6136, three.get(0.5).x(), 1e-9)
-        assertEquals(121.822525, three.get(0.5).y(), 1e-9)
-        assertEquals(12.3128, three.get(1.0).x(), 1e-9)
-        assertEquals(115.8693, three.get(1.0).y(), 1e-9)
-        // Reverse tangent faces opposite the initial curve derivative.
-        assertAngle(Math.toDegrees(atan2(119.3084 - 132.804, 57.986 - 58.1696)) + 180,
-            three.heading(0.0))
+        assertAngle(-165.0, two.heading(0.0))
+        assertEquals(35.0, two.get(0.5).x(), 1e-9)
+        assertEquals(17.375, two.get(0.5).y(), 1e-9)
+        assertEquals(58.5, two.get(1.0).x(), 1e-9)
+        assertEquals(12.0, two.get(1.0).y(), 1e-9)
+        assertAngle(-90.0, two.heading(1.0))
+        assertAngle(-90.0, three.heading(0.0))
+        assertEquals(24.1875, three.get(0.5).x(), 1e-9)
+        assertEquals(52.375, three.get(0.5).y(), 1e-9)
+        assertEquals(14.5, three.get(1.0).x(), 1e-9)
+        assertEquals(108.0, three.get(1.0).y(), 1e-9)
+        assertAngle(4.3906, three.heading(1.0))
         rig.reachEndpoint()
         repeat(4) { rig.tick() }
         assertEquals(3, rig.paths.size)
@@ -170,7 +169,7 @@ class BioBuzzRed1_5Test {
     @Test fun `early Pedro completion aborts collection without advancing to the next path`() = withAuto { rig ->
         rig.auto.start()
         rig.finishShot()
-        rig.following = false
+        rig.busy = false
         rig.tick()
         assertEquals(1, rig.paths.size)
         assertEquals(0.0, rig.intakePower, 0.0)

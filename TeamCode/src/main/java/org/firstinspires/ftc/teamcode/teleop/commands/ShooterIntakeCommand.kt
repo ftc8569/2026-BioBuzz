@@ -65,7 +65,8 @@ internal class ShooterIntakeCommand(
         }
         if (automaticMatch != null) {
             val requested = automaticMatch.update(
-                g1, g2, g1.right_bumper && !g1.a, shooter.targetRpm, shooter.atSpeed, blockerFeedDelay.remainingSeconds()
+                g1, g2, g1.right_bumper && !g1.a, shooter.targetRpm, shooter.atSpeed,
+                blockerFeedDelay.remainingSeconds(), shooter.blockerClosedIssued
             )
             shooter.permitBlocker(automaticMatch.feed)
             intakePower = blockerFeedDelay.apply(allowedIntakePower(requested), shooter.blockerOpen, waitForClose = true)

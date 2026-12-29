@@ -70,7 +70,7 @@ internal class AutomaticMatchControl(
 
     fun update(
         g1: ControlSnapshot, g2: ControlSnapshot, shooting: Boolean, targetRpm: Double,
-        atSpeed: Boolean, blockerSeconds: Double
+        atSpeed: Boolean, blockerSeconds: Double, blockerClosed: Boolean
     ): Double {
         if (g1.dpad_left && !previousAlliance) red = !red
         previousAlliance = g1.dpad_left
@@ -97,11 +97,11 @@ internal class AutomaticMatchControl(
             Tuning.maxShotDistanceInches.isFinite() && Tuning.minShotDistanceInches > 0.0 &&
             Tuning.maxShotDistanceInches > Tuning.minShotDistanceInches &&
             range in Tuning.minShotDistanceInches..Tuning.maxShotDistanceInches
-        if (!shooting || g1.a) lastPollenAtMs = null
-        if (shooting && pollen.occupied > 0) lastPollenAtMs = nowMs
-        // Keep a ball moving across gaps between storage beams and the flywheel.
-        val pollenAvailable = pollen.occupied > 0 ||
-            lastPollenAtMs?.let { nowMs - it <= 300 } == true
+        // Bridge gaps between sensors only for the ball already being transferred.
+        val detected = pollen.occupied > 0
+        val pollenAvailable = detected || (feed && lastPollenAtMs?.let { nowMs - it <= 300 } == true)
+        // A delayed close command must reach the servo before another shot can qualify.
+        val blockerReady = feed || blockerClosed
         status = when {
             turret == null || !signsValid -> "Configure both CR turret servos and motor directions"
             control.angle(turret.ticks, calibration) == null -> "Calibrate and center turret (G2 X)"
@@ -118,16 +118,22 @@ internal class AutomaticMatchControl(
             !atSpeed -> "Waiting for flywheel RPM"
             !releaseValid -> "Set measured roller-to-release time (up to 1 second)"
             pulseComplete -> "Shot pulse complete; qualifying next shot"
+            !blockerReady -> "Waiting for confirmed blocker close"
             !pollenAvailable -> "No detected pollen"
             else -> "Ready to feed"
         }
         feed = gate.update(
             !dryAim && !g1.a && shooting && !pulseComplete && releaseValid &&
                 atSpeed && rpmMatches && inRange && turret != null && signsValid &&
-                control.ready && pollen.sampled && pollenAvailable, nowMs
+                control.ready && pollen.sampled && pollenAvailable && blockerReady, nowMs
         )
-        if (!feed) rollerStartedAtMs = null
-        else if (rollerStartedAtMs == null) pulseSeconds = release
+        if (feed) {
+            if (detected) lastPollenAtMs = nowMs
+            if (rollerStartedAtMs == null) pulseSeconds = release
+        } else {
+            rollerStartedAtMs = null
+            lastPollenAtMs = null
+        }
         return when {
             g1.a -> 0.0
             feed -> 1.0

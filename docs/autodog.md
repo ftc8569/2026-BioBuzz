@@ -336,6 +336,7 @@ Without a ball camera, holding G2 A shows a status message and leaves the driver
 - **A ball that does not go in.** When the same ball stays within `autoPickupDistanceM` for `pushStopS` (2 s),
   the robot is probably full: the chase stops, with the intake off, and telemetry says so. Letting go of A,
   a stick input or a shot starts afresh. `pushStopS = 0` turns this off. On Sideswipe the storage beams also stop the chase as soon as they report full.
+- Losing Pinpoint stops both drive and chase intake. Once odometry returns, the tracker waits for new camera detections before resuming.
 - A gamepad 1 stick input outside the deadband or a shot takes control back immediately. G1 right bumper requests a shot in both modes. G1 Y requests a manual shot in chassis-aim mode.
 - G1 A still stops the intake, and any manual or feeding intake request wins over the chase.
 - Point the robot at the field during init: the camera locks its exposure from that view.

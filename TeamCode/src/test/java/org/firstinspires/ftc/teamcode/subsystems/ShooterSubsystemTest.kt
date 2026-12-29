@@ -67,7 +67,8 @@ class ShooterSubsystemTest {
             doAnswer { power2 = it.getArgument(0); null }.`when`(motor2).setPower(anyDouble())
             shooter = ShooterSubsystem(map) { now }
             if (startBlocker) {
-                shooter.confirmBlockerClosed()
+                shooter.sampleBlockerReference(false)
+                shooter.sampleBlockerReference(true)
                 shooter.startBlockerControl()
             }
         }

@@ -6,7 +6,8 @@ The default match setup is [Sideswipe](TeamCode/robot-configs/Sideswipe.xml). It
 `driveFL` jack for the primary flywheel encoder. Set `MatchTeleOpTuning.enabled=false`
 before INIT for chassis aim on the same wiring. Both modes support [Auto Dog](docs/autodog.md#in-the-main-teleop).
 Hold G2 A to chase with the `cam` webcam. The sticks or a shot take priority.
-Verify the blocker is closed and press G2 Y during INIT to enable blocker movement.
+During INIT, leave G2 Y released, verify that the blocker is closed, then press G2 Y.
+Holding Y through INIT leaves blocker movement and the shooter motor diagnostic disabled.
 
 ## Local verification
 
@@ -56,6 +57,8 @@ between waypoints (150 ms by default). Feeding waits for the final open
 command and its existing travel delay.
 
 Autonomous routines compose the same NextFTC command interface into route sequences. The guarded autonomous loop owns the root command and cancels it on Stop or failure. Pedro routes check Pinpoint health and bound path travel. For shooting autos, physically center the turret and tap **G2 X in INIT**. Set the route's **AutoShotTuning** angle relative to that center and verify it with the chassis at the shot pose. Shot angles default unset. Feed requires a referenced and aligned turret at the expected chassis pose. Match autos skip a shot if seven seconds elapse before feeding begins. The autonomous error display identifies the phase when a device or controller fails. Backup autos hold the park pose until Stop.
+
+The [collection routes](docs/simulation.md#collection-routes) now return toward their starting side for the second feed. Measure the second turret angle at the revised shot pose before using those autos.
 
 [HIVE vision and aiming](docs/hive-vision.md) describes the optional Limelight pipeline, moving heading lock, and Panels pose traces. The older [BioBuzz configuration](TeamCode/robot-configs/BioBuzz.xml) omits the Limelight and ball camera. HIVE vision requires a device named `limelight`, with SnapScript pipeline 8 by default.
 
@@ -159,7 +162,9 @@ isn't requested. D-pad up/down adjusts the flywheel preset, and G2 X confirms
 turret center. The shot gate requires detected pollen, a fresh synchronized
 HIVE observation, a ready Pinpoint, agreement with the fused pose, a reachable turret angle
 inside the calibrated shot range, and live flywheel RPM. Aim and RPM must
-hold for 100 ms before feeding, and a lost interlock stops feeding again.
+hold for 100 ms before feeding. Each new pulse requires a committed close command
+and a current beam reading. A short gap between beams can only extend a pulse
+already in progress.
 Each timed pulse closes the blocker and starts a fresh readiness check.
 Forward collection waits for the blocker to close after a shot. Verify that
 one pulse transfers one piece on the actual mechanism.

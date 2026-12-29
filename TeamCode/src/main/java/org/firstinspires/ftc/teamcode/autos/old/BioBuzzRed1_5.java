@@ -16,12 +16,12 @@ import org.firstinspires.ftc.teamcode.autos.AutoShotTuning;
 
 import java.util.function.LongSupplier;
 
-/** Shoot, collect on path 1, drive path 2, shoot again, then drive path 3. */
+/** Shoot, collect from the corner, return for the second feed, then park. */
 @Autonomous(name = "BioBuzzRed1.5")
 public class BioBuzzRed1_5 extends GuardedAuto {
-    private Path path1;
-    private Path path2;
-    private Path path3;
+    private Path pickupPath;
+    private Path returnPath;
+    private Path parkPath;
     private Pose firstShotPose;
     private Pose secondShotPose;
     private final PoseFactory poses = PoseFactory.degrees();
@@ -50,28 +50,25 @@ public class BioBuzzRed1_5 extends GuardedAuto {
 
     @Override
     protected void initializeAuto() {
-        Pose startPose = pose(58.4934, 9.0389, -90.0);
-        Pose path1End = pose(10.7034, 8.5727, -165.0);
-        Pose path1Control1 = pose(34.4053, 12.9376, 0.0);
-        Pose path2Start = pose(10.7034, 8.5727, -115.0);
-        Pose path2End = pose(58.1696, 132.804, 90.0);
-        Pose path2Control1 = pose(64.9361, 49.5595, 0.0);
-        Pose path2Control2 = pose(-0.2438, 135.2562, 0.0);
-        Pose path2Control3 = pose(63.3781, 115.8686, 0.0);
-        Pose path3End = pose(12.3128, 115.8693, 4.3906);
-        Pose path3Control1 = pose(57.986, 119.3084, 0.0);
-        firstShotPose = startPose;
-        secondShotPose = path2End;
+        firstShotPose = pose(58.4934, 9.0389, -90.0);
+        // Curve away from the wall as the 18 in chassis turns toward the corner balls.
+        Pose pickup = pose(13.5, 13.5, -165.0);
+        Pose collectionControl = pose(34.0, 22.0, 0.0);
+        // Return to the near side of the HIVE. The old far-wall approach ran through a FLOWER.
+        secondShotPose = pose(58.5, 12.0, -90.0);
+        Pose park = pose(14.5, 108.0, 4.3906);
 
         initializeShooter(nanoTime);
         initializeIntake();
-        initializeFollower(startPose);
-        follower.holdEnd.set(false);
+        // Limit approach speed near the corner so the intake can collect without a wall strike.
+        initializeFollower(firstShotPose, 28.0);
+        follower.holdEnd.set(true);
         setPhase("INIT path construction");
-        path1 = Paths.curve(startPose, path1Control1, path1End).linear(startPose, path1End);
-        path2 = Paths.curve(path2Start, path2Control1, path2Control2, path2Control3, path2End)
-                .linear(path2Start, path2End);
-        path3 = Paths.curve(path2End, path3Control1, path3End).reverseTangent();
+        pickupPath = Paths.curve(firstShotPose, collectionControl, pickup).linear(firstShotPose, pickup);
+        returnPath = Paths.curve(pickup, collectionControl, secondShotPose).linear(pickup, secondShotPose);
+        // Cross toward the loading zone before the HIVE bar, then pass between it and the side wall.
+        parkPath = Paths.curve(secondShotPose, pose(26.0, 18.0, 0.0), pose(21.0, 45.0, 0.0),
+                pose(21.0, 94.0, 0.0), park).linear(secondShotPose, park);
         enableManualCaching();
         setPhase("INIT voltage polling");
         shooter.startVoltagePolling();
@@ -87,12 +84,12 @@ public class BioBuzzRed1_5 extends GuardedAuto {
                 shoot(blue ? AutoShotTuning.blueCollectionFirstDegrees : AutoShotTuning.redCollectionFirstDegrees,
                         firstShotPose),
                 new NullCommand(),
-                followPath(path1, 1.0),
-                followPath(path2, 0.0),
+                followPath(pickupPath, 1.0),
+                followPath(returnPath, 0.0),
                 shoot(blue ? AutoShotTuning.blueCollectionSecondDegrees : AutoShotTuning.redCollectionSecondDegrees,
                         secondShotPose),
                 new NullCommand(),
-                followPath(path3, 0.0)));
+                followPath(parkPath, 0.0)));
         // Iterative OpMode evaluates these retained values when telemetry transmits.
         telemetry.addData("Path state", follower::mode);
         telemetry.addData("X (in)", () -> follower.pose().x());
@@ -106,7 +103,7 @@ public class BioBuzzRed1_5 extends GuardedAuto {
     }
 
     private FollowPathCommand followPath(Path path, double intakePower) {
-        return new FollowPathCommand(follower, path, () -> !follower.following(), intake, intakePower,
+        return new FollowPathCommand(follower, path, () -> !follower.isBusy(), intake, intakePower,
                 () -> setPhase("LOOP begin collection route path"), nanoTime, true);
     }
 

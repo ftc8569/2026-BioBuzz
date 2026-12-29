@@ -29,7 +29,6 @@ import org.mockito.Mockito.mock
 import org.mockito.Mockito.`when`
 import org.mockito.Mockito.clearInvocations
 import org.mockito.Mockito.never
-import org.mockito.Mockito.times
 import org.mockito.Mockito.verify
 
 class AutomaticMatchControlTest {
@@ -49,15 +48,20 @@ class AutomaticMatchControlTest {
         val control = AutomaticMatchControl(hardware, SnapshotLocalizer(), TeleOpVision(null), pollen)
         val collect = ControlSnapshot(right_trigger = 1f)
         val shoot = collect.copy(right_bumper = true)
-        assertEquals(0.0, control.update(collect, ControlSnapshot(), false, 3240.0, false, 0.2), 0.0)
-        assertEquals(1.0, control.update(shoot, ControlSnapshot(), true, 3240.0, false, 0.2), 0.0)
+        assertEquals(0.0, control.update(collect, ControlSnapshot(), false, 3240.0, false, 0.2, blockerClosed = true), 0.0)
+        assertEquals(1.0, control.update(shoot, ControlSnapshot(), true, 3240.0, false, 0.2, blockerClosed = true), 0.0)
         assertFalse(control.feed)
     }
 
-    @Test fun movingFeedRequiresTheCalibratedPresetAndDropsOnVisionLoss() {
-        val saved = Calibration.snapshot()
-        try {
-            Calibration(true, 360.0, 0.2, 40.0, 20.0, 80.0, 3240.0).apply()
+    private class Shot {
+        val beams: List<DigitalChannel>
+        val vision: TeleOpVision
+        val control: AutomaticMatchControl
+        private val pollen: PollenSensors
+        private var now = 0L
+        private val shoot = ControlSnapshot(right_bumper = true)
+
+        init {
             val hardware = mock(HardwareMap::class.java)
             val pinpoint = mock(GoBildaPinpointDriver::class.java)
             `when`(pinpoint.deviceStatus).thenReturn(GoBildaPinpointDriver.DeviceStatus.READY)
@@ -73,11 +77,11 @@ class AutomaticMatchControlTest {
                 `when`(beam.state).thenReturn(index != 1)
                 `when`(hardware.tryGet(DigitalChannel::class.java, "pollen$index")).thenReturn(beam)
             }
-            val beams = (1..3).map { hardware.tryGet(DigitalChannel::class.java, "pollen$it")!! }
+            beams = (1..3).map { hardware.tryGet(DigitalChannel::class.java, "pollen$it")!! }
             val tip = 0.3
             val cell = checkNotNull(HiveAutoAim.upperCell(HiveColor.BLUE, tip)).point
             val pose = RobotPose(cell.x - 1.0, cell.y, 0.0)
-            val vision = mock(TeleOpVision::class.java)
+            vision = mock(TeleOpVision::class.java)
             `when`(vision.frame).thenReturn(SnapVisionFrame(
                 packet = SnapScriptPacket(Vec3(0.0, 0.0, 0.0), pose, null, tip, 1.0, false)
             ))
@@ -86,41 +90,71 @@ class AutomaticMatchControlTest {
 
             val localizer = SnapshotLocalizer()
             localizer.capture(MotionState.ofVelocity(Pose.zero(), Velocity(0.0, 2.0, 0.0)))
-            var now = 0L
-            val pollen = PollenSensors(hardware)
-            val control = AutomaticMatchControl(hardware, localizer, vision, pollen) { now }
-            fun sample(time: Long) {
-                now = time
-                pollen.sample(time)
-                clearInvocations(*beams.toTypedArray())
-                control.sample(time)
-                control.samplePinpointReady()
-                beams.forEach { verify(it, never()).state }
-            }
+            pollen = PollenSensors(hardware)
+            control = AutomaticMatchControl(hardware, localizer, vision, pollen) { now }
             sample(0)
-            control.update(ControlSnapshot(), ControlSnapshot(x = true), false, 0.0, false, 0.2)
-            val shoot = ControlSnapshot(right_bumper = true)
-            fun update(time: Long, rpm: Double): Double {
-                sample(time)
-                return control.update(shoot, ControlSnapshot(), true, rpm, true, 0.2)
-            }
+            control.update(ControlSnapshot(), ControlSnapshot(x = true), false, 0.0, false, 0.2, blockerClosed = true)
+        }
 
-            assertEquals(0.0, update(50, 3240.0), 0.0)
-            assertEquals(1.0, update(150, 3240.0), 0.0)
-            assertTrue(control.feed)
-            control.recordRollerCommit(1.0)
-            assertEquals(0.0, update(205, 3240.0), 0.0)
-            assertFalse(control.feed)
-            assertEquals(0.0, update(206, 3262.5), 0.0)
-            assertFalse(control.feed)
-            assertEquals(0.0, update(207, 3240.0), 0.0)
-            assertEquals(1.0, update(307, 3240.0), 0.0)
-            `when`(vision.poseForAim).thenReturn(null)
-            assertEquals(0.0, update(308, 3240.0), 0.0)
-            assertFalse(control.feed)
+        private fun sample(time: Long) {
+            now = time
+            pollen.sample(time)
+            clearInvocations(*beams.toTypedArray())
+            control.sample(time)
+            control.samplePinpointReady()
+            beams.forEach { verify(it, never()).state }
+        }
+
+        fun update(time: Long, rpm: Double = 3240.0, closed: Boolean = true): Double {
+            sample(time)
+            return control.update(shoot, ControlSnapshot(), true, rpm, true, 0.2, closed)
+        }
+    }
+
+    private fun withFirstPulse(test: Shot.() -> Unit) {
+        val saved = Calibration.snapshot()
+        try {
+            Calibration(true, 360.0, 0.2, 40.0, 20.0, 80.0, 3240.0).apply()
+            with(Shot()) {
+                assertEquals(0.0, update(50), 0.0)
+                assertEquals(1.0, update(150), 0.0)
+                assertTrue(control.feed)
+                control.recordRollerCommit(1.0)
+                test()
+            }
         } finally {
             saved.apply()
         }
+    }
+
+    @Test fun movingFeedRequiresTheCalibratedPresetAndDropsOnVisionLoss() = withFirstPulse {
+        assertEquals(0.0, update(205), 0.0)
+        assertFalse(control.feed)
+        assertEquals(0.0, update(206, 3262.5), 0.0)
+        assertFalse(control.feed)
+        assertEquals(0.0, update(207), 0.0)
+        assertEquals(1.0, update(307), 0.0)
+        `when`(vision.poseForAim).thenReturn(null)
+        assertEquals(0.0, update(308), 0.0)
+        assertFalse(control.feed)
+    }
+
+    @Test fun nextPulseRequiresACommittedCloseAndFreshDwell() = withFirstPulse {
+        assertEquals(0.0, update(200, closed = false), 0.0)
+        assertEquals(0.0, update(201, closed = false), 0.0)
+        assertEquals(0.0, update(500, closed = false), 0.0)
+        assertEquals(0.0, update(501), 0.0)
+        assertEquals(1.0, update(601), 0.0)
+    }
+
+    @Test fun pollenGraceBridgesOnlyTheCurrentPulse() = withFirstPulse {
+        `when`(beams.first().state).thenReturn(true)
+        assertEquals(1.0, update(151, closed = false), 0.0)
+        assertEquals(1.0, update(195, closed = false), 0.0)
+        assertEquals(0.0, update(200), 0.0)
+        assertEquals(0.0, update(201), 0.0)
+        assertEquals(0.0, update(301), 0.0)
+        assertFalse(control.feed)
     }
 
     private data class Calibration(

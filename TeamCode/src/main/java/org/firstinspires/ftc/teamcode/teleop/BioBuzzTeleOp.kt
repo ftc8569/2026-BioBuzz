@@ -180,7 +180,7 @@ class BioBuzzTeleOp internal constructor(
 
     override fun onWaitForStart() {
         autoDog?.updateCameraLock()
-        if (gamepad2.y) shooter.confirmBlockerClosed()
+        shooter.sampleBlockerReference(gamepad2.y)
         telemetry.addData("Blocker reference", if (shooter.blockerReferenced) "Closed confirmed" else BLOCKER_REFERENCE_PROMPT)
         telemetry.update()
     }

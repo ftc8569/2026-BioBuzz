@@ -152,6 +152,7 @@ class BioBuzzAutoTest {
             }
             if (!unreferenced) turret.reference()
             if (auto.gamepad2 == null) auto.gamepad2 = com.qualcomm.robotcore.hardware.Gamepad()
+            auto.init_loop()
             auto.gamepad2.y = true
             auto.init_loop()
             auto.gamepad2.y = false

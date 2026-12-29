@@ -84,18 +84,28 @@ class SimStressTest {
     @Test fun `every auto runs twice and reports its outcome`() {
         for (auto in StressAutos.red) for (i in 0..1) {
             val r = StressRun.random(auto, 5, i)
-            if (auto.id == "BioBuzzRed1_5" && i == 0) {
-                // This placement pushes the old collection route outside the first endpoint tolerance.
-                assertTrue(r.error, r.error.startsWith("LOOP collection routine: IllegalStateException: Pedro stopped outside the expected path endpoint"))
-                assertFalse(r.finished)
-                assertFalse(r.ok)
-            } else {
-                assertEquals("${auto.id} run $i: ${r.error}", "", r.error)
-            }
+            assertEquals("${auto.id} run $i: ${r.error}", "", r.error)
             assertEquals(StressTable.unknowns.size, r.values.size)
             assertEquals(auto.fires == null, r.fired == null)
             assertTrue("${auto.id} stays in 30 s", r.finished || r.finishedAt.isNaN())
             auto.fires?.let { assertEquals(r.shots >= it, r.fired) }
+        }
+    }
+
+    @Test fun `collection clears the corner under slower braking and loop stalls`() {
+        val red = StressAutos.red.first { it.id == "BioBuzzRed1_5" }
+        // These placements used to reach the pickup wall at 34 and 40 in/s.
+        for (auto in listOf(red, StressAutos.blueTwins.getValue(red.id))) {
+            for (index in listOf(3, 114)) {
+                val run = StressRun.random(auto, 1228, index)
+                assertTrue("${auto.id} run $index: ${run.error}", run.finished && run.parked)
+                assertEquals(0.0, run.obstacleHit, 0.0)
+                assertEquals(0.0, run.wallHit, 0.0)
+                if (index == 114) {
+                    assertEquals(2, run.pickups)
+                    assertTrue(run.ok)
+                }
+            }
         }
     }
 

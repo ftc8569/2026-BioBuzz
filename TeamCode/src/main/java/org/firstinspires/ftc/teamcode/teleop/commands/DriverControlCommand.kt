@@ -81,7 +81,7 @@ internal class DriverControlCommand(
 
     fun sampleChasePose(pose: Pose, odometryReady: Boolean) {
         chasePoseValid = odometryReady && pose.x().isFinite() && pose.y().isFinite() && pose.heading().isFinite()
-        if (chasePoseValid) autoDog?.update(pose)
+        autoDog?.update(pose.takeIf { chasePoseValid })
     }
 
     val chaseStatus: String
@@ -109,6 +109,7 @@ internal class DriverControlCommand(
     override fun update() {
         if (directDrive) return
         profiler.measure(LoopStage.DRIVE_TOTAL) {
+            if (!automaticMode) updateChassisInputs()
             if (chasing) {
                 rotatingToSavedHive = false
                 if (shootingHold.active) shootingHold.stop()
@@ -122,21 +123,26 @@ internal class DriverControlCommand(
         }
     }
 
+    // Keep button edges and shot release state current even while Auto Dog owns the wheels.
+    private fun updateChassisInputs() {
+        val manualTurn = controls.right_stick_x.toDouble()
+        val wasTracking = hiveAutoAim.enabled
+        hiveAutoAim.buttons(controls.dpad_right, controls.dpad_left, manualTurn)
+        if (wasTracking && abs(manualTurn) > MANUAL_TURN_DEADBAND) manualHiveTakeover = true
+        if (hiveAutoAim.enabled) {
+            manualHiveTakeover = false
+            rotatingToSavedHive = false
+        }
+        if (!shooting) manualHiveTakeover = false
+        updateSavedAim(localizer.pose())
+    }
+
     private fun updateChassisAim() {
         val pose = localizer.pose()
         val forward = -controls.left_stick_y.toDouble()
         val strafe = controls.left_stick_x.toDouble()
         val manualTurn = controls.right_stick_x.toDouble()
         val turningManually = abs(manualTurn) > MANUAL_TURN_DEADBAND
-
-        val wasTracking = hiveAutoAim.enabled
-        hiveAutoAim.buttons(controls.dpad_right, controls.dpad_left, manualTurn)
-        if (wasTracking && turningManually) manualHiveTakeover = true
-        if (hiveAutoAim.enabled) {
-            manualHiveTakeover = false
-            rotatingToSavedHive = false
-        }
-        updateSavedAim(pose)
 
         var turn = manualTurn
         var error: Double? = null
@@ -161,7 +167,6 @@ internal class DriverControlCommand(
             error = hiveAimRequest.error
         }
 
-        if (!shooting) manualHiveTakeover = false
         val stationaryShooting = shooting && !hiveAutoAim.enabled && !manualHiveTakeover
         if (shooting && !shootingHold.active) rotatingToSavedHive = false
         val holding = (stationaryShooting || shootingHold.active) && profiler.measure(LoopStage.DRIVE_HOLD) {

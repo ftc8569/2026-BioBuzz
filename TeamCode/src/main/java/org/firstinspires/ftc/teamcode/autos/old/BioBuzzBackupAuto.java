@@ -8,6 +8,8 @@ import com.pedropathing.paths.Path;
 import org.firstinspires.ftc.teamcode.commands.FollowPathCommand;
 import org.firstinspires.ftc.teamcode.autos.GuardedAuto;
 
+import java.util.function.LongSupplier;
+
 /**
  * Backup auto: one straight line from the start pose to the loading zone, ending facing the
  * alliance wall (LEAVE + PARK). No obstacle avoidance.
@@ -21,6 +23,7 @@ public abstract class BioBuzzBackupAuto extends GuardedAuto {
 
     private final double startX, startY, startHeadingDeg, endHeadingDeg, parkX, parkY;
 
+    private final LongSupplier nanoTime;
     private Path toPark;
 
     /**
@@ -28,7 +31,8 @@ public abstract class BioBuzzBackupAuto extends GuardedAuto {
      * endHeadingDeg is unwrapped (e.g. 180 -> 360) so the turn direction is explicit.
      */
     protected BioBuzzBackupAuto(boolean blue, double startX, double startY, double startHeadingDeg,
-                                double endHeadingDeg, double parkY) {
+                                double endHeadingDeg, double parkY, LongSupplier nanoTime) {
+        this.nanoTime = nanoTime;
         this.startX = startX;
         this.startY = startY;
         this.startHeadingDeg = startHeadingDeg;
@@ -56,7 +60,8 @@ public abstract class BioBuzzBackupAuto extends GuardedAuto {
         telemetry.addData("y", () -> follower.pose().y());
         telemetry.addData("heading (deg)", () -> Math.toDegrees(follower.pose().heading()));
         setPhase("START parking path");
-        startRoutine(new FollowPathCommand(follower, toPark, () -> !follower.following()));
+        startRoutine(new FollowPathCommand(follower, toPark, () -> !follower.following(),
+                null, 0.0, () -> {}, nanoTime));
     }
 
     @Override

@@ -80,7 +80,7 @@ class FlywheelLqrDiagnosticTeleOp : LinearOpMode() {
             telemetry.addLine("Clear the flywheels. Hold RB to capture a trial. Release RB or press A to stop.")
             telemetry.update()
             while (opModeInInit()) {
-                if (gamepad2.y) shooter.confirmBlockerClosed()
+                shooter.sampleBlockerReference(gamepad2.y)
                 telemetry.addData("Blocker reference", if (shooter.blockerReferenced) "Closed confirmed"
                     else BLOCKER_REFERENCE_PROMPT)
                 telemetry.update()

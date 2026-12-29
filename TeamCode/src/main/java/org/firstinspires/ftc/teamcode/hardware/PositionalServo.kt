@@ -35,10 +35,17 @@ internal class PositionalServo(
     private val nanoTime: () -> Long = System::nanoTime
 ) {
     private var reference: Double? = null
+    private var sawRelease = false
     private var lastMotionWrite: Long? = null
     var lastIssued: Double? = null
         private set
     val referenced: Boolean get() = reference != null
+
+    /** A button held through INIT cannot establish the physical starting position. */
+    fun confirmOnPress(pressed: Boolean, position: Double) {
+        if (!pressed) sawRelease = true
+        else if (sawRelease) confirmPosition(position)
+    }
 
     fun confirmPosition(position: Double) {
         require(position in 0.0..1.0)
@@ -62,6 +69,7 @@ internal class PositionalServo(
     }
 
     fun cancel() {
+        sawRelease = false
         reference = null
         lastIssued = null
         lastMotionWrite = null

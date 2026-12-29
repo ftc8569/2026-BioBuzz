@@ -36,6 +36,7 @@ internal class TeleOpAutoDog(
     private val chase = ChaseController()
     /** Made by [reset]; until then there is nothing to update. */
     private var pipeline: AutoDogPipeline? = null
+    private var waitingForPose = false
     private var push = PushWatch(AutoDogTuning.autoPickupDistanceM, AutoDogTuning.pushStopS)
     /** True once a camera frame could be placed on the field. */
     private var sawFrame = false
@@ -56,9 +57,14 @@ internal class TeleOpAutoDog(
 
     /** Build the pipeline with the tuning as it is at START (Panels edits during init apply). */
     fun reset() {
-        pipeline = AutoDogPipeline.fromTuning({ processor.latest }, startAfterSeq = processor.latest?.seq ?: 0L)
-        sawFrame = false
+        startTracking()
         push = PushWatch(AutoDogTuning.autoPickupDistanceM, AutoDogTuning.pushStopS)
+    }
+
+    private fun startTracking() {
+        pipeline = AutoDogPipeline.fromTuning({ processor.latest }, startAfterSeq = processor.latest?.seq ?: 0L)
+        waitingForPose = false
+        sawFrame = false
     }
 
     /** True after the chase gave up on a ball that it pushed and did not collect, until [released]. */
@@ -68,7 +74,16 @@ internal class TeleOpAutoDog(
     fun released() = push.reset()
 
     /** Feed this loop's pose (TeleOp inches/radians) and any new camera frame; then pick a target. */
-    fun update(pose: Pose) {
+    fun update(pose: Pose?) {
+        if (pose == null) {
+            // Never interpolate a capture across lost odometry. Discard the map and every
+            // frame up to recovery, without clearing a latched push timeout.
+            pipeline = null
+            waitingForPose = true
+            sawFrame = false
+            return
+        }
+        if (waitingForPose) startTracking()
         val pipeline = pipeline ?: return
         val now = clock()
         camera?.lock?.update(now)

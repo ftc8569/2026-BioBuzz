@@ -55,7 +55,7 @@ class ShooterMotorDiagnosticTeleOp : OpMode() {
     }
 
     override fun init_loop() {
-        if (gamepad2.y) blocker.confirmPosition(DIAGNOSTIC_BLOCKER_CLOSED)
+        blocker.confirmOnPress(gamepad2.y, DIAGNOSTIC_BLOCKER_CLOSED)
         telemetry.addData("Blocker reference", if (blocker.referenced) "Closed confirmed" else BLOCKER_REFERENCE_PROMPT)
         telemetry.update()
     }

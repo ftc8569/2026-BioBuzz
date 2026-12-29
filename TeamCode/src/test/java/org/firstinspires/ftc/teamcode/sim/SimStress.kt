@@ -141,7 +141,7 @@ object StressAutos {
         StressAuto("RedPreloadParkFar", "Red preload, park far", RedPreloadParkFar::class.java, SimAlliance.RED, preload),
         StressAuto("RedAutoDogTest", "Auto dog: red preload, chase, park", RedAutoDogTest::class.java, SimAlliance.RED, preload, chase),
         StressAuto("BackupAutoRedLeft", "Backup: red left", BackupAutoRedLeft::class.java, SimAlliance.RED, null),
-        StressAuto("BioBuzzRed1_5", "Old: red shoot, collect, shoot", BioBuzzRed1_5::class.java, SimAlliance.RED, 4, corner),
+        StressAuto("BioBuzzRed1_5", "Red shoot, collect, shoot", BioBuzzRed1_5::class.java, SimAlliance.RED, 4, corner),
         StressAuto("BioBuzzAuto", "Old: basic red", BioBuzzAuto::class.java, SimAlliance.RED, preload),
         StressAuto("BasicBlueAuto", "Old: basic blue", BasicBlueAuto::class.java, SimAlliance.BLUE, preload),
     )
@@ -153,7 +153,7 @@ object StressAutos {
         "RedPreloadParkFar" to StressAuto("BluePreloadParkFar", "Blue preload, park far", BluePreloadParkFar::class.java, SimAlliance.BLUE, preload),
         "RedAutoDogTest" to StressAuto("BlueAutoDogTest", "Auto dog: blue preload, chase, park", BlueAutoDogTest::class.java, SimAlliance.BLUE, preload, mirror(chase)),
         "BackupAutoRedLeft" to StressAuto("BackupAutoBlueLeft", "Backup: blue left", BackupAutoBlueLeft::class.java, SimAlliance.BLUE, null),
-        "BioBuzzRed1_5" to StressAuto("BioBuzzAutoBlue", "Old: blue shoot, collect, shoot", BioBuzzAutoBlue::class.java, SimAlliance.BLUE, 4, mirror(corner)),
+        "BioBuzzRed1_5" to StressAuto("BioBuzzAutoBlue", "Blue shoot, collect, shoot", BioBuzzAutoBlue::class.java, SimAlliance.BLUE, 4, mirror(corner)),
     ).toMap()
 }
 

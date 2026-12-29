@@ -2,6 +2,8 @@ package org.firstinspires.ftc.teamcode.teleop.vision
 
 import android.util.Log
 import com.pedropathing.math.Pose
+import com.qualcomm.hardware.gobilda.GoBildaPinpointDriver
+import org.firstinspires.ftc.teamcode.teleop.TeleOpTestRig
 import com.qualcomm.robotcore.hardware.HardwareMap
 import org.firstinspires.ftc.robotcore.external.hardware.camera.WebcamName
 import org.firstinspires.ftc.teamcode.autodog.ballCamera
@@ -223,6 +225,32 @@ class TeleOpAutoDogTest {
         dog.update(zero)
         assertNull(dog.aim)
         assertEquals("no camera frame yet", dog.describeTarget())
+    }
+
+    @Test fun `Pinpoint recovery waits for a new camera frame after the outage`() {
+        val rig = TeleOpTestRig(autoDog = dog, useMatchDefault = true).apply { start() }
+        val pinpoint = rig.hardware.get(GoBildaPinpointDriver::class.java, "pinpoint")
+        val target = center.spot(0.9, 0.0)
+        rig.op.gamepad2.a = true
+        fun tick() {
+            clock += 0.015
+            shoot(center, target)
+            clock += 0.005
+            rig.frame()
+        }
+        try {
+            rig.frame()
+            repeat(10) { tick() }
+            assertNotNull(dog.chasePower())
+            `when`(pinpoint.deviceStatus).thenReturn(GoBildaPinpointDriver.DeviceStatus.CALIBRATING)
+            tick()
+            clock += 0.4
+            `when`(pinpoint.deviceStatus).thenReturn(GoBildaPinpointDriver.DeviceStatus.READY)
+            rig.frame()
+            assertNull(dog.chasePower())
+            repeat(10) { tick() }
+            assertNotNull(dog.chasePower())
+        } finally { rig.op.onStop() }
     }
 
     @Test fun `update before reset does nothing`() {

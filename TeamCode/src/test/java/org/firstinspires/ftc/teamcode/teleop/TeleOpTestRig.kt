@@ -84,6 +84,7 @@ internal class TeleOpTestRig(
     }
 
     fun referenceBlocker() {
+        op.onWaitForStart()
         op.gamepad2.y = true
         op.onWaitForStart()
         op.gamepad2.y = false

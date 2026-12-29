@@ -19,7 +19,6 @@ import org.firstinspires.ftc.teamcode.autodog.CameraLock
 import org.firstinspires.ftc.teamcode.autodog.PedroDogEyes
 import org.firstinspires.ftc.teamcode.autos.AutoDogTestAuto
 import org.firstinspires.ftc.teamcode.autos.GuardedAuto
-import org.firstinspires.ftc.teamcode.autos.old.BioBuzzBackupAuto
 import org.firstinspires.ftc.teamcode.diagnostics.LoopProfiler
 import org.firstinspires.ftc.teamcode.diagnostics.TelemetryRefresh
 import org.firstinspires.ftc.teamcode.pedro.Constants
@@ -109,10 +108,7 @@ class SimAuto(
         fun taking(vararg types: Class<*>) = constructors.firstOrNull { it.parameterTypes.contentEquals(types) }
         val auto = taking(LongSupplier::class.java)?.newInstance(clock)
             ?: taking(Boolean::class.java, LongSupplier::class.java)?.newInstance(false, clock)
-            ?: taking()?.newInstance()?.also {
-                // On the wall clock its timers would hardly move during a run. The backup autos have none.
-                check(it is BioBuzzBackupAuto) { "${type.simpleName} takes no clock" }
-            }
+            ?: error("${type.simpleName} takes no simulation clock")
         return auto as GuardedAuto
     }
 
@@ -148,8 +144,11 @@ class SimAuto(
         auto.hardwareMap = hardware.map
         auto.telemetry = telemetry.telemetry
         withCamera {
-            auto.gamepad2 = Gamepad().apply { x = true; y = true }
+            auto.gamepad2 = Gamepad()
             auto.init()
+            auto.init_loop()
+            auto.gamepad2.x = true
+            auto.gamepad2.y = true
             auto.init_loop() // Centered turret and closed blocker on the simulated robot.
             auto.gamepad2.x = false
             auto.gamepad2.y = false
@@ -264,6 +263,7 @@ class SimTeleOp(
         op.gamepad1 = g1
         op.gamepad2 = g2
         op.configureRobot({ Constants.createPinpointLocalizer(hardware.map) }, { hive?.camera }, { dog }, automaticMode)
+        op.onWaitForStart()
         g2.y = true
         op.onWaitForStart()
         g2.y = false

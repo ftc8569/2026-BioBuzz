@@ -36,7 +36,7 @@ class ShooterSubsystem(
     internal val blockerOpenIssued: Boolean get() = blocker.lastIssued == BLOCKER_OPEN
     internal val blockerClosedIssued: Boolean get() = blocker.lastIssued == BLOCKER_CLOSED
 
-    internal fun confirmBlockerClosed() = blocker.confirmPosition(BLOCKER_CLOSED)
+    internal fun sampleBlockerReference(pressed: Boolean) = blocker.confirmOnPress(pressed, BLOCKER_CLOSED)
 
     internal fun cancelBlockerMotion() {
         blockerControlStarted = false

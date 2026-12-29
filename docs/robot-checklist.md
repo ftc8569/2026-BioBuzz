@@ -17,7 +17,7 @@ Write the results in the form at the end. Coordinates are Pedro's: inches from t
 Sideswipe uses 0.78 closed and 0.65 open over the 500–2500 µs PWM range.
 The blocker and shooter motor diagnostics require confirmation on every INIT.
 
-- [ ] Remove all balls. Verify the blocker is physically closed, then press G2 Y during INIT.
+- [ ] Remove all balls. Release G2 Y during INIT, verify the blocker is physically closed, then press G2 Y.
 - [ ] In Blocker Diagnostic, START commands closed. G1 B requests open and G1 A requests closed. Check for binding. Stop cancels pending commands.
 
 ## 3. Wheels off the floor (5 minutes)
@@ -51,12 +51,14 @@ For shooting autos, set the measured turret ticks per turn and route angle first
 | 2. Backups | 12.7, 106.0 | 128.8, 35.5 |
 | 3. Preload park close | 11.3, 94.2 | 130.2, 47.3 |
 | 4. Auto Dog TEST | 11.3, 94.2 | 130.2, 47.3 |
+| 5. BioBuzzRed1.5 / BioBuzz Auto Blue | 14.5, 108.0 | 127.0, 33.5 |
 
 - [ ] Preload exactly 4 POLLEN. Count how many are fired and how many go in.
 - [ ] Set the robot down square, against something straight: 2 degrees crooked can miss the far LOADING ZONE.
 - [ ] Preload park close: watch the corner near the wall and the end of the HIVE bar.
 - [ ] Auto Dog TEST: note the time from the end of the shot to the first ball seen. It must be under 4 s (`autoNoBallS`).
-- [ ] **Do not run BasicRed, BasicBlue, BioBuzzRed1.5 or BioBuzz Auto Blue.** In the simulator they hit the HIVE frame or a FLOWER at 36 to 52 in/s. The collection routes also miss the second shot window. Their paths must change first.
+- [ ] For the collection routes, recalibrate the second turret angle at the revised shot pose, in inches and degrees. Red is (58.5, 12.0, −90°) and blue is (83.0, 129.5, 90°). The original far-wall calibration no longer applies. Check clearance and both transfer windows in the [desktop replay](simulation.md#collection-routes).
+- [ ] **Do not run BasicRed or BasicBlue.** In the simulator they hit the HIVE frame at about 50 in/s. Their paths must change first.
 
 ## Form
 

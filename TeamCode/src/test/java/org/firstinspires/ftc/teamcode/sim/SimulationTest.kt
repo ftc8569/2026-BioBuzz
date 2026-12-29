@@ -106,7 +106,7 @@ class SimulationTest {
     private val SimPose.blue get() = SimPose(SimWorld.FIELD - x, SimWorld.FIELD - y, h + Math.PI)
     private val close = redPark(11.33, 94.18, 90.0)
     private val far = redPark(12.37, 117.24, -90.0)
-    private val collected = redPark(12.31, 115.87, 4.4)
+    private val collected = redPark(14.5, 108.0, 4.4)
     private val backup = redPark(12.66, 106.0, 180.0)
     private val preloadText = "Shoots the preload standing still, then follows the curve to its parking spot."
 
@@ -125,25 +125,30 @@ class SimulationTest {
     @Test fun `older basic blue`() = auto(BasicBlueAuto::class.java, "Old: basic blue", "Shoots, then drives straight to the parking spot.", "blue", preload, SimPose(132.96, 41.50, Math.PI / 2),
         wallSpeed = 20.0, obstacleContacts = 1, leftWall = false, inHive = 3) // Measured: 52 in/s into the HIVE frame at (102, 99).
 
-    private val collectText = "Shoots, collects two balls, hits a FLOWER and misses the second shot window. Parks after the timeout."
+    private val collectText = "Shoots, collects two balls, returns to shoot at the same HIVE and parks outside the frame."
     /** At the end of path 1, in the corner. */
     private fun wallBalls(blue: Boolean) = listOf(9.0 to 9.0, 5.0 to 7.0).mapIndexed { i, (x, y) ->
         SimBall(i + 1, 'Y', if (blue) SimWorld.FIELD - x else x, if (blue) SimWorld.FIELD - y else y) }
 
-    // Both routes stop just outside the 2 in shot window at the FLOWER. Keep the aim interlock active.
-    private fun skippedSecondShot(run: SimAuto) {
+    private fun checkCollection(run: SimAuto) {
         val reason = run.telemetry["Auto shot"]
         run.trace.check("Picked up both balls", run.world.pickups == 2, "${run.world.pickups}")
-        run.trace.check("Skipped the second feed after the aim timeout",
-            reason == "Aim or spin-up timed out. Continuing the route.", reason ?: "no timeout")
+        run.trace.check("Both feeds qualified", reason == null, reason ?: "no timeout")
     }
 
-    @Test fun `older collecting red`() = auto(BioBuzzRed1_5::class.java, "Old: red shoot, collect, shoot", collectText, "red",
-        2, collected, balls = wallBalls(false), parkInches = 4.0, wallSpeed = 30.0,
-        obstacleContacts = 2, leftWall = false, inHive = 2, extra = ::skippedSecondShot)
-    @Test fun `older collecting blue`() = auto(BioBuzzAutoBlue::class.java, "Old: blue shoot, collect, shoot", collectText, "blue",
-        2, collected.blue, balls = wallBalls(true), parkInches = 4.0, wallSpeed = 30.0,
-        obstacleContacts = 2, leftWall = false, inHive = 2, extra = ::skippedSecondShot)
+    @Test fun `older collecting red`() = auto(BioBuzzRed1_5::class.java, "Red shoot, collect, shoot", collectText, "red",
+        4, collected, balls = wallBalls(false), wallSpeed = 0.0, inHive = 3, extra = ::checkCollection)
+    @Test fun `older collecting blue`() = auto(BioBuzzAutoBlue::class.java, "Blue shoot, collect, shoot", collectText, "blue",
+        4, collected.blue, balls = wallBalls(true), wallSpeed = 0.0, inHive = 3, extra = ::checkCollection)
+
+    @Test fun `a stalled backup route times out on the simulated clock`() {
+        val run = SimAuto(BackupAutoRedLeft::class.java, SimParams(gripAccel = 0.0))
+            .run("Stalled backup", "No traction", "red")
+        assertTrue(run.error, run.error?.contains("Pedro path timed out") == true)
+        assertEquals(8.0, run.world.t, 0.03)
+        assertEquals(null, run.finishedAt)
+        assertTrue(run.motorsOff)
+    }
 
     private val backupText = "One straight line to the loading zone, then holds that pose until Stop. No shot."
     @Test fun `backup red left`() = auto(BackupAutoRedLeft::class.java, "Backup: red left", backupText, "red", 0, backup)

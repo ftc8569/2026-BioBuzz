@@ -77,13 +77,14 @@ abstract class GuardedAuto : OpMode() {
         }
     }
 
-    protected fun initializeFollower(pose: Pose) {
+    @JvmOverloads
+    protected fun initializeFollower(pose: Pose, maxSpeedInchesPerSecond: Double = Double.POSITIVE_INFINITY) {
         phase = "INIT Pedro / Pinpoint"
         val config = Constants.drivetrainConfig
         driveMotorNames = arrayOf(config.frontLeftName.get(), config.frontRightName.get(),
             config.backLeftName.get(), config.backRightName.get())
         pinpoint = hardwareMap.get(GoBildaPinpointDriver::class.java, Constants.localizerConfig.name.get())
-        follower = Constants.create(hardwareMap, ::requirePinpointReady)
+        follower = Constants.create(hardwareMap, ::requirePinpointReady, maxSpeedInchesPerSecond)
         startingPose = pose
     }
 
@@ -136,7 +137,7 @@ abstract class GuardedAuto : OpMode() {
         guarded("INIT turret reference") {
             turret?.reference(gamepad2?.x == true, hubs::clear)
             shooter?.let {
-                if (gamepad2?.y == true) it.confirmBlockerClosed()
+                it.sampleBlockerReference(gamepad2?.y == true)
                 telemetry.addData("Blocker reference", if (it.blockerReferenced) "Closed confirmed" else BLOCKER_REFERENCE_PROMPT)
                 telemetry.update()
             }

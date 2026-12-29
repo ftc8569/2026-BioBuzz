@@ -33,6 +33,7 @@ class BlockerInitTest {
         for (motorDiagnostic in listOf(false, true)) {
             val (op, servo) = diagnostic(motorDiagnostic)
             op.init()
+            op.init_loop()
             op.gamepad2.y = true
             op.init_loop()
             verify(servo, never()).setPosition(anyDouble())
@@ -51,6 +52,20 @@ class BlockerInitTest {
             val (op, servo) = diagnostic(motorDiagnostic)
             op.init()
             verify(servo, never()).setPosition(anyDouble())
+            op.stop()
+            verify(servo, never()).setPosition(anyDouble())
+        }
+    }
+
+    @Test fun `holding Y before INIT does not confirm either diagnostic`() {
+        for (motorDiagnostic in listOf(false, true)) {
+            val (op, servo) = diagnostic(motorDiagnostic)
+            op.gamepad2.y = true
+            op.init()
+            repeat(3) { op.init_loop() }
+            op.start()
+            op.gamepad1.b = true
+            op.loop()
             op.stop()
             verify(servo, never()).setPosition(anyDouble())
         }
@@ -81,6 +96,7 @@ class BlockerInitTest {
         val second = op.hardwareMap.get(DcMotorEx::class.java, "shooter2")
         op.init()
         verify(hub).bulkCachingMode = LynxModule.BulkCachingMode.OFF
+        op.init_loop()
         op.gamepad2.y = true
         op.init_loop()
         op.start()
@@ -114,6 +130,7 @@ class BlockerInitTest {
             val (op, servo) = diagnostic(motorDiagnostic)
             op.init()
             verify(servo, never()).setPosition(anyDouble())
+            op.init_loop()
             op.gamepad2.y = true
             op.init_loop()
             op.start()
