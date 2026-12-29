@@ -29,3 +29,20 @@ The figures above predate BlazeFTC. **BioBuzz Blaze TeleOp** runs the same match
 Pedro configures and zeros Pinpoint before streaming starts. The bridge reads the READY word from the same packet as pose and velocity because BlazeFTC's standard PositionData omits it. Verify the callback property, 40-byte packet prefix and READY bit before upgrading BlazeFTC. A missing, faulted, nonfinite or older-than-20-ms sample makes pose unavailable to assisted controls. Age starts at callback receipt, so it excludes any upstream transport delay.
 
 For a hardware comparison, first verify READY, axis directions, stop and repeated INIT on a secured robot. Compare equal driving and aiming intervals with the same camera state and logging level. Check loop p95 and worst interval alongside mean work. In Blaze mode the Pinpoint timing measures snapshot access only. It cannot measure physical I2C latency or establish an end-to-end speedup on its own.
+
+### Blaze run on December 29, 2026
+
+The full APK from `bced798` loaded the Blaze native library and cleared the older Sloth overlay. Rust logged Pinpoint packets. The webcam permission request failed again. The OpMode and Blaze callback thread stopped cleanly. The [capture](control-hub.csv) includes 39 detailed windows from 13:58:47.191 through 13:59:26.333, including the transition into detailed logging. Earlier light-logging frames have no timing records.
+
+| Metric | Roundtrip | Blaze |
+| --- | ---: | ---: |
+| Profiled loops | 3,408 | 2,602 |
+| Mean interval | 13.23 ms | 15.43 ms |
+| Median window p95 | 46.59 ms | 60.42 ms |
+| Longest interval | 86.27 ms | 108.05 ms |
+| Mean input read phase | 7.16 ms | 7.35 ms |
+| Mean Pinpoint access | 5.41 ms | 0.014 ms |
+| Mean field plot per publish | 6.81 ms | 10.10 ms |
+| Mean telemetry update per publish | 13.77 ms | 15.06 ms |
+
+Blaze reduced time spent waiting for pose in the foreground. The measured mean loop interval increased by 16.6%. The slowest window included a 68.73 ms field plot and a 35.18 ms telemetry update. Window summaries cannot tell whether those peaks occurred on the same frame. Driver inputs differed and the logs do not report the proportion of fresh READY packets. Compare with identical inputs and lightweight loop logging before using Blaze for matches.
