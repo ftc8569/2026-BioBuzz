@@ -160,8 +160,11 @@ pauses when the blocker is moving. Holding both controls overrides the
 storage-full cutoff while waiting for a shot, and timed feeding takes
 over when the shot qualifies. Both sticks remain available while shooting. G1 A cancels
 mechanism output while held. G1 left trigger reverses the rollers when a shot
-isn't requested. D-pad up/down adjusts the flywheel preset, and G2 X confirms
-turret center. The shot gate requires detected pollen, a fresh synchronized
+isn't requested. Both match TeleOps start at **1,850 RPM**. D-pad up/down
+adjusts the flywheel preset, and G2 X confirms turret center. The extra
+1,850 RPM step sits between 1,845 and 1,867.5 RPM. In chassis-aim mode,
+manual Y uses the same fraction of 4,500 RPM (about 41% power initially).
+The automatic feed gate still requires the calibrated RPM, initially 3,240. The shot gate requires detected pollen, a fresh synchronized
 HIVE observation, a ready Pinpoint, agreement with the fused pose, a reachable turret angle
 inside the calibrated shot range, and live flywheel RPM. Aim and RPM must
 hold for 100 ms before feeding. Each new pulse requires a committed close command

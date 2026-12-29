@@ -192,7 +192,7 @@ class TeleOpHardwareTest {
         try {
             r.op.gamepad1.left_stick_y = -0.5f
             r.op.gamepad1.right_bumper = true
-            `when`(r.motors[0].velocity).thenReturn(1512.0) // 3240 RPM at 28 counts/rev.
+            `when`(r.motors[0].velocity).thenReturn(1850.0 * 28 / 60) // At the default TeleOp target.
             r.frame()
             r.motors.take(4).forEach { verify(it).power = 0.45 }
             verify(r.motors[4]).setPower(doubleThat { it > 0.0 })
@@ -241,8 +241,8 @@ class TeleOpHardwareTest {
         r.compute()
         r.verifyNoHardware()
         r.commit()
-        verify(r.motors[4]).power = eq(0.72, 1e-9)
-        verify(r.motors[5]).power = eq(0.72, 1e-9)
+        verify(r.motors[4]).power = eq(1850.0 / 4500.0, 1e-9)
+        verify(r.motors[5]).power = eq(1850.0 / 4500.0, 1e-9)
         verify(r.servo).position = 0.65
         verifyNoMoreInteractions(*r.motors.toTypedArray(), r.servo, r.physical, r.hub)
         verify(r.telemetry).addData("Shooting position hold", true)
