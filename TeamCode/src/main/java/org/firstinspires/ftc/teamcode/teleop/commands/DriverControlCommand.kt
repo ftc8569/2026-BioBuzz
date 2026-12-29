@@ -37,7 +37,7 @@ internal class DriverControlCommand(
 ) : Command() {
     private var controls = ControlSnapshot()
     private var aimPressed = false
-    private var chasePoseValid = false
+    private var poseValid = false
     private var shooting = false
     private var previousSavePressed = false
     private var previousAimPressed = false
@@ -75,19 +75,19 @@ internal class DriverControlCommand(
             abs(g1.left_stick_y) <= MANUAL_DRIVE_DEADBAND && abs(g1.left_stick_x) <= MANUAL_DRIVE_DEADBAND &&
             abs(g1.right_stick_x) <= MANUAL_TURN_DEADBAND
         chasingTarget = false
-        chasePoseValid = false
+        poseValid = false
         if (!chasing) autoDog?.released()
     }
 
-    fun sampleChasePose(pose: Pose, odometryReady: Boolean) {
-        chasePoseValid = odometryReady && pose.x().isFinite() && pose.y().isFinite() && pose.heading().isFinite()
-        autoDog?.update(pose.takeIf { chasePoseValid })
+    fun samplePose(pose: Pose, odometryReady: Boolean) {
+        poseValid = odometryReady && pose.x().isFinite() && pose.y().isFinite() && pose.heading().isFinite()
+        autoDog?.update(pose.takeIf { poseValid })
     }
 
     val chaseStatus: String
         get() = when {
             !chasing -> "ready"
-            !chasePoseValid -> "STOPPED (Pinpoint unavailable)"
+            !poseValid -> "STOPPED (Pinpoint unavailable)"
             pollen.full -> "STOPPED (storage full)"
             !chasingTarget -> "STOPPED"
             else -> "CHASING"
@@ -113,7 +113,7 @@ internal class DriverControlCommand(
             if (chasing) {
                 rotatingToSavedHive = false
                 if (shootingHold.active) shootingHold.stop()
-                val power = if (chasePoseValid && !pollen.full) autoDog?.chasePower() else null
+                val power = if (poseValid && !pollen.full) autoDog?.chasePower() else null
                 chasingTarget = power != null && autoDog?.aim != null && !autoDog.gaveUp
                 drive.driveChase(power ?: DrivePower.STOP)
                 headingError = null
@@ -143,6 +143,14 @@ internal class DriverControlCommand(
         val strafe = controls.left_stick_x.toDouble()
         val manualTurn = controls.right_stick_x.toDouble()
         val turningManually = abs(manualTurn) > MANUAL_TURN_DEADBAND
+
+        if (!poseValid) {
+            rotatingToSavedHive = false
+            headingError = null
+            if (shootingHold.active) shootingHold.stop()
+            drive.drive(forward, strafe, manualTurn)
+            return
+        }
 
         var turn = manualTurn
         var error: Double? = null
@@ -177,14 +185,14 @@ internal class DriverControlCommand(
     }
 
     private fun updateSavedAim(pose: Pose) {
-        if (controls.x && !previousSavePressed) {
+        if (poseValid && controls.x && !previousSavePressed) {
             savedHiveLocation = pose
             savedHiveHeading = null
             rotatingToSavedHive = false
         }
         previousSavePressed = controls.x
         // Gamepad 1 Y is reserved for hold-to-run manual shooting.
-        if (aimPressed && !previousAimPressed) {
+        if (poseValid && aimPressed && !previousAimPressed) {
             hiveAutoAim.cancel()
             savedHiveHeading = savedHiveLocation?.let { atan2(it.y() - pose.y(), it.x() - pose.x()) }
             rotatingToSavedHive = savedHiveHeading != null

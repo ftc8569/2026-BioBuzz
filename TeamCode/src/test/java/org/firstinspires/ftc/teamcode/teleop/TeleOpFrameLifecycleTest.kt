@@ -24,7 +24,10 @@ class TeleOpFrameLifecycleTest {
                 { r.op.gamepad1.left_stick_y = -.25f },
                 { r.op.gamepad1.left_stick_y = -.5f; r.displayNanos += 200_000_000 }
             )
-            assertEquals(listOf("telemetry", "read", "write", "telemetry", "read", "write", "telemetry"), events)
+            // INIT first sees Y released, then a separate press confirms the closed blocker.
+            val init = listOf("telemetry", "telemetry")
+            val frame = listOf("read", "write", "telemetry")
+            assertEquals(init + frame + frame, events)
             now += 1_000_000_000
             val stages = r.profiler.snapshotIfDue()!!.associateBy { it.stage }
             assertEquals(2L, stages.getValue(LoopStage.COMPUTE).calls)

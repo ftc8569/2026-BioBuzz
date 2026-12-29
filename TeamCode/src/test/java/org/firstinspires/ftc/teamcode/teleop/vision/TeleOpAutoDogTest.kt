@@ -227,6 +227,45 @@ class TeleOpAutoDogTest {
         assertEquals("no camera frame yet", dog.describeTarget())
     }
 
+    @Test fun `pose recovery keeps the mode selected at START`() {
+        AutoDogTuning.chaseMode = "nectar"
+        start()
+        AutoDogTuning.chaseMode = "ball"
+        dog.update(null)
+        dog.update(zero)
+        run(10, center, zero, center.spot(0.9, 0.0))
+        assertEquals("nectar", dog.chaseModeLabel)
+        assertNull(dog.aim)
+    }
+
+    @Test fun `pose loss forgets the old ball timer but preserves a latched push stop`() {
+        val saved = AutoDogTuning.autoPickupDistanceM
+        try {
+            AutoDogTuning.autoPickupDistanceM = 1.0
+            start()
+            fun detect() = run(10, center, zero, center.spot(0.9, 0.0))
+            detect()
+            assertNotNull(dog.chasePower())
+            dog.update(null)
+            clock += AutoDogTuning.pushStopS + 0.2
+            dog.update(zero)
+            detect()
+            assertNotNull("the new ball starts a new push interval", dog.chasePower())
+            clock += AutoDogTuning.pushStopS + 0.2
+            detect()
+            assertNull(dog.chasePower())
+            assertTrue(dog.gaveUp)
+            dog.update(null)
+            dog.update(zero)
+            detect()
+            assertNull(dog.chasePower())
+            dog.released()
+            assertNotNull(dog.chasePower())
+        } finally {
+            AutoDogTuning.autoPickupDistanceM = saved
+        }
+    }
+
     @Test fun `Pinpoint recovery waits for a new camera frame after the outage`() {
         val rig = TeleOpTestRig(autoDog = dog, useMatchDefault = true).apply { start() }
         val pinpoint = rig.hardware.get(GoBildaPinpointDriver::class.java, "pinpoint")

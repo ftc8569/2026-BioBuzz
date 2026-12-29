@@ -112,6 +112,12 @@ class AutoDogPipeline(
     private var lastSeq = startAfterSeq
     private var lastTickAt = Double.NEGATIVE_INFINITY
 
+    /** Drop the map, pose history and old frames while retaining the configuration selected at START. */
+    internal fun restartTracking() = AutoDogPipeline(
+        intrinsics, mount, cfg, targeting, selector.mode, frames,
+        viewRangeM, maxTargetAgeS, startAfterSeq = frames()?.seq ?: 0L
+    ).also { it.allowed = allowed }
+
     /** [now] is on the System.nanoTime clock in seconds, as the frames' capture times are. */
     fun update(now: Double, rx: Double, ry: Double, theta: Double): Aim? {
         tracker.poses.add(now, rx, ry, theta)

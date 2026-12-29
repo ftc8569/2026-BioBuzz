@@ -258,7 +258,7 @@ class BioBuzzTeleOp internal constructor(
             } ?: true
             val pose = snapshotLocalizer.pose()
             vision.update(pose, odometryMillis, projectForAim, odometryReady)
-            driver.sampleChasePose(pose, odometryReady)
+            driver.samplePose(pose, odometryReady)
         }
     }
 

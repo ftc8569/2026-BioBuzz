@@ -45,7 +45,7 @@ internal class TeleOpAutoDog(
     private var robotTheta = 0.0
 
     /** The ball or group to chase, or null when there is nothing fresh to chase. */
-    val aim: Aim? get() = pipeline?.aim
+    val aim: Aim? get() = if (waitingForPose) null else pipeline?.aim
 
     val cameraStatus: String
         get() = camera?.status ?: "not opened"
@@ -57,11 +57,7 @@ internal class TeleOpAutoDog(
 
     /** Build the pipeline with the tuning as it is at START (Panels edits during init apply). */
     fun reset() {
-        startTracking()
         push = PushWatch(AutoDogTuning.autoPickupDistanceM, AutoDogTuning.pushStopS)
-    }
-
-    private fun startTracking() {
         pipeline = AutoDogPipeline.fromTuning({ processor.latest }, startAfterSeq = processor.latest?.seq ?: 0L)
         waitingForPose = false
         sawFrame = false
@@ -76,14 +72,16 @@ internal class TeleOpAutoDog(
     /** Feed this loop's pose (TeleOp inches/radians) and any new camera frame; then pick a target. */
     fun update(pose: Pose?) {
         if (pose == null) {
-            // Never interpolate a capture across lost odometry. Discard the map and every
-            // frame up to recovery, without clearing a latched push timeout.
-            pipeline = null
+            // Ball IDs restart with the map. Only an already latched stop survives pose loss.
+            if (!gaveUp) push.reset()
             waitingForPose = true
             sawFrame = false
             return
         }
-        if (waitingForPose) startTracking()
+        if (waitingForPose) {
+            pipeline = pipeline?.restartTracking()
+            waitingForPose = false
+        }
         val pipeline = pipeline ?: return
         val now = clock()
         camera?.lock?.update(now)

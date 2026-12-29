@@ -1,5 +1,6 @@
 package org.firstinspires.ftc.teamcode.teleop
 
+import com.pedropathing.math.Pose
 import dev.nextftc.core.commands.CommandManager
 import org.firstinspires.ftc.teamcode.autodog.Aim
 import org.firstinspires.ftc.teamcode.autodog.AutoDogTuning
@@ -137,6 +138,24 @@ class AutoDogTeleOpTest {
         r.displayNanos += 50_000_000L
         r.frame()
         verify(r.telemetry).addData("Shooting position hold", true)
+    }
+
+    @Test fun `saving during an invalid chase pose keeps the last good HIVE location`() {
+        val r = TeleOpTestRig(autoDog = dog(DrivePower(0.3, 0.0, 0.0), ball)).apply { start() }
+        r.op.gamepad1.x = true
+        r.frame()
+        r.op.gamepad1.x = false
+        r.frame()
+        r.op.gamepad2.a = true
+        r.pose = Pose(Double.NaN, 0.0, 0.0)
+        r.op.gamepad1.x = true
+        r.frame()
+        r.op.gamepad2.a = false
+        r.pose = Pose(0.0, 5.0, 0.0)
+        r.op.gamepad2.y = true
+        r.displayNanos += 50_000_000L
+        r.frame()
+        verify(r.telemetry).addData("Blue Hive Heading (rad)", -Math.PI / 2)
     }
 
     @Test fun `a lost Pinpoint stops an active chase on that frame`() {
