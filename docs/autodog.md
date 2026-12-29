@@ -111,7 +111,8 @@ with nothing loaded from the internet. It shows:
 - the camera's exposure, gain and white balance (`camLock`, `camExposureMs`, `camGain`,
   `camWhiteBalanceK`), applied at once, with the range that the camera takes. They only count while
   `camLock` is on; 0 is the camera's own choice. They last until the robot code restarts, so
-  put good values into `AutoDogTuning`;
+  put good values into `AutoDogTuning`. The exposure bar (0.5 to 50 ms) changes the exposure while
+  you drag it, and turns `camLock` on;
 - an input for every threshold of `AutoDogVision`. A change applies at once and lasts
   until the OpMode stops. Only the camera settings and these detector thresholds can be set from the web: nothing
   there drives the robot. To keep a value, put it into the defaults of `AutoDogVision`.
@@ -287,9 +288,9 @@ frames, not the real camera.
   error moves a far ball a long way. Check it by placing a ball at a measured spot and
   comparing the "Target" telemetry with the tape measure.
 - **Camera lock.** A webcam picks its exposure and white balance from what is in view, so the
-  same ball changes color as the robot turns. Both auto dog OpModes hold the exposure, gain
-  and white balance that the camera chose about 1.5 s after its stream starts (`camLock`,
-  `camSettleS` in `AutoDogTuning`; telemetry line "Camera lock"). Point the robot at the FIELD
+  same ball changes color as the robot turns. About 1.5 s after the stream starts, the auto dog OpModes
+  hold the exposure and gain set in `AutoDogTuning` (5 ms, gain 205) and the white balance that
+  the camera chose (`camLock`, `camSettleS`; telemetry line "Camera lock"). 0 keeps the camera's own choice. Point the robot at the FIELD
   while it is in init. To use the same picture at every match, read the three values from the
   telemetry once under the venue's lights and enter them as `camExposureMs`, `camGain` and
   `camWhiteBalanceK`. A control the camera does not have is reported as "not lockable".

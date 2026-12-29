@@ -30,6 +30,9 @@ object AutoDogWebPage {
   #params .group { grid-column: 1 / -1; color: #9aa4b2; margin-top: 4px; font-weight: 600; }
   #camset label.changed input, #params label.changed input { border-color: #f2cc60; }
   #msg, #cmsg { min-height: 1.4em; }
+  #exposure { display: flex; align-items: center; gap: 10px; margin: 4px 0 8px; }
+  #exposure input { flex: 1; min-width: 0; height: 28px; }
+  #exposure output { min-width: 64px; text-align: right; font-variant-numeric: tabular-nums; }
   button { font: inherit; background: #2f3743; color: #e6e9ee; border: 1px solid #3a4250; border-radius: 4px; padding: 3px 10px; }
 </style></head><body>
 <header><b>Auto Dog Diagnostics</b><div id="status">connecting...</div>
@@ -38,6 +41,7 @@ object AutoDogWebPage {
   <section><h2>Camera, as the detector sees it</h2><canvas id="cam" width="1280" height="720"></canvas>
     <div id="seen"></div>
     <h2 style="margin-top:10px">Camera settings (apply at once while camLock is on; 0: the camera's own choice)</h2>
+    <label id="exposure">Exposure <input type="range" id="expbar" min="0.5" max="50" step="0.5"><output id="expval"></output></label>
     <div id="cmsg"></div><div id="camset"></div><div id="camlim"></div></section>
   <section><h2>Field map (meters, origin at a field corner)</h2><canvas id="map" width="600" height="600"></canvas>
     <div id="aim"></div></section>
@@ -166,9 +170,34 @@ function showCamera(c, lim) {
     if (inp !== document.activeElement) { if (inp.type === 'checkbox') inp.checked = c[name]; else inp.value = c[name]; }
   });
   camBuilt = true;
+  showExposure(c, lim);
   el('camlim').textContent = lim ? 'This camera takes: ' + Object.keys(lim).map(function (n) {
     return n + ' ' + (lim[n] ? lim[n][0] + ' to ' + lim[n][1] : 'not at all'); }).join(', ') : '';
 }
+// The exposure bar. It sends while it is dragged: one request at a time, and always the newest value.
+var expBusy = false, expNext = null, expTouched = 0;
+function expText(ms) { return ms > 0 ? ms.toFixed(1) + ' ms' : 'auto'; }
+function showExposure(c, lim) {
+  var r = lim && lim.camExposureMs, bar = el('expbar');
+  if (r && r[1] > r[0]) { bar.min = Math.max(0.5, Math.ceil(r[0] * 2) / 2); bar.max = Math.min(50, r[1]); }
+  if (expBusy || Date.now() - expTouched < 1000) return; // an older state must not pull the bar back
+  if (c.camExposureMs > 0) bar.value = c.camExposureMs;
+  el('expval').textContent = c.camLock ? expText(c.camExposureMs) : 'auto';
+}
+function sendExposure() {
+  if (expBusy || expNext === null) return;
+  var v = expNext, x = new XMLHttpRequest(); expNext = null; expBusy = true;
+  x.open('POST', '/camera'); x.timeout = 2500;
+  x.setRequestHeader('Content-Type', 'application/x-www-form-urlencoded');
+  function done(ok, text) { el('cmsg').className = ok ? 'ok' : 'bad'; el('cmsg').textContent = text;
+    expBusy = false; expTouched = Date.now(); sendExposure(); }
+  x.onload = function () { var ok = x.status === 200; done(ok, ok ? 'camExposureMs = ' + v + ', camLock on' : 'refused: ' + x.status); };
+  x.onerror = x.ontimeout = function () { done(false, 'no answer from the robot'); };
+  x.send('camLock=true&camExposureMs=' + encodeURIComponent(v)); // the exposure only counts while the lock is on
+}
+el('expbar').oninput = function () {
+  expTouched = Date.now(); expNext = this.value; el('expval').textContent = expText(Number(this.value)); sendExposure();
+};
 function sendCamera(name, value, lab) {
   var x = new XMLHttpRequest(); x.open('POST', '/camera');
   x.setRequestHeader('Content-Type', 'application/x-www-form-urlencoded');

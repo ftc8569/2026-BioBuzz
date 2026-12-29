@@ -115,6 +115,12 @@ class AutoDogWebTest {
     }
 
     @Test
+    fun `the page has an exposure bar that also turns the lock on`() {
+        assertTrue(AutoDogWebPage.HTML.contains("<input type=\"range\" id=\"expbar\""))
+        assertTrue(AutoDogWebPage.HTML.contains("'camLock=true&camExposureMs='"))
+    }
+
+    @Test
     fun `the camera settings can be set, all or none, and nothing else of the tuning`() {
         val t = AutoDogTuning
         val saved = t.cameraLock()

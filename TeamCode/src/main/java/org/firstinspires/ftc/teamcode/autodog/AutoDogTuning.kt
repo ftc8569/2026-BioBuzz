@@ -37,11 +37,12 @@ object AutoDogTuning {
      * so that the picture does not change with what is in view (see CameraLock). Point the robot
      * at the FIELD in init. A value of 0 below keeps what the camera chose; set one to force it.
      */
-    // TEMPORARY, off for a test: with the lock on (15.6 ms, gain 0) the picture on the robot was almost black.
-    @JvmField var camLock = false
+    @JvmField var camLock = true
     @JvmField var camSettleS = 1.5
-    @JvmField var camExposureMs = 0.0
-    @JvmField var camGain = 0
+    // 5 ms and gain 205 gave the best picture of 25 settings tried indoors on 2026-12-29. It is not a full
+    // tune: the count of balls still changed from frame to frame. At gain 0 the picture is almost black.
+    @JvmField var camExposureMs = 5.0
+    @JvmField var camGain = 205
     @JvmField var camWhiteBalanceK = 0
 
     fun cameraLock() = CameraLockSettings(camLock, camSettleS, camExposureMs, camGain, camWhiteBalanceK)
