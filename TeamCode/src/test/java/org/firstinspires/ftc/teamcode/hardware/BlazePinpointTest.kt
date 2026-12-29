@@ -7,7 +7,7 @@ import org.junit.Test
 
 class BlazePinpointTest {
     private var now = 100.0
-    private val stream = BlazePinpoint { now }
+    private val stream = BlazeSession { now }
     private val packet = ByteBuffer.allocate(256).order(ByteOrder.LITTLE_ENDIAN)
         .putInt(0, 1).putFloat(16, 254f).putFloat(20, -127f).putFloat(24, 0.5f)
         .putFloat(28, -254f).putFloat(32, 127f).putFloat(36, 1.5f)

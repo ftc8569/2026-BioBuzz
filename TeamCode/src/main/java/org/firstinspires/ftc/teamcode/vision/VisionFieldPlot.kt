@@ -7,12 +7,11 @@ import kotlin.math.cos
 import kotlin.math.sin
 
 /** Append bounded trails at telemetry cadence, even between canvas refreshes. */
-class VisionFieldPlot(private val field: FieldManager) {
+class VisionFieldPlot(private val field: FieldManager, private val maxSamples: Int = 180) {
     companion object {
         const val ODOMETRY = "#00bfff"
         const val LIMELIGHT = "#ff00ff"
         const val FUSED = "#00ff66"
-        private const val MAX_SAMPLES = 180
         private const val MAX_INTERVALS = 8
         private const val TOLERANCE = .1 * METERS_PER_INCH
     }
@@ -65,13 +64,13 @@ class VisionFieldPlot(private val field: FieldManager) {
     }
 
     private inner class Trail(private val color: String) {
-        // Kotlin's deque supports indexed reads without copying all 180 points per refresh.
-        private val points = ArrayDeque<RobotPose>(MAX_SAMPLES)
+        // Kotlin's deque supports indexed reads without copying all points per refresh.
+        private val points = ArrayDeque<RobotPose>(maxSamples)
 
         fun clear() = points.clear()
 
         fun add(pose: RobotPose) {
-            if (points.size == MAX_SAMPLES) points.removeFirst()
+            if (points.size == maxSamples) points.removeFirst()
             points.addLast(pose)
         }
 

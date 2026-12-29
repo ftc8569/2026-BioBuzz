@@ -7,7 +7,9 @@ average, p95, p99, and maximum. Pollen occupancy and automatic match status
 stay visible.
 
 Click **Gamepad 1's right stick** to show detailed per-stage timing, shooter
-and vision readings, and the Panels field plot. This enables Driver Station and Panels updates at up to 20 Hz. Detailed timing reports go to
+and vision readings, and the Panels field plot. Driver Station and Panels update at up to
+10 Hz. The field plot runs on separate frames at up to 5 Hz and retains 45
+samples per trail. Slow loops skip missed updates. Detailed timing reports go to
 the `BioBuzzLoop` Robot Controller log once per second. Only stages that ran
 during the window are listed. Click again to return to quiet mode.
 
@@ -17,6 +19,20 @@ each control frame while aiming or chasing. The chassis-aim mode updates pose ev
 Drive encoder deltas are sampled for chassis-aim details only. Active LQR
 samples the primary flywheel every frame. Beam and turret reads share the hub
 cache with any required motor feedback.
+
+## BioBuzz Blaze TeleOp
+
+Blaze streams Pinpoint and one bulk request at a time per hub. The loop
+installs one snapshot per hub before reading the beam, turret and motor
+inputs. Missing or older-than-20-ms bulk packets trigger a synchronous SDK
+refresh on that hub. A failed refresh stops the OpMode. Pinpoint samples
+are checked every frame and stale poses disable assisted control.
+
+Detailed logging adds cumulative `BioBuzzBlaze` counts for frames, unavailable
+poses, distinct packets used per hub and SDK fallbacks. The hub count is
+the number of snapshots consumed, not the packet rate on the wire.
+The raw callback keys and 34-byte Lynx payload depend on BlazeFTC 0.1.68t
+and SDK 12. Check both when changing either dependency.
 
 ## Scheduler and total-loop measurement
 

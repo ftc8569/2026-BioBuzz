@@ -3,14 +3,14 @@ package org.firstinspires.ftc.teamcode.teleop
 import com.pedropathing.localization.MotionState
 import com.pedropathing.math.Pose
 import org.firstinspires.ftc.teamcode.teleop.vision.TeleOpAutoDog
-import org.firstinspires.ftc.teamcode.hardware.BlazePinpoint
+import org.firstinspires.ftc.teamcode.hardware.BlazeSession
 import org.junit.Assert.*
 import org.junit.Test
 import org.mockito.Mockito.*
 
 class BlazeTeleOpTest {
     private val rig = TeleOpTestRig(runFrameworkLoop = true, useMatchDefault = true)
-    private val stream = mock(BlazePinpoint::class.java)
+    private val stream = mock(BlazeSession::class.java)
 
     init {
         doReturn(stream).`when`(rig.op).createBlaze()
@@ -24,6 +24,8 @@ class BlazeTeleOpTest {
         order.verify(stream).start(rig.hardware)
         order.verify(stream, times(2)).fresh()
         order.verify(stream).close()
+        verify(stream, times(2)).beginFrame()
+        verify(rig.hub, never()).bulkData
         verify(rig.physical, never()).update()
         verify(rig.telemetry).addData("Blaze Pinpoint", "Unavailable or stale")
     }
@@ -34,7 +36,7 @@ class BlazeTeleOpTest {
         doReturn(stream).`when`(chase.op).createBlaze()
         val pose = Pose(1.0, 2.0, 0.0)
         val state = MotionState.zero().withPose(pose)
-        doReturn(BlazePinpoint.Sample(1.0, state), null, BlazePinpoint.Sample(22.0, state))
+        doReturn(BlazeSession.Sample(1.0, state), null, BlazeSession.Sample(22.0, state))
             .`when`(stream).fresh()
         chase.runLoops({ chase.op.gamepad2.a = true }, {}, {})
         val order = inOrder(dog)

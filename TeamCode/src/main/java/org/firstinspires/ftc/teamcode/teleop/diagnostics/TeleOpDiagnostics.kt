@@ -4,7 +4,7 @@ import org.firstinspires.ftc.teamcode.teleop.commands.DriverControlCommand
 import org.firstinspires.ftc.teamcode.teleop.controls.ShooterControls
 import com.bylazar.field.PanelsField
 import com.qualcomm.robotcore.util.RobotLog
-import java.util.Locale
+import kotlin.math.roundToLong
 import org.firstinspires.ftc.robotcore.external.Telemetry
 import com.pedropathing.math.Pose
 import org.firstinspires.ftc.teamcode.subsystems.ShooterSubsystem
@@ -14,6 +14,7 @@ import org.firstinspires.ftc.teamcode.vision.RobotPose
 import org.firstinspires.ftc.teamcode.vision.SnapVisionFrame
 import org.firstinspires.ftc.teamcode.vision.VisionFieldPlot
 import org.firstinspires.ftc.teamcode.hardware.PollenSensors
+import org.firstinspires.ftc.teamcode.hardware.BlazeSession
 
 /** Formats display rows from sampled inputs and cached controller state. */
 internal class TeleOpDiagnostics {
@@ -22,7 +23,7 @@ internal class TeleOpDiagnostics {
     private val timingLabels = LoopStage.entries.map { "Timing: ${it.label}" }
 
     fun initFieldPlot() {
-        fieldPlot = VisionFieldPlot(PanelsField.field)
+        fieldPlot = VisionFieldPlot(PanelsField.field, maxSamples = 45) // Nine seconds at 5 Hz.
     }
 
     fun clearFieldPlot() {
@@ -100,16 +101,32 @@ internal class TeleOpDiagnostics {
         telemetry.addData("Blocker status", shooter.blockerStatus)
     }
 
-    fun addTimingRows(telemetry: Telemetry, profiler: LoopProfiler, detailed: Boolean) {
+    // Avoid a Formatter and four floating-point conversions per stage on the loop thread.
+    private fun StringBuilder.millis(value: Double) {
+        val micros = (value * 1000).roundToLong()
+        append(micros / 1000).append('.')
+        val fraction = micros % 1000
+        if (fraction < 100) append('0')
+        if (fraction < 10) append('0')
+        append(fraction).append(" ms")
+    }
+
+    fun addTimingRows(telemetry: Telemetry, profiler: LoopProfiler, detailed: Boolean, blaze: BlazeSession?) {
         profiler.measure(LoopStage.TIMING_REPORT) {
             profiler.snapshotIfDue(includeStages = detailed)?.let { samples ->
                 timingRows.clear()
                 samples.mapTo(timingRows) { sample ->
                     timingLabels[sample.stage.ordinal] to
-                        String.format(Locale.US, "avg=%.3f ms p95=%.3f ms p99=%.3f ms max=%.3f ms n=%d (tail n=%d)",
-                            sample.averageMs, sample.p95Ms, sample.p99Ms, sample.maxMs, sample.calls, sample.percentileCalls)
+                        buildString(96) {
+                            append("avg=").millis(sample.averageMs)
+                            append(" p95=").millis(sample.p95Ms)
+                            append(" p99=").millis(sample.p99Ms)
+                            append(" max=").millis(sample.maxMs)
+                            append(" n=").append(sample.calls).append(" (tail n=").append(sample.percentileCalls).append(')')
+                        }
                 }
                 if (detailed && timingRows.isNotEmpty()) {
+                    if (blaze != null) RobotLog.ii("BioBuzzBlaze", blaze.summary())
                     RobotLog.ii("BioBuzzLoop", timingRows.joinToString("; ") { "${it.first}: ${it.second}" })
                 }
             }

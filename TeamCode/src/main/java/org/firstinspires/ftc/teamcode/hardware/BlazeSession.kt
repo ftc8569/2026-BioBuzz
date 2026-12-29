@@ -4,6 +4,7 @@ import com.pedropathing.localization.MotionState
 import com.pedropathing.math.Pose
 import com.pedropathing.math.Velocity
 import com.qualcomm.hardware.gobilda.GoBildaPinpointDriver
+import com.qualcomm.hardware.lynx.LynxModule
 import com.qualcomm.robotcore.hardware.HardwareMap
 import dev.anygeneric.blazeftc.BlazeDummyPlug
 import dev.anygeneric.blazeftc.engageBioBuzzPinpoint
@@ -13,15 +14,28 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
 /** One session per OpMode. Only immutable, complete samples cross the JNI thread boundary. */
-internal class BlazePinpoint(private val clockMillis: () -> Double) {
+internal class BlazeSession(private val clockMillis: () -> Double) {
     data class Sample(val millis: Double, val state: MotionState)
 
     @Volatile private var latest: Sample? = null
+
+    private var frames = 0L
+    private var unavailable = 0L
+    private var hubs = emptyList<BlazeBulkReads>()
+    val bulkFallbacks: Long get() = hubs.sumOf { it.fallbacks }
+
+    fun summary() = "frames=$frames pinpointUnavailable=$unavailable " + hubs.joinToString(" ") { it.summary() }
+
+    fun beginFrame() {
+        frames++
+        for (i in hubs.indices) hubs[i].beginFrame()
+    }
 
     fun initialize(hardware: HardwareMap) = BlazeDummyPlug.initializeBlazeFTC(hardware)
 
     fun start(hardware: HardwareMap) {
         engageBioBuzzPinpoint(hardware.get(GoBildaPinpointDriver::class.java, "pinpoint"), ::receive)
+        hubs = BlazeBulkReads.attach(hardware.getAll(LynxModule::class.java), clockMillis)
         BlazeDummyPlug.run(0)
     }
 
@@ -34,8 +48,9 @@ internal class BlazePinpoint(private val clockMillis: () -> Double) {
     }
 
     fun fresh(): Sample? {
-        val sample = latest ?: return null
-        return sample.takeIf { clockMillis() - it.millis in 0.0..20.0 }
+        val sample = latest?.takeIf { clockMillis() - it.millis in 0.0..20.0 }
+        if (sample == null) unavailable++
+        return sample
     }
 
     private fun decode(bytes: ByteArray, millis: Double): Sample? {

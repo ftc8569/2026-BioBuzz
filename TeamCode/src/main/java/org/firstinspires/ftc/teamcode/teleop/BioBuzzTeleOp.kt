@@ -3,7 +3,7 @@ package org.firstinspires.ftc.teamcode.teleop
 import org.firstinspires.ftc.teamcode.diagnostics.TelemetryRefresh
 import org.firstinspires.ftc.teamcode.pedro.SnapshotLocalizer
 import org.firstinspires.ftc.teamcode.pedro.BufferedMecanum
-import org.firstinspires.ftc.teamcode.hardware.BlazePinpoint
+import org.firstinspires.ftc.teamcode.hardware.BlazeSession
 import org.firstinspires.ftc.teamcode.hardware.HardwareFrame
 import org.firstinspires.ftc.teamcode.hardware.BulkInputReader
 import com.bylazar.telemetry.JoinedTelemetry
@@ -57,8 +57,8 @@ open class BioBuzzTeleOp @JvmOverloads internal constructor(
     // Matches start in light logging; press gamepad1 right stick to turn detailed logging on.
     constructor() : this(LoopProfiler(), TelemetryRefresh(), detailedLoggingAtStart = false)
 
-    internal open fun createBlaze(): BlazePinpoint? = null
-    private var blaze: BlazePinpoint? = null
+    internal open fun createBlaze(): BlazeSession? = null
+    private var blaze: BlazeSession? = null
     private var blazeReady = false
     private lateinit var drive: DriveSubsystem
     private lateinit var intake: IntakeSubsystem
@@ -137,7 +137,7 @@ open class BioBuzzTeleOp @JvmOverloads internal constructor(
             driverStation,
             timedTelemetry(PanelsTelemetry.ftcTelemetry, LoopStage.PANELS_TELEMETRY_UPDATE)
         )
-        // Frames are selected by telemetryRefresh (every 50 or 200 ms). A shorter transmission
+        // Frames are selected by telemetryRefresh (every 100 or 200 ms). A shorter transmission
         // interval makes sure each selected frame is sent instead of dropped by timing jitter.
         fullTelemetry?.setMsTransmissionInterval(25)
         configureRobot(
@@ -241,9 +241,13 @@ open class BioBuzzTeleOp @JvmOverloads internal constructor(
         val velocityControl = mechanisms.needsVelocityFeedback
         // Fetch each required hub once, before decoding any cached motor feedback.
         profiler.measure(LoopStage.BULK_READ) {
-            // Beam and turret getters populate the cache on demand on their own hubs.
-            bulkCaching.clear()
-            bulkInputReader.read(includeDiagnostics, velocityControl)
+            val session = blaze
+            if (session != null) {
+                session.beginFrame()
+            } else {
+                bulkCaching.clear()
+                bulkInputReader.read(includeDiagnostics, velocityControl)
+            }
         }
         shooter.beginFrame(readFeedback = velocityControl, includeDiagnostics = includeDiagnostics)
         if (includeDiagnostics && match == null) {
@@ -315,7 +319,12 @@ open class BioBuzzTeleOp @JvmOverloads internal constructor(
     override fun onUpdate() {
         profiler.record(LoopStage.COMPUTE, profiler.nanoTime() - computeStartedNanos)
         hardwareFrame.commit()
-        if (!publishTelemetry) return
+        if (!publishTelemetry) {
+            if (detailedLogging && telemetryRefresh.fieldDue()) {
+                diagnostics.drawField(profiler, vision.odometryFieldPose, vision.frame, vision.fusedFieldPose)
+            }
+            return
+        }
         publishTelemetry = false
         profiler.measure(LoopStage.TELEMETRY_BUILD) {
             telemetry.addData("Loop interval (ms)", "%.2f", profiler.latestIntervalMs)
@@ -332,7 +341,10 @@ open class BioBuzzTeleOp @JvmOverloads internal constructor(
                 )
                 diagnostics.addShooterRows(telemetry, shooter, mechanisms.shooterControls)
             }
-            if (blaze != null) telemetry.addData("Blaze Pinpoint", if (blazeReady) "READY" else "Unavailable or stale")
+            blaze?.let {
+                telemetry.addData("Blaze Pinpoint", if (blazeReady) "READY" else "Unavailable or stale")
+                if (detailedLogging) telemetry.addData("Blaze bulk SDK fallbacks", it.bulkFallbacks)
+            }
             if (!shooter.blockerReferenced) telemetry.addLine("Blocker unconfirmed. Confirm in INIT.")
             flowerDescorer?.let { telemetry.addData("Flower descorer (G1 Back)", it.status) }
             diagnostics.addPollenSlots(telemetry, pollenSensors)
@@ -342,10 +354,9 @@ open class BioBuzzTeleOp @JvmOverloads internal constructor(
                 telemetry.addData("Auto dog (hold G2 A)", "%s: %s", driver.chaseStatus, dog.describeTarget())
                 if (detailedLogging) telemetry.addData("Auto dog camera / mode", "%s / %s", dog.cameraStatus, dog.chaseModeLabel)
             }
-            diagnostics.addTimingRows(telemetry, profiler, detailedLogging)
+            diagnostics.addTimingRows(telemetry, profiler, detailedLogging, blaze)
         }
         profiler.measure(LoopStage.TELEMETRY_UPDATE) { telemetry.update() }
-        if (detailedLogging) diagnostics.drawField(profiler, vision.odometryFieldPose, vision.frame, vision.fusedFieldPose)
     }
 
     private fun updateLoggingToggle(pressed: Boolean) {
@@ -363,10 +374,10 @@ open class BioBuzzTeleOp @JvmOverloads internal constructor(
         }
     }
 
-    /** Light mode: Driver Station only at 5 Hz. Detailed mode: Driver Station + Panels at 20 Hz. */
+    /** Light mode: Driver Station only at 5 Hz. Detailed mode: Driver Station + Panels at 10 Hz. */
     private fun applyLoggingMode() {
         telemetryRefresh.periodNanos =
-            if (detailedLogging) TelemetryRefresh.DETAILED_PERIOD_NANOS else TelemetryRefresh.MATCH_PERIOD_NANOS
+            if (detailedLogging) TelemetryRefresh.TELEOP_DETAIL_NANOS else TelemetryRefresh.MATCH_PERIOD_NANOS
         val target = if (detailedLogging) fullTelemetry else driverStationTelemetry
         if (target != null) telemetry = target
     }
@@ -401,5 +412,5 @@ open class BioBuzzTeleOp @JvmOverloads internal constructor(
 
 @TeleOp(name = "BioBuzz Blaze TeleOp", group = "Experimental")
 class BlazeTeleOp : BioBuzzTeleOp() {
-    override fun createBlaze() = BlazePinpoint { SnapScriptBridge.monotonicMillis() }
+    override fun createBlaze() = BlazeSession { SnapScriptBridge.monotonicMillis() }
 }

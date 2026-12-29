@@ -251,7 +251,7 @@ class TeleOpHardwareTest {
         r.op.gamepad1.x = false
         r.pose = Pose(0.0, 5.0, 0.0)
         r.op.gamepad2.y = true
-        r.displayNanos += 50_000_000
+        r.displayNanos += 100_000_000
         r.frame()
         verify(r.telemetry).addData("Blue Hive Heading (rad)", -Math.PI / 2)
         verify(r.motors[0]).power = eq(0.315, 1e-9)
@@ -274,7 +274,7 @@ class TeleOpHardwareTest {
         verify(r.physical).update()
 
         r.clearHardware()
-        r.displayNanos = 50_000_000L
+        r.displayNanos = 100_000_000L
         r.frame()
         verify(r.hub).bulkData
         r.motors.take(6).filterIndexed { index, _ -> index != 4 }.forEach { verify(it).currentPosition }
@@ -366,7 +366,7 @@ class TeleOpHardwareTest {
         r.op.gamepad1.left_stick_y = -.4f
         r.op.gamepad1.left_stick_x = .2f
         r.op.gamepad1.right_bumper = true
-        r.displayNanos += 50_000_000
+        r.displayNanos += 100_000_000
         r.read()
         r.clearHardware()
         r.compute()
@@ -383,7 +383,7 @@ class TeleOpHardwareTest {
 
         `when`(camera.read()).thenReturn(noVision)
         r.op.gamepad1.dpad_right = false
-        r.displayNanos += 50_000_000
+        r.displayNanos += 100_000_000
         r.clearHardware()
         clearInvocations(r.telemetry)
         r.frame()

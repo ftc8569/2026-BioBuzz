@@ -76,7 +76,7 @@ class AutoDogTeleOpTest {
         r.op.gamepad2.a = true
         r.frame()
         r.op.gamepad2.a = false
-        r.displayNanos += 50_000_000
+        r.displayNanos += 100_000_000
         r.frame()
         r.motors.take(4).forEach { assertEquals(0.0, lastPower(it), 1e-9) }
         assertEquals(0.0, lastPower(r.motors[6]), 1e-9)
@@ -135,7 +135,7 @@ class AutoDogTeleOpTest {
         r.frame()
         clearInvocations(r.telemetry)
         r.op.gamepad1.right_bumper = true
-        r.displayNanos += 50_000_000L
+        r.displayNanos += 100_000_000L
         r.frame()
         verify(r.telemetry).addData("Shooting position hold", true)
     }
@@ -153,7 +153,7 @@ class AutoDogTeleOpTest {
         r.op.gamepad2.a = false
         r.pose = Pose(0.0, 5.0, 0.0)
         r.op.gamepad2.y = true
-        r.displayNanos += 50_000_000L
+        r.displayNanos += 100_000_000L
         r.frame()
         verify(r.telemetry).addData("Blue Hive Heading (rad)", -Math.PI / 2)
     }
