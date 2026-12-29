@@ -35,6 +35,7 @@ import org.firstinspires.ftc.teamcode.teleop.commands.AutomaticMatchControl
 import org.firstinspires.ftc.teamcode.teleop.commands.DriverControlCommand
 import org.firstinspires.ftc.teamcode.teleop.commands.ShooterIntakeCommand
 import org.firstinspires.ftc.teamcode.teleop.controls.ControlSnapshot
+import org.firstinspires.ftc.teamcode.teleop.controls.PressEdge
 import org.firstinspires.ftc.teamcode.teleop.controls.MatchTeleOpTuning
 import org.firstinspires.ftc.teamcode.teleop.controls.ShootingDriveHold
 import org.firstinspires.ftc.teamcode.teleop.diagnostics.TeleOpDiagnostics
@@ -43,12 +44,14 @@ import org.firstinspires.ftc.teamcode.teleop.vision.TeleOpVision
 import org.firstinspires.ftc.teamcode.teleop.vision.TeleOpAutoDog
 
 @TeleOp(name = "BioBuzz NextFTC Kotlin TeleOp")
-class BioBuzzTeleOp internal constructor(
+class BioBuzzTeleOp @JvmOverloads internal constructor(
     private val profiler: LoopProfiler,
     private val telemetryRefresh: TelemetryRefresh,
     detailedLoggingAtStart: Boolean,
     /** Shot, feed and loop timing. The simulator supplies its own clock. */
-    private val nanoTime: () -> Long = System::nanoTime
+    private val nanoTime: () -> Long = System::nanoTime,
+    /** Camera and odometry timestamps must share the SnapScript clock origin. */
+    private val visionMillis: () -> Double = { SnapScriptBridge.monotonicMillis() }
 ) : NextFTCOpMode() {
     // Matches start in light logging; press gamepad1 right stick to turn detailed logging on.
     constructor() : this(LoopProfiler(), TelemetryRefresh(), detailedLoggingAtStart = false)
@@ -66,22 +69,23 @@ class BioBuzzTeleOp internal constructor(
     private var flowerDescorer: FlowerDescorer? = null
     private var automaticMatch: AutomaticMatchControl? = null
     private var pinpointDevice: GoBildaPinpointDriver? = null
-    private var lastOdometryNanos: Long? = null
+    private var lastOdometryNanos = 0L
+    private var sampledOdometry = false
     private val snapshotLocalizer = SnapshotLocalizer()
     private val bulkCaching = HubBulkCaching()
     private val hardwareFrame = HardwareFrame(::readInputs, ::writeOutputs)
     private val diagnostics = TeleOpDiagnostics()
-    private var computeStartedNanos: Long? = null
+    private var computeStartedNanos = 0L
     private var previousDriveEncoderPositions: IntArray? = null
     private val driveEncoderDeltas = IntArray(4)
-    private var g1 = ControlSnapshot()
-    private var g2 = ControlSnapshot()
+    private val g1 = ControlSnapshot()
+    private val g2 = ControlSnapshot()
     private var publishTelemetry = false
     private var detailedLogging = detailedLoggingAtStart
     // Driver Station only, or Driver Station + Panels. Set in onInit; tests inject telemetry directly.
     private var driverStationTelemetry: Telemetry? = null
     private var fullTelemetry: Telemetry? = null
-    private var previousLoggingButton = false
+    private val toggleLogging = PressEdge()
 
     init {
         // NextFTC 1.0.0 also runs the manager's postUpdate. Keep the explicit scheduler
@@ -159,7 +163,7 @@ class BioBuzzTeleOp internal constructor(
         val shooterEncoders = listOf(shooter.primaryEncoder, shooter.flywheels[1])
         val diagnosticMotors = if (automaticMode) shooterEncoders else shooterEncoders + drive.motors.drop(1)
         bulkInputReader = BulkInputReader(hubs, listOf(shooter.primaryEncoder), diagnosticMotors)
-        vision = TeleOpVision(findCamera())
+        vision = TeleOpVision(findCamera(), visionMillis)
         autoDog = findBallCamera()
         pollenSensors = PollenSensors(hardwareMap, MatchTeleOpTuning.useFourthBeam)
         if (automaticMode) {
@@ -190,7 +194,7 @@ class BioBuzzTeleOp internal constructor(
         shooter.startBlockerControl()
         flowerDescorer?.start(gamepad1.back)
         vision.reset()
-        lastOdometryNanos = null
+        sampledOdometry = false
         diagnostics.clearFieldPlot()
         telemetryRefresh.reset()
         profiler.reset()
@@ -208,8 +212,8 @@ class BioBuzzTeleOp internal constructor(
     }
 
     private fun readInputs() = profiler.measure(LoopStage.READ_INPUTS) {
-        g1 = ControlSnapshot.capture(gamepad1)
-        g2 = ControlSnapshot.capture(gamepad2)
+        g1.capture(gamepad1)
+        g2.capture(gamepad2)
         val match = automaticMatch
         driver.sampleControls(g1, g2)
         // Ordinary Sideswipe driving needs no sensor feedback. Chase waits for this frame's pose.
@@ -237,18 +241,18 @@ class BioBuzzTeleOp internal constructor(
         val projectForAim = if (match != null) g1.right_bumper && !g1.a
             else driver.hiveAutoAim.enabled || g1.dpad_right
         val now = profiler.nanoTime()
-        val previous = lastOdometryNanos
         // Keep pose history for the next shot, without an I2C transaction on each idle drive frame.
-        if (match == null || projectForAim || driver.chasing || previous == null || now - previous >= 20_000_000L) {
+        if (match == null || projectForAim || driver.chasing || !sampledOdometry || now - lastOdometryNanos !in 0L until 20_000_000L) {
             sampleOdometryAndVision(projectForAim)
             lastOdometryNanos = profiler.nanoTime()
+            sampledOdometry = true
         }
     }
 
     private fun sampleOdometryAndVision(projectForAim: Boolean) {
         val odometryMillis = profiler.measure(LoopStage.PINPOINT) {
             pinpoint.update()
-            val acquiredAt = SnapScriptBridge.monotonicMillis()
+            val acquiredAt = visionMillis()
             snapshotLocalizer.capture(pinpoint.state())
             acquiredAt
         }
@@ -284,8 +288,7 @@ class BioBuzzTeleOp internal constructor(
     }
 
     override fun onUpdate() {
-        computeStartedNanos?.let { profiler.record(LoopStage.COMPUTE, profiler.nanoTime() - it) }
-        computeStartedNanos = null
+        profiler.record(LoopStage.COMPUTE, profiler.nanoTime() - computeStartedNanos)
         hardwareFrame.commit()
         if (!publishTelemetry) return
         publishTelemetry = false
@@ -320,7 +323,7 @@ class BioBuzzTeleOp internal constructor(
     }
 
     private fun updateLoggingToggle(pressed: Boolean) {
-        if (pressed && !previousLoggingButton) {
+        if (toggleLogging.sample(pressed)) {
             detailedLogging = !detailedLogging
             // Resume deltas from a fresh baseline after diagnostic reads were skipped.
             previousDriveEncoderPositions = null
@@ -332,7 +335,6 @@ class BioBuzzTeleOp internal constructor(
             telemetryRefresh.reset()
             if (telemetry !== previous) telemetry.clearAll()
         }
-        previousLoggingButton = pressed
     }
 
     /** Light mode: Driver Station only at 5 Hz. Detailed mode: Driver Station + Panels at 20 Hz. */

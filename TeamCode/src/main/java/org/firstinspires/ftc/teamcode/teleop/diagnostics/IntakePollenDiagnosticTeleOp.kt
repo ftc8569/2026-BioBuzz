@@ -36,7 +36,7 @@ class IntakePollenDiagnosticTeleOp : LinearOpMode() {
                     for (i in 0..3) {
                         telemetry.addData("pollen${i + 1}", "raw=%s stable=%s", sensors.rawBlocked(i), sensors.occupied(i))
                     }
-                    PollenSlotTelemetry.addRows(telemetry, (0..3).map(sensors::occupied))
+                    PollenSlotTelemetry.addRows(telemetry, sensors)
                     telemetry.addData("Occupied / full", "%d / %s", sensors.occupied, sensors.full)
                     telemetry.update()
                 }

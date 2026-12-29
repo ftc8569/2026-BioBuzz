@@ -124,17 +124,26 @@ class PickupCounter(private val pickupDistance: Double) {
         private set
     private val atIntake = HashSet<Int>()
 
+    internal fun reset() {
+        atIntake.clear()
+        collected = 0
+    }
+
     fun update(rx: Double, ry: Double, balls: List<MapBall>) {
-        val onMap = HashSet<Int>()
-        for (b in balls) {
-            onMap.add(b.id)
-            val d = hypot(b.x - rx, b.y - ry)
-            if (d <= pickupDistance) atIntake.add(b.id)
-            else if (d > 2 * pickupDistance) atIntake.remove(b.id)
+        val pending = atIntake.iterator()
+        while (pending.hasNext()) {
+            val id = pending.next()
+            val ball = balls.firstOrNull { it.id == id }
+            if (ball == null) {
+                collected++
+                pending.remove()
+            } else if (hypot(ball.x - rx, ball.y - ry) > 2 * pickupDistance) {
+                pending.remove()
+            }
         }
-        val gone = atIntake.filter { it !in onMap }
-        collected += gone.size
-        atIntake.removeAll(gone.toSet())
+        for (ball in balls) {
+            if (hypot(ball.x - rx, ball.y - ry) <= pickupDistance) atIntake.add(ball.id)
+        }
     }
 }
 
@@ -186,6 +195,7 @@ class ChaseSession(val limits: ChaseLimits, budgetS: Double = limits.budgetS) {
     fun elapsed(now: Double) = if (startedAt.isNaN()) 0.0 else now - startedAt
 
     fun start(now: Double) {
+        pickups.reset()
         startedAt = now
         lastAimAt = now
         restAt = Double.NaN

@@ -7,8 +7,20 @@ import com.pedropathing.math.Pose
 import com.pedropathing.math.Velocity
 import org.junit.Assert.*
 import org.junit.Test
+import com.pedropathing.tuning.autotune.Tuner
+import java.lang.reflect.Modifier
 
 class PedroFrameTest {
+    @Test fun tuningProceduresHaveStaticEntryPoints() {
+        val entries = Tuning::class.java.declaredMethods.filter { it.isAnnotationPresent(Tuner::class.java) }
+        assertEquals(setOf("mecanumTuner", "pinpointTuner", "foresightTuner", "tests"), entries.map { it.name }.toSet())
+        for (entry in entries) {
+            assertTrue(Modifier.isStatic(entry.modifiers))
+            assertEquals(0, entry.parameterCount)
+            assertNotNull(entry.invoke(null))
+        }
+    }
+
     @Test fun `snapshot localizer keeps captured pose and velocity through repeated Pedro updates`() {
         val localizer = SnapshotLocalizer()
         val state = MotionState.ofVelocity(Pose(4.0, 8.0, 0.5), Velocity(1.0, 2.0, 0.1))
@@ -22,7 +34,11 @@ class PedroFrameTest {
         val drive = BufferedMecanum { powers, _ -> outputs = powers }
         drive.drive(DrivePowers(0.5, 0.25, 0.1), false)
         assertArrayEquals(doubleArrayOf(0.15, 0.85, 0.65, 0.35), outputs, 1e-9)
+        val previous = drive.debug()["wheelPowers"]
+        drive.maxScaling(DrivePowers(0.2, 0.0, 0.0), DrivePowers(0.8, 0.4, 0.2))
+        assertEquals(previous, drive.debug()["wheelPowers"])
         drive.drive(DrivePowers(1.0, 1.0, 1.0), false)
+        assertNotEquals(previous, drive.debug()["wheelPowers"])
         assertArrayEquals(doubleArrayOf(-1.0/3, 1.0, 1.0/3, 1.0/3), outputs, 1e-9)
         drive.stop()
         assertArrayEquals(DoubleArray(4), outputs, 0.0)

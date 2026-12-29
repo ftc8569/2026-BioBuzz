@@ -252,13 +252,7 @@ class ChaseDriver(private val drive: DriveSubsystem, private val intake: IntakeS
     /** Pose and target are in the tracker field frame (m). target is null when there is nothing fresh to chase. */
     fun step(gamepad: Gamepad, rx: Double, ry: Double, theta: Double, target: Pair<Double, Double>?) {
         val tune = AutoDogTuning
-        chase.kTurn = tune.kTurn
-        chase.kForward = tune.kForward
-        chase.kStrafe = tune.kStrafe
-        chase.maxForward = tune.maxForward
-        chase.maxStrafe = tune.maxStrafe
-        chase.maxTurn = tune.maxTurn
-        chase.intakeOffset = tune.intakeOffset
+        chase.applyTuning()
 
         power = DrivePower.STOP
         var intakePower = 0.0

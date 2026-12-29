@@ -17,6 +17,16 @@ class ChaseOdometry(private val localizer: Localizer) {
     fun setStart(xInches: Double, yInches: Double, headingRadians: Double) =
         localizer.setPose(Pose(xInches, yInches, headingRadians))
 
+    /** Standalone modes use center-origin inches, unlike Pedro's corner-origin autos. */
+    internal fun readTracker(): TrackerPose {
+        val p = read()
+        return TrackerPose(
+            p.x() * FieldFrame.INCH + FieldFrame.HALF,
+            p.y() * FieldFrame.INCH + FieldFrame.HALF,
+            p.heading(),
+        )
+    }
+
     /** Asks the Pinpoint for a fresh reading. Call once per loop. */
     fun read(): Pose {
         localizer.update()

@@ -7,25 +7,31 @@ internal class FlowerDescorer private constructor(
     private val left: PositionalServo,
     private val right: PositionalServo
 ) {
-    private var deployed = false
+    private enum class Pose(val left: Double, val right: Double, val status: String) {
+        RETRACTED(0.80, 0.20, "Retract requested"),
+        DEPLOYED(0.5125, 0.4875, "Deploy requested")
+    }
+
+    private var requested = Pose.RETRACTED
     private var previousButton = false
-    val status: String
-        get() = if (deployed) "Deploy requested" else "Retract requested"
+    val status: String get() = requested.status
 
     fun start(button: Boolean) {
         // The operator starts TeleOp with both flowers physically retracted.
-        left.confirmPosition(LEFT_RETRACTED)
-        right.confirmPosition(RIGHT_RETRACTED)
-        deployed = false
+        requested = Pose.RETRACTED
+        left.confirmPosition(requested.left)
+        right.confirmPosition(requested.right)
         previousButton = button
         update(button)
     }
 
     fun update(button: Boolean) {
-        if (button && !previousButton) deployed = !deployed
+        if (button && !previousButton) {
+            requested = if (requested == Pose.DEPLOYED) Pose.RETRACTED else Pose.DEPLOYED
+        }
         previousButton = button
-        left.update(if (deployed) LEFT_DEPLOYED else LEFT_RETRACTED)
-        right.update(if (deployed) RIGHT_DEPLOYED else RIGHT_RETRACTED)
+        left.update(requested.left)
+        right.update(requested.right)
     }
 
     fun cancel() {
@@ -36,10 +42,6 @@ internal class FlowerDescorer private constructor(
     companion object {
         const val LEFT_NAME = "flowerLeft"
         const val RIGHT_NAME = "flowerRight"
-        private const val LEFT_DEPLOYED = 0.5125
-        private const val RIGHT_DEPLOYED = 0.4875
-        private const val LEFT_RETRACTED = 0.80
-        private const val RIGHT_RETRACTED = 0.20
 
         fun find(map: HardwareMap, nanoTime: () -> Long): FlowerDescorer? {
             val left = map.tryGet(Servo::class.java, LEFT_NAME) ?: return null

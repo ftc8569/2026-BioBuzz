@@ -28,44 +28,36 @@ internal class BlockerFeedDelay(
     private val useCommittedState: Boolean = false,
     private val nanoTime: () -> Long = System::nanoTime
 ) {
-    private var openedAt: Long? = null
-    private var closedAt: Long? = null
-    private var betweenTargets = false
+    private enum class Position { INITIAL, BETWEEN, OPEN, CLOSED }
+    private var position = Position.INITIAL
+    private var issuedAt = 0L
 
     fun remainingSeconds(): Double {
-        val elapsed = openedAt?.let { nanoTime() - it } ?: 0L
-        return (BLOCKER_TRAVEL_NS - elapsed).coerceIn(0L, BLOCKER_TRAVEL_NS) / 1_000_000_000.0
+        if (position != Position.OPEN) return TRAVEL_NS / 1e9
+        val elapsed = (nanoTime() - issuedAt).coerceIn(0L, TRAVEL_NS)
+        return (TRAVEL_NS - elapsed) / 1e9
     }
 
     fun recordBlockerCommit(open: Boolean?) {
+        // The initial closed position was physically confirmed in INIT.
         if (open == null) {
-            closedAt = null
-            openedAt = null
-            betweenTargets = true
-        } else if (open) {
-            betweenTargets = false
-            if (openedAt == null) openedAt = nanoTime()
-            closedAt = null
-        } else if (openedAt != null || betweenTargets) {
-            betweenTargets = false
-            openedAt = null
-            closedAt = nanoTime()
+            position = Position.BETWEEN
+            return
         }
+        val next = if (open) Position.OPEN else Position.CLOSED
+        if (position == next || (!open && position == Position.INITIAL)) return
+        issuedAt = nanoTime()
+        position = next
     }
 
     fun apply(power: Double, blockerOpen: Boolean, waitForClose: Boolean = false): Double {
         if (!useCommittedState) recordBlockerCommit(blockerOpen)
+        if (!power.isFinite()) return 0.0
         if (power <= 0.0) return power
-        val now = nanoTime()
-        return if (blockerOpen) {
-            val opened = openedAt ?: return 0.0
-            if (now - opened < BLOCKER_TRAVEL_NS) 0.0 else power
-        } else {
-            val closed = closedAt
-            if (waitForClose && (betweenTargets || openedAt != null || closed != null && now - closed < BLOCKER_TRAVEL_NS))
-                0.0 else power
-        }
+        if (!blockerOpen && (!waitForClose || position == Position.INITIAL)) return power
+        val expected = if (blockerOpen) Position.OPEN else Position.CLOSED
+        return if (position == expected && nanoTime() - issuedAt >= TRAVEL_NS) power else 0.0
     }
 
-    private companion object { const val BLOCKER_TRAVEL_NS = 200_000_000L }
+    private companion object { const val TRAVEL_NS = 200_000_000L }
 }

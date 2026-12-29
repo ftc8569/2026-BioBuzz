@@ -56,13 +56,10 @@ class ShootCommand @JvmOverloads constructor(
         val aligned = aimReady.asBoolean
         shooter.permitBlocker(aligned)
         shooter.updateShot(power, ControlMode.VELOCITY_LQR)
-        val requested = FeedControls.intakePower(
-            stop = false, manualPower = 0.0, shooterPower = power,
-            preset = if (profile == Profile.COLLECTION) 1.0 else power, mode = ControlMode.VELOCITY_LQR,
-            feedReady = aligned && shooter.feedReady, manualBlockerOpen = false
-        )
+        // Non-phased outputs are committed by updateShot. Only a confirmed open write starts travel.
         val open = aligned && shooter.blockerOpen && shooter.blockerOpenIssued
-        val transferPower = blockerDelay.apply(if (open) requested else 0.0, open)
+        val feedPower = if (profile == Profile.COLLECTION) 1.0 else power
+        val transferPower = blockerDelay.apply(if (open && shooter.feedReady) feedPower else 0.0, open)
         result = shotTiming.update(nanoTime(), transferPower)
         if (isDone) {
             stopAll()

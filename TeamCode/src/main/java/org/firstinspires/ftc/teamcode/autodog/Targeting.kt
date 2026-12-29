@@ -21,7 +21,7 @@ enum class ChaseMode(val label: String, val groups: Boolean) {
     NECTAR_GROUP("nectar_group", true);
 
     companion object {
-        fun of(label: String): ChaseMode = values().firstOrNull { it.label == label } ?: BALL
+        fun of(label: String): ChaseMode = entries.firstOrNull { it.label == label } ?: BALL
     }
 }
 
@@ -117,34 +117,29 @@ class BallMap(val cfg: TargetingConfig = TargetingConfig()) {
         inView: (Double, Double) -> Boolean,
         underRobot: ((Double, Double) -> Boolean)? = null,
     ): List<MapBall> {
-        val sorted = tracks.sortedBy { it.id }
-        val all = ArrayList(balls)
-        val byTrack = HashMap<Int, MapBall>()
-        for (b in all) b.trackId?.let { byTrack[it] = b }
-        val current = sorted.map { it.id }.toHashSet()
-        for (b in all) { // the tracker dropped these: they stay where they were last seen
-            val id = b.trackId
-            if (id != null && id !in current) {
-                b.trackId = null
-                b.vx = 0.0
-                b.vy = 0.0
-            }
+        // The tracker already publishes in ID order. Other callers, including
+        // the recorded replay, may supply observations in camera order.
+        val ordered = if ((1 until tracks.size).all { tracks[it - 1].id <= tracks[it].id }) {
+            tracks
+        } else {
+            tracks.sortedBy { it.id }
         }
-        for (tr in sorted) {
-            var ball = byTrack[tr.id]
+        val all = ArrayList<MapBall>(balls.size + ordered.size)
+        for (ball in balls) {
+            val id = ball.trackId
+            if (id != null && ordered.binarySearchBy(id) { it.id } < 0) {
+                ball.trackId = null
+                ball.vx = 0.0
+                ball.vy = 0.0
+            }
+            all.add(ball)
+        }
+
+        for (tr in ordered) {
+            val ball = link(all, tr)
             if (ball == null) {
-                var bestD = cfg.relinkRadius
-                for (b in all) {
-                    val d = hypot(b.x - tr.x, b.y - tr.y)
-                    if (b.trackId == null && sameColor(b.color, tr.color) && d < bestD) {
-                        ball = b
-                        bestD = d
-                    }
-                }
-                if (ball == null) {
-                    ball = MapBall(nextId++, tr.id, tr.x, tr.y, tr.vx, tr.vy, tr.color, t)
-                    all.add(ball)
-                }
+                all.add(MapBall(nextId++, tr.id, tr.x, tr.y, tr.vx, tr.vy, tr.color, t))
+                continue
             }
             ball.trackId = tr.id
             ball.x = tr.x
@@ -154,20 +149,37 @@ class BallMap(val cfg: TargetingConfig = TargetingConfig()) {
             ball.seenT = t
             if (tr.color != null) ball.color = tr.color
         }
-        val live = all.filter { it.trackId != null }
-        val kept = ArrayList<MapBall>()
+
+        val kept = ArrayList<MapBall>(all.size)
         for (b in all) {
-            if (b.trackId == null) {
+            if (!b.live) {
                 val age = t - b.seenT
                 if (age > cfg.memoryS || (age > cfg.goneS && inView(b.x, b.y))) continue
                 if (underRobot != null && underRobot(b.x, b.y)) continue
-                // A tracked ball has moved onto this spot: it is the same ball.
-                if (live.any { sameColor(it.color, b.color) && hypot(it.x - b.x, it.y - b.y) < cfg.relinkRadius }) continue
+                // A live ball has moved onto the remembered spot.
+                if (all.any { it.live && sameColor(it.color, b.color) &&
+                        hypot(it.x - b.x, it.y - b.y) < cfg.relinkRadius }) continue
             }
             kept.add(b)
         }
         balls = kept
         return kept
+    }
+
+    /** An exact track always wins, even if a forgotten track is closer. */
+    private fun link(all: List<MapBall>, tr: TrackState): MapBall? {
+        var best: MapBall? = null
+        var radius = cfg.relinkRadius
+        for (ball in all) {
+            if (ball.trackId == tr.id) return ball
+            if (ball.live || !sameColor(ball.color, tr.color)) continue
+            val distance = hypot(ball.x - tr.x, ball.y - tr.y)
+            if (distance < radius) {
+                best = ball
+                radius = distance
+            }
+        }
+        return best
     }
 }
 
@@ -190,9 +202,18 @@ object Groups {
                 if (a != b) root[maxOf(a, b)] = minOf(a, b)
             }
         }
-        val out = java.util.TreeMap<Int, ArrayList<MapBall>>()
-        for (i in balls.indices) out.getOrPut(find(i)) { ArrayList() }.add(balls[i])
-        return out.values.toList()
+        // Each root is its component's first ball, so first encounter is also root order.
+        val groups = arrayOfNulls<ArrayList<MapBall>>(balls.size)
+        val out = ArrayList<List<MapBall>>()
+        for (i in balls.indices) {
+            val key = find(i)
+            val group = groups[key] ?: ArrayList<MapBall>().also {
+                groups[key] = it
+                out.add(it)
+            }
+            group.add(balls[i])
+        }
+        return out
     }
 }
 
@@ -204,10 +225,10 @@ class Selector(val cfg: TargetingConfig = TargetingConfig(), var mode: ChaseMode
     var close = false
         private set
 
-    private fun colors(): Set<Char>? = when (mode) {
-        ChaseMode.POLLEN, ChaseMode.POLLEN_GROUP -> setOf(TrackerConfig.POLLEN)
-        ChaseMode.NECTAR, ChaseMode.NECTAR_GROUP -> cfg.nectarColors
-        else -> null
+    private fun accepts(color: Char?): Boolean = when (mode) {
+        ChaseMode.POLLEN, ChaseMode.POLLEN_GROUP -> color == TrackerConfig.POLLEN
+        ChaseMode.NECTAR, ChaseMode.NECTAR_GROUP -> color in cfg.nectarColors
+        else -> true
     }
 
     /** Not at a FLOWER, not flying, and in reach of a robot at (rx, ry) in a straight line that clears the HIVE frame. */
@@ -240,26 +261,20 @@ class Selector(val cfg: TargetingConfig = TargetingConfig(), var mode: ChaseMode
 
     /** The aim point for a robot at (rx, ry), or null when there is nothing of the mode's kind. */
     fun select(balls: List<MapBall>, rx: Double, ry: Double): Aim? {
-        val colors = colors()
-        val pool = balls.filter { (colors == null || it.color in colors) && chaseable(it, rx, ry) }
+        val pool = balls.filter { accepts(it.color) && chaseable(it, rx, ry) }
         if (pool.isEmpty()) {
             ballId = null
             close = false
             return null
         }
-        val groups = if (mode.groups) Groups.of(pool, cfg.groupLink).filter { it.size >= cfg.groupMin } else emptyList()
-        if (groups.isEmpty()) { // a single-ball mode, or no group anywhere: the closest ball
-            val (ball, d) = nearest(pool, rx, ry)
-            ballId = ball.id
-            close = false
-            return Aim(ball.x, ball.y, d, "ball", ball.id, 1, ball.color, listOf(ball.id))
-        }
+        val groups = if (mode.groups && pool.size >= cfg.groupMin) Groups.of(pool, cfg.groupLink) else emptyList()
 
         var best: List<MapBall>? = null
         var bestD = Double.POSITIVE_INFINITY
         var cur: List<MapBall>? = null
         var curD = Double.POSITIVE_INFINITY
         for (g in groups) {
+            if (g.size < cfg.groupMin) continue
             val d = hypot(g.sumOf { it.x } / g.size - rx, g.sumOf { it.y } / g.size - ry)
             if (d < bestD) {
                 best = g
@@ -270,6 +285,12 @@ class Selector(val cfg: TargetingConfig = TargetingConfig(), var mode: ChaseMode
                 curD = d
             }
         }
+        if (best == null) {
+            val (ball, d) = nearest(pool, rx, ry)
+            ballId = ball.id
+            close = false
+            return Aim(ball.x, ball.y, d, "ball", ball.id, 1, ball.color, listOf(ball.id))
+        }
         if (cur != null && curD - bestD <= cfg.switchMargin) {
             best = cur
             bestD = curD
@@ -277,7 +298,7 @@ class Selector(val cfg: TargetingConfig = TargetingConfig(), var mode: ChaseMode
             ballId = null
             close = false
         }
-        val group = best!!
+        val group = best
         val members = group.map { it.id }
         val (ball, d) = nearest(group, rx, ry)
         ballId = ball.id

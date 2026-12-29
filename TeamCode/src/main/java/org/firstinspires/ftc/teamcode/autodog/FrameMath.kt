@@ -16,7 +16,7 @@ object FrameMath {
      */
     fun frameTime(nowNanos: Long, captureNanos: Long, extraLatencyS: Double): FrameTime {
         val age = (nowNanos - captureNanos) / 1e9
-        val ok = captureNanos > 0 && age >= 0.0 && age <= MAX_STAMP_AGE_S
+        val ok = captureNanos > 0 && captureNanos <= nowNanos && age <= MAX_STAMP_AGE_S
         val base = if (ok) captureNanos else nowNanos
         return FrameTime(base / 1e9 - extraLatencyS, ok, age)
     }
@@ -26,6 +26,17 @@ object FrameMath {
      * integer factor (pixel centers line up as in cv::resize).
      */
     fun fullResolution(coord: Double, shrink: Int): Double = (coord + 0.5) * shrink - 0.5
+
+    /** Decide before encoding, so skipped frames do no JPEG work. */
+    internal class JpegSchedule {
+        private var last = 0L
+
+        fun qualityAt(now: Long, everyS: Double, quality: Int): Int? {
+            if (!everyS.isFinite() || everyS <= 0.0 || (now - last) / 1e9 < everyS) return null
+            last = now
+            return quality.coerceIn(10, 100)
+        }
+    }
 
     /** The same pixel after turning the image 180 degrees, for a camera mounted upside down. */
     fun rotated180(u: Double, v: Double, width: Int, height: Int): Pair<Double, Double> =

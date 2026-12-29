@@ -1,10 +1,10 @@
 package org.firstinspires.ftc.teamcode.teleop.controls
 
+import org.firstinspires.ftc.teamcode.wrapAngle
 import org.firstinspires.ftc.teamcode.vision.RobotPose
 import org.firstinspires.ftc.teamcode.vision.Vec3
 import kotlin.math.atan2
 import kotlin.math.cos
-import kotlin.math.hypot
 import kotlin.math.sin
 import kotlin.math.sqrt
 
@@ -36,13 +36,13 @@ internal fun solveMovingShot(
     val pivotY = s * launcher.forwardMeters + c * launcher.leftMeters
     val dx = target.x - (pose.xMeters + fieldVx * releaseSeconds + pivotX)
     val dy = target.y - (pose.yMeters + fieldVy * releaseSeconds + pivotY)
-    val distance = hypot(dx, dy)
+    val distance = sqrt(dx * dx + dy * dy)
     if (!launcherYaw.isFinite() || !distance.isFinite() || distance < 0.15) return null
 
     // An offset pivot also has tangential velocity as the chassis rotates.
     val vx = fieldVx - yawRate * pivotY
     val vy = fieldVy + yawRate * pivotX
-    val flightSeconds = if (horizontalSpeed != null) {
+    val flight = if (horizontalSpeed != null) {
         if (!horizontalSpeed.isFinite() || horizontalSpeed <= 0.0) return null
         val radial = (dx * vx + dy * vy) / distance
         val lateral = (dx * vy - dy * vx) / distance
@@ -52,12 +52,12 @@ internal fun solveMovingShot(
         val closingSpeed = sqrt(forwardSquared) + radial
         if (!closingSpeed.isFinite() || closingSpeed <= 0.0) return null
         distance / closingSpeed
-    } else null
+    } else 0.0
 
-    val leadX = dx - vx * (flightSeconds ?: 0.0)
-    val leadY = dy - vy * (flightSeconds ?: 0.0)
-    val launchDistance = hypot(leadX, leadY)
+    val leadX = dx - vx * flight
+    val leadY = dy - vy * flight
+    val launchDistance = if (horizontalSpeed == null) distance else sqrt(leadX * leadX + leadY * leadY)
     if (!launchDistance.isFinite() || launchDistance < 0.15) return null
     val relative = atan2(leadY, leadX) - launcherYaw
-    return MovingShot(Math.toDegrees(atan2(sin(relative), cos(relative))), flightSeconds, launchDistance)
+    return MovingShot(Math.toDegrees(wrapAngle(relative)), if (horizontalSpeed == null) null else flight, launchDistance)
 }

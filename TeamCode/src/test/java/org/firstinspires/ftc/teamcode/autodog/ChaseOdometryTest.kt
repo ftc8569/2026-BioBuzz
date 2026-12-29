@@ -38,4 +38,14 @@ class ChaseOdometryTest {
         sensor.raw = Pose(0.0, 0.0, -0.3)
         assertEquals(0.3, odometry.read().heading(), 1e-9)
     }
+
+    @Test
+    fun `standalone chase converts centered inches once and keeps the corrected yaw`() {
+        val sensor = RawSensor().apply { raw = Pose(12.0, -24.0, -0.3) }
+        val pose = ChaseOdometry(PinpointHeadingLocalizer(sensor)).readTracker()
+        assertEquals(84 * FieldFrame.INCH, pose.x, 1e-9)
+        assertEquals(48 * FieldFrame.INCH, pose.y, 1e-9)
+        assertEquals(0.3, pose.theta, 1e-9)
+        assertEquals(1, sensor.updates)
+    }
 }

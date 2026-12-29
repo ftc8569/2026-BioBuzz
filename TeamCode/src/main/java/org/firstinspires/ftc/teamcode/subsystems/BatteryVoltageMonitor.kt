@@ -11,7 +11,8 @@ import java.util.concurrent.TimeUnit
 internal class BatteryVoltageMonitor(private val sensors: List<VoltageSensor>) : AutoCloseable {
     internal data class Sample(val volts: Double, val valid: Boolean)
 
-    @Volatile var sample = Sample(12.0, false)
+    private val nominal = Sample(12.0, false)
+    @Volatile var sample = nominal
         private set
     val voltage: Double get() = sample.volts
     @Volatile internal var profiler: LoopProfiler? = null
@@ -33,18 +34,26 @@ internal class BatteryVoltageMonitor(private val sensors: List<VoltageSensor>) :
     }
 
     private fun readVoltage() {
+        val worker = Thread.currentThread()
         var minimum = Double.POSITIVE_INFINITY
-        for (sensor in sensors) {
-            if (Thread.currentThread().isInterrupted) return
-            val sample = try {
-                sensor.voltage
+        for (i in sensors.indices) {
+            if (worker.isInterrupted) return
+            val reading = try {
+                sensors[i].voltage
             } catch (_: RuntimeException) {
                 // A failed hub must not prevent future polls or reading the other hub.
                 continue
             }
-            if (sample.isFinite() && sample > 0.0) minimum = minOf(minimum, sample)
+            if (reading.isFinite() && reading > 0.0) minimum = minOf(minimum, reading)
         }
-        sample = if (minimum.isFinite()) Sample(minimum, true) else Sample(12.0, false)
+        // Publish complete polls only. Do not replace the previous sample during shutdown.
+        if (worker.isInterrupted) return
+        val previous = sample
+        sample = when {
+            !minimum.isFinite() -> nominal
+            previous.valid && previous.volts == minimum -> previous
+            else -> Sample(minimum, true)
+        }
     }
 
     @Synchronized override fun close() {

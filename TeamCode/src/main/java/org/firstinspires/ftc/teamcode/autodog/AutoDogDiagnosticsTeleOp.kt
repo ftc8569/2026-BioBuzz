@@ -59,11 +59,10 @@ class AutoDogDiagnosticsTeleOp : LinearOpMode() {
         val cameraLock = camera.lock
         try {
             while (!isStopRequested && (opModeInInit() || opModeIsActive())) {
-                val loc = odometry.read()
+                val pose = odometry.readTracker()
                 val now = System.nanoTime() / 1e9
                 cameraLock.update(now)
-                val (rx, ry) = FieldFrame.inchesToTracker(loc.x(), loc.y())
-                val theta = loc.heading()
+                val (rx, ry, theta) = pose
 
                 // Dpad left and right step through the chase modes, as in "Auto Dog Chase".
                 dog.stepMode(gamepad1.dpad_left || gamepad1.dpad_right, gamepad1.dpad_right)
@@ -81,7 +80,7 @@ class AutoDogDiagnosticsTeleOp : LinearOpMode() {
                 val cameraText = if (portal == null) camera.status else "${camera.status}; ${cameraLock.status}"
                 lastFrame?.let {
                     tickJson = StreamJson.tick(
-                        it, TrackerPose(rx, ry, theta), lastTick, tracker, balls, aim, selector.mode,
+                        it, pose, lastTick, tracker, balls, aim, selector.mode,
                         "diagnostics", DrivePower.STOP, fps)
                 }
                 board.state = WebJson.state(

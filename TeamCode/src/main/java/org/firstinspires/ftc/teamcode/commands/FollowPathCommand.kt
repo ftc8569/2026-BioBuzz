@@ -1,5 +1,6 @@
 package org.firstinspires.ftc.teamcode.commands
 
+import org.firstinspires.ftc.teamcode.wrapAngle
 import com.pedropathing.follower.Follower
 import com.pedropathing.math.Pose
 import com.pedropathing.paths.Path
@@ -9,10 +10,6 @@ import org.firstinspires.ftc.teamcode.hardware.attemptCleanup
 import java.util.function.BooleanSupplier
 import java.util.function.LongSupplier
 import kotlin.math.abs
-import kotlin.math.atan2
-import kotlin.math.cos
-import kotlin.math.hypot
-import kotlin.math.sin
 
 /** Start a Pedro path, optionally collecting for the lifetime of the path. */
 class FollowPathCommand @JvmOverloads constructor(
@@ -64,7 +61,10 @@ class FollowPathCommand @JvmOverloads constructor(
 }
 
 internal fun isNearPose(actual: Pose, expected: Pose, distanceInches: Double, headingDegrees: Double): Boolean {
-    val headingError = actual.heading() - expected.heading()
-    return hypot(actual.x() - expected.x(), actual.y() - expected.y()) <= distanceInches &&
-        abs(atan2(sin(headingError), cos(headingError))) <= Math.toRadians(headingDegrees)
+    val dx = actual.x() - expected.x()
+    val dy = actual.y() - expected.y()
+    if (!(distanceInches >= 0.0 && dx * dx + dy * dy <= distanceInches * distanceInches)) return false
+    val error = actual.heading() - expected.heading()
+    val shortest = wrapAngle(error)
+    return abs(shortest) <= Math.toRadians(headingDegrees)
 }

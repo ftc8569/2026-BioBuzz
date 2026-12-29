@@ -1,36 +1,41 @@
 package org.firstinspires.ftc.teamcode.hardware
 
 import com.qualcomm.hardware.lynx.LynxModule
+import com.qualcomm.hardware.lynx.LynxModule.BulkCachingMode
 
-/** Capture each hub's mode before taking ownership and return it when the OpMode stops. */
+/** Remember the first mode across repeated changes. Release ownership only after restoring it. */
 internal class HubBulkCaching {
-    private val originalModes = linkedMapOf<LynxModule, LynxModule.BulkCachingMode>()
+    private class Ownership(val hub: LynxModule, val original: BulkCachingMode)
+    private val owned = ArrayList<Ownership>()
 
-    fun enableManual(hubs: List<LynxModule>) = setMode(hubs, LynxModule.BulkCachingMode.MANUAL)
+    fun enableManual(hubs: List<LynxModule>) = setMode(hubs, BulkCachingMode.MANUAL)
 
     fun disable(hubs: List<LynxModule>) {
-        setMode(hubs, LynxModule.BulkCachingMode.OFF)
+        setMode(hubs, BulkCachingMode.OFF)
         clear()
     }
 
-    private fun setMode(hubs: List<LynxModule>, requested: LynxModule.BulkCachingMode) {
+    private fun setMode(hubs: List<LynxModule>, requested: BulkCachingMode) {
+        // Finish all metadata reads before changing any module.
         val modes = hubs.associateWith { it.bulkCachingMode }
         for ((hub, mode) in modes) {
-            originalModes.putIfAbsent(hub, mode)
+            if (owned.none { it.hub == hub }) owned.add(Ownership(hub, mode))
             hub.bulkCachingMode = requested
         }
     }
 
-    fun clear() = originalModes.keys.forEach { it.clearBulkCache() }
+    fun clear() {
+        for (i in owned.indices) owned[i].hub.clearBulkCache()
+    }
 
     fun restore() {
         var failure: Throwable? = null
-        val entries = originalModes.entries.iterator()
+        val entries = owned.iterator()
         while (entries.hasNext()) {
-            val (hub, mode) = entries.next()
-            failure = attemptCleanup(failure) { hub.clearBulkCache() }
+            val entry = entries.next()
+            failure = attemptCleanup(failure) { entry.hub.clearBulkCache() }
             failure = attemptCleanup(failure) {
-                hub.bulkCachingMode = mode
+                entry.hub.bulkCachingMode = entry.original
                 entries.remove()
             }
         }

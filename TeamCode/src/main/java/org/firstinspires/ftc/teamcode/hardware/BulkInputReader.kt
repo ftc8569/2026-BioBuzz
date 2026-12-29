@@ -3,25 +3,34 @@ package org.firstinspires.ftc.teamcode.hardware
 import com.qualcomm.hardware.lynx.LynxModule
 import com.qualcomm.robotcore.hardware.DcMotor
 
-/** Resolve ownership during init; no controller metadata getters in the active loop. */
+/** Resolve module ownership once. The active loop only follows a precomputed array. */
 internal class BulkInputReader(
     hubs: List<LynxModule>, feedback: List<DcMotor>, diagnostics: List<DcMotor>
 ) {
-    // SDK LynxController.getConnectionInfo delegates directly to its owning module.
-    // Unlike USB serial alone, this distinguishes hubs on the same RS485 chain.
-    private val feedbackConnections = feedback.map { it.controller.connectionInfo }.toSet()
-    private val diagnosticConnections = diagnostics.map { it.controller.connectionInfo }.toSet()
-    private val feedbackHubs = hubs.filter { it.connectionInfo in feedbackConnections }
-    private val diagnosticHubs = hubs.filter { it.connectionInfo in diagnosticConnections }
-    private val diagnosticOnlyHubs = diagnosticHubs.filter { it !in feedbackHubs }
+    private val feedbackOnly: Array<LynxModule>
+    private val diagnosticsOnly: Array<LynxModule>
+    private val both: Array<LynxModule>
+
+    init {
+        // Unlike a USB serial alone, connectionInfo includes the module address.
+        val owners = hubs.associateWith { it.connectionInfo }
+        fun resolve(motors: List<DcMotor>): Array<LynxModule> {
+            val connections = motors.mapTo(mutableSetOf()) { it.controller.connectionInfo }
+            return owners.filterValues { it in connections }.keys.toTypedArray()
+        }
+        feedbackOnly = resolve(feedback)
+        diagnosticsOnly = resolve(diagnostics)
+        both = feedbackOnly + diagnosticsOnly.filterNot { it in feedbackOnly }
+    }
 
     fun read(includeDiagnostics: Boolean, readFeedback: Boolean = true) {
-        // SDK getBulkData clears and populates its cache. MANUAL motor getters then
-        // decode this response without initiating another hub transaction.
-        if (readFeedback) feedbackHubs.forEach { it.bulkData }
-        if (includeDiagnostics) {
-            val needed = if (readFeedback) diagnosticOnlyHubs else diagnosticHubs
-            needed.forEach { it.bulkData }
+        val plan = when {
+            readFeedback && includeDiagnostics -> both
+            readFeedback -> feedbackOnly
+            includeDiagnostics -> diagnosticsOnly
+            else -> return
         }
+        // getBulkData refreshes the cache used by subsequent MANUAL motor reads.
+        for (hub in plan) hub.bulkData
     }
 }

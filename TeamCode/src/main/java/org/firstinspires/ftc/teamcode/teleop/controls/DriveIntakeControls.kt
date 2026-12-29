@@ -6,11 +6,10 @@ import kotlin.math.abs
 internal class DriveIntakeControls {
     var enabled = true
         private set
-    private var previousButton = false
+    private val toggle = PressEdge()
 
     fun update(button: Boolean) {
-        if (button && !previousButton) enabled = !enabled
-        previousButton = button
+        if (toggle.sample(button)) enabled = !enabled
     }
 
     fun minimumPower(drivePower: Double): Double =

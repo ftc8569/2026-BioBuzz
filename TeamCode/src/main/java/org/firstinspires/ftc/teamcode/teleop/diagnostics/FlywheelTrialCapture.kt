@@ -17,12 +17,18 @@ internal enum class FlywheelTrialEnd { COMPLETED, RELEASED, CANCELED, BUFFER_FUL
 internal class FlywheelTrialCapture(
     val settings: FlywheelTrialSettings,
     private val startedNanos: Long,
-    capacity: Int = 16_384,
+    private val capacity: Int = 16_384,
     private val id: UUID = UUID.randomUUID()
 ) {
-    private val frames = Array(8) { DoubleArray(capacity) }
+    private companion object {
+        const val WIDTH = 8
+        const val BATTERY_VALID = 4
+    }
+
+    // A row is contiguous for both the tick that appends it and the writer that drains it.
+    private val frames = DoubleArray(Math.multiplyExact(WIDTH, capacity))
     private var size = 0
-    val full: Boolean get() = size == frames[0].size
+    val full: Boolean get() = size == capacity
 
     fun elapsedSeconds(nowNanos: Long): Double = (nowNanos - startedNanos) / 1e9
 
@@ -37,14 +43,15 @@ internal class FlywheelTrialCapture(
         controlDtSeconds: Double
     ) {
         check(!full)
-        frames[0][size] = elapsedSeconds(nowNanos)
-        frames[1][size] = rpm
-        frames[2][size] = duty
-        frames[3][size] = batteryVolts
-        frames[4][size] = if (batteryValid) 1.0 else 0.0
-        frames[5][size] = requestedVolts
-        frames[6][size] = trimVolts
-        frames[7][size] = controlDtSeconds
+        val offset = size * WIDTH
+        frames[offset] = elapsedSeconds(nowNanos)
+        frames[offset + 1] = rpm
+        frames[offset + 2] = duty
+        frames[offset + 3] = batteryVolts
+        frames[offset + BATTERY_VALID] = if (batteryValid) 1.0 else 0.0
+        frames[offset + 5] = requestedVolts
+        frames[offset + 6] = trimVolts
+        frames[offset + 7] = controlDtSeconds
         size++
     }
 
@@ -63,11 +70,11 @@ internal class FlywheelTrialCapture(
                     if (index > 0) writer.write(",")
                     writer.newLine()
                     writer.write("[")
-                    for (column in frames.indices) {
+                    for (column in 0 until WIDTH) {
                         if (column > 0) writer.write(",")
-                        val value = frames[column][index]
+                        val value = frames[index * WIDTH + column]
                         writer.write(when {
-                            column == 4 -> if (value == 1.0) "true" else "false"
+                            column == BATTERY_VALID -> if (value == 1.0) "true" else "false"
                             value.isFinite() -> value.toString()
                             else -> "null"
                         })

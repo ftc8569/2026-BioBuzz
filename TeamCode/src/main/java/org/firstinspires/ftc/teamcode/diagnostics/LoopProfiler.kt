@@ -42,20 +42,52 @@ internal data class TimingSample(
     val percentileCalls: Int
 )
 
-/** Locks protect timing data, and hardware calls and report formatting run outside them. */
-internal class LoopProfiler(@PublishedApi internal val nanoTime: () -> Long = System::nanoTime) {
-    private companion object {
-        const val PERCENTILE_CAPACITY = 1024
-        const val NANOS_PER_MILLI = 1_000_000.0
+private const val PERCENTILE_CAPACITY = 1024
+private const val NANOS_PER_MILLI = 1_000_000.0
+
+/** Keep exact interval totals and a bounded tail of the newest measurements. */
+private class StageWindow(private val stage: LoopStage) {
+    private val tail = LongArray(PERCENTILE_CAPACITY)
+    private var count = 0L
+    private var total = 0L
+    private var maximum = 0L
+
+    fun record(elapsedNanos: Long) {
+        val duration = elapsedNanos.coerceAtLeast(0L)
+        tail[(count % tail.size).toInt()] = duration
+        count++
+        total += duration
+        maximum = maxOf(maximum, duration)
     }
 
-    private val counts = LongArray(LoopStage.entries.size)
-    private val totals = LongArray(counts.size)
-    private val maxima = LongArray(counts.size)
-    private val recent = Array(counts.size) { LongArray(PERCENTILE_CAPACITY) }
+    fun clear() {
+        count = 0
+        total = 0
+        maximum = 0
+    }
+
+    fun drain(include: Boolean): TimingSample? {
+        if (count == 0L) return null
+        val sample = if (include) {
+            // Nothing in the expired interval survives the drain. Reuse its storage.
+            val size = minOf(count, tail.size.toLong()).toInt()
+            tail.sort(0, size)
+            fun percentile(rank: Int) = tail[(size * rank + 99) / 100 - 1] / NANOS_PER_MILLI
+            TimingSample(stage, count, total.toDouble() / count / NANOS_PER_MILLI, maximum / NANOS_PER_MILLI,
+                percentile(95), percentile(99), size)
+        } else null
+        clear()
+        return sample
+    }
+}
+
+/** The voltage worker shares the timing windows. Hardware calls stay outside the lock. */
+internal class LoopProfiler(@PublishedApi internal val nanoTime: () -> Long = System::nanoTime) {
+    private val windows = Array(LoopStage.entries.size) { StageWindow(LoopStage.entries[it]) }
     private var lastReportNanos = nanoTime()
-    private var previousLoopStart: Long? = null
-    private var loopStart: Long? = null
+    private var previousLoopStart = 0L
+    private var hasPrevious = false
+    private var inLoop = false
     var latestIntervalMs = 0.0
         private set
 
@@ -70,62 +102,41 @@ internal class LoopProfiler(@PublishedApi internal val nanoTime: () -> Long = Sy
 
     @PublishedApi
     @Synchronized internal fun record(stage: LoopStage, elapsedNanos: Long) {
-        val i = stage.ordinal
-        val duration = elapsedNanos.coerceAtLeast(0L)
-        recent[i][(counts[i] % PERCENTILE_CAPACITY).toInt()] = duration
-        counts[i]++
-        totals[i] += duration
-        maxima[i] = maxOf(maxima[i], duration)
+        windows[stage.ordinal].record(elapsedNanos)
     }
 
     fun beginLoop() {
         val now = nanoTime()
-        previousLoopStart?.let {
-            val interval = (now - it).coerceAtLeast(0L)
+        if (hasPrevious) {
+            val interval = (now - previousLoopStart).coerceAtLeast(0L)
             latestIntervalMs = interval / NANOS_PER_MILLI
             record(LoopStage.LOOP_INTERVAL, interval)
         }
         previousLoopStart = now
-        loopStart = now
+        hasPrevious = true
+        inLoop = true
     }
 
     fun endLoop() {
-        loopStart?.let { record(LoopStage.LOOP_WORK, nanoTime() - it) }
-        loopStart = null
+        if (inLoop) record(LoopStage.LOOP_WORK, nanoTime() - previousLoopStart)
+        inLoop = false
     }
 
     @Synchronized fun reset() {
-        counts.fill(0)
-        totals.fill(0)
-        maxima.fill(0)
-        previousLoopStart = null
+        windows.forEach { it.clear() }
+        hasPrevious = false
+        inLoop = false
         latestIntervalMs = 0.0
-        loopStart = null
         lastReportNanos = nanoTime()
     }
 
-    /** Drain once per second. Uncalled stages are absent, not reported as zero-cost calls. */
+    /** Drain every stage once per second, even when displaying only the loop interval. */
     @Synchronized fun snapshotIfDue(includeStages: Boolean = true): List<TimingSample>? {
         val now = nanoTime()
         if (now - lastReportNanos < 1_000_000_000L) return null
-        val samples = LoopStage.entries.mapNotNull { stage ->
-            if (!includeStages && stage != LoopStage.LOOP_INTERVAL) return@mapNotNull null
-            val i = stage.ordinal
-            val calls = counts[i]
-            if (calls == 0L) return@mapNotNull null
-            val size = minOf(calls, PERCENTILE_CAPACITY.toLong()).toInt()
-            val sorted = recent[i].copyOf(size)
-            sorted.sort()
-            fun percentile(percent: Int) = sorted[(size * percent + 99) / 100 - 1] / NANOS_PER_MILLI
-            TimingSample(
-                stage, calls, totals[i].toDouble() / calls / NANOS_PER_MILLI,
-                maxima[i] / NANOS_PER_MILLI, percentile(95), percentile(99), size
-            )
-        }
-        counts.fill(0)
-        totals.fill(0)
-        maxima.fill(0)
         lastReportNanos = now
-        return samples
+        return windows.mapIndexedNotNull { index, window ->
+            window.drain(includeStages || index == LoopStage.LOOP_INTERVAL.ordinal)
+        }
     }
 }

@@ -14,11 +14,12 @@ internal class FlywheelVoltageTrim {
         }
         val step = rpmError * gain * dt.coerceAtMost(0.05)
         val current = base + volts
-        if (step > 0.0 && current < available) {
-            volts = (volts + minOf(step, available - current)).coerceAtMost(1.0)
-        } else if (step < 0.0 && current > 0.0) {
-            volts = (volts + maxOf(step, -current)).coerceAtLeast(-1.0)
+        val allowed = when {
+            step > 0.0 && current < available -> minOf(step, available - current)
+            step < 0.0 && current > 0.0 -> maxOf(step, -current)
+            else -> return current
         }
+        volts = (volts + allowed).coerceIn(-1.0, 1.0)
         return base + volts
     }
 }

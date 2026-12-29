@@ -4,6 +4,7 @@ import org.firstinspires.ftc.teamcode.diagnostics.TelemetryRefresh
 import com.bylazar.telemetry.JoinedTelemetry
 import com.bylazar.telemetry.PanelsTelemetry
 import com.pedropathing.math.Pose
+import com.pedropathing.math.Velocity
 import com.qualcomm.hardware.limelightvision.Limelight3A
 import com.qualcomm.hardware.gobilda.GoBildaPinpointDriver
 import com.qualcomm.robotcore.eventloop.opmode.LinearOpMode
@@ -40,25 +41,27 @@ class HiveLocalizationDiagnosticTeleOp : LinearOpMode() {
                     localizer.pose(), odometryMillis, projectForAim = true,
                     odometryReady = pinpointStatus == GoBildaPinpointDriver.DeviceStatus.READY
                 )
-                if (refresh.isDue()) {
-                    val frame = vision.frame
-                    telemetry.addData("Limelight status", frame.status)
-                    telemetry.addData("Clock uncertainty (ms)", frame.uncertaintyMillis)
-                    telemetry.addData("Pinpoint status", pinpointStatus)
-                    telemetry.addData("Pinpoint field pose", vision.odometryFieldPose)
-                    telemetry.addData("Fused field pose", vision.fusedFieldPose)
-                    telemetry.addData("Projected Limelight pose", vision.poseForAim)
-                    telemetry.addData("Pinpoint velocity", localizer.velocity())
-                    frame.packet?.let { packet ->
-                        telemetry.addData("Blue upper cell", packet.blueAngle?.let { HiveAutoAim.upperCell(HiveColor.BLUE, it) })
-                        telemetry.addData("Red upper cell", packet.redAngle?.let { HiveAutoAim.upperCell(HiveColor.RED, it) })
-                    }
-                    telemetry.update()
-                }
+                if (refresh.isDue()) publish(vision, pinpointStatus, localizer.velocity())
                 idle()
             }
         } finally {
             vision.stop()
         }
+    }
+
+    private fun publish(vision: TeleOpVision, pinpointStatus: GoBildaPinpointDriver.DeviceStatus, velocity: Velocity) {
+        val frame = vision.frame
+        telemetry.addData("Limelight status", frame.status)
+        telemetry.addData("Clock uncertainty (ms)", frame.uncertaintyMillis)
+        telemetry.addData("Pinpoint status", pinpointStatus)
+        telemetry.addData("Pinpoint field pose", vision.odometryFieldPose)
+        telemetry.addData("Fused field pose", vision.fusedFieldPose)
+        telemetry.addData("Projected Limelight pose", vision.poseForAim)
+        telemetry.addData("Pinpoint velocity", velocity)
+        frame.packet?.let { packet ->
+            telemetry.addData("Blue upper cell", packet.blueAngle?.let { HiveAutoAim.upperCell(HiveColor.BLUE, it) })
+            telemetry.addData("Red upper cell", packet.redAngle?.let { HiveAutoAim.upperCell(HiveColor.RED, it) })
+        }
+        telemetry.update()
     }
 }

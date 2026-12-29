@@ -4,7 +4,7 @@ import com.qualcomm.robotcore.eventloop.opmode.Autonomous
 import com.qualcomm.robotcore.hardware.DcMotor
 import com.qualcomm.robotcore.hardware.DcMotorSimple
 import dev.nextftc.core.commands.Command
-import org.firstinspires.ftc.teamcode.hardware.attemptCleanup
+import org.firstinspires.ftc.teamcode.hardware.outputWrites
 import java.util.function.LongSupplier
 
 /** A single diagonal forward-left move at half wheel power for a quarter second. */
@@ -43,9 +43,7 @@ class MoveForwardLeft @JvmOverloads constructor(
             }
 
             override fun stop(interrupted: Boolean) {
-                var failure: Throwable? = null
-                for (motor in motors) failure = attemptCleanup(failure) { motor.power = 0.0 }
-                failure?.let { throw it }
+                outputWrites(force = true, count = motors.size) { motors[it].power = 0.0 }
             }
         })
     }

@@ -45,9 +45,10 @@ class CameraLock(
     private var streamingSince = Double.NaN
 
     fun update(now: Double) {
-        val s = settings()
         if (locked) return
+        val s = settings()
         if (!s.enabled) {
+            streamingSince = Double.NaN
             status = "off: the camera adjusts itself"
             return
         }
@@ -56,7 +57,7 @@ class CameraLock(
             status = "waiting for the camera"
             return
         }
-        if (streamingSince.isNaN()) streamingSince = now
+        if (!streamingSince.isFinite() || now < streamingSince) streamingSince = now
         val left = s.settleS - (now - streamingSince)
         if (left > 0) {
             status = "letting the camera settle, %.1f s".format(left)
@@ -91,7 +92,8 @@ class CameraLock(
         if (c == null) {
             "gain not lockable"
         } else {
-            val g = (if (s.gain > 0) s.gain else c.gain).coerceIn(c.minGain, maxOf(c.minGain, c.maxGain))
+            val min = c.minGain
+            val g = (if (s.gain > 0) s.gain else c.gain).coerceIn(min, maxOf(min, c.maxGain))
             if (c.setGain(g)) "gain $g" else "gain refused"
         }
     } catch (e: RuntimeException) {

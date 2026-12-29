@@ -1,7 +1,5 @@
 package org.firstinspires.ftc.teamcode.subsystems
 
-import org.firstinspires.ftc.teamcode.hardware.outputWrites
-import org.firstinspires.ftc.teamcode.hardware.positionalServo
 import com.qualcomm.robotcore.hardware.DcMotor
 import com.qualcomm.robotcore.hardware.DcMotorEx
 import com.qualcomm.robotcore.hardware.DcMotorSimple
@@ -10,6 +8,9 @@ import com.qualcomm.robotcore.hardware.VoltageSensor
 import dev.nextftc.core.subsystems.Subsystem
 import org.firstinspires.ftc.teamcode.diagnostics.LoopProfiler
 import org.firstinspires.ftc.teamcode.diagnostics.LoopStage
+import org.firstinspires.ftc.teamcode.hardware.MotorOutputs
+import org.firstinspires.ftc.teamcode.hardware.outputWrites
+import org.firstinspires.ftc.teamcode.hardware.positionalServo
 import kotlin.math.abs
 
 class ShooterSubsystem(
@@ -51,19 +52,23 @@ class ShooterSubsystem(
     private var phasedIo = false
     internal var frameBatterySample = batteryVoltage.sample
         private set
-    private val frameVoltage: Double get() = frameBatterySample.volts
+    private val voltage: Double get() = if (phasedIo) frameBatterySample.volts else batteryVoltage.voltage
+    private val control = FlywheelControl()
+    private val outputs = MotorOutputs(flywheels)
     private var desiredPower = 0.0
     private var desiredBlockerPosition = BLOCKER_CLOSED
-    private val committedPower = DoubleArray(2) { Double.NaN }
     private var blockerControlStarted = false
 
     /** TeleOp alone opts in; autonomous keeps the same immediate controller API. */
-    internal fun enablePhasedIo() { phasedIo = true; forceStop() }
+    internal fun enablePhasedIo() {
+        phasedIo = true
+        forceStop()
+    }
 
     /** Leave the servo untouched during INIT; close it when the OpMode starts. */
     fun startBlockerControl() {
         if (blockerControlStarted) return
-        resetSpeedHold()
+        control.reset()
         manualBlockerOpen = false
         blockerControlStarted = true
         updateBlocker()
@@ -79,18 +84,14 @@ class ShooterSubsystem(
         // Try both flywheels and, after Start, the blocker even after a device failure.
         outputWrites(force, 2) { group ->
             if (group == 0) timed(LoopStage.SHOOTER_OUTPUT) {
-                outputWrites(force, flywheels.size) { i ->
-                    if (force || desiredPower != committedPower[i]) {
-                        flywheels[i].power = desiredPower
-                        committedPower[i] = desiredPower
-                    }
-                }
+                outputs.requestAll(desiredPower)
+                outputs.commit(force)
             } else commitBlocker()
         }
     }
 
     internal fun forceStop() {
-        resetSpeedHold()
+        control.reset()
         manualBlockerOpen = false
         blockerOpen = false
         desiredPower = 0.0
@@ -114,8 +115,7 @@ class ShooterSubsystem(
         private set
     var measuredRpm2 = 0.0
         private set
-    var targetRpm = 0.0
-        private set
+    val targetRpm: Double get() = control.targetRpm
     val targetTicksPerSecond1: Double get() =
         if (rpmConfigurationValid) targetRpm * SHOOTER_ENCODER_TICKS_PER_REV / 60.0 else 0.0
     val targetTicksPerSecond2: Double get() =
@@ -132,38 +132,28 @@ class ShooterSubsystem(
         private set
     var blockerStatus = "Shooter off"
         private set
-    var atSpeed = false
-        private set
-    var feedReady = false
-        private set
-    var feedReadiness = "Shooter off"
-        private set
+    val atSpeed: Boolean get() = control.atSpeed
+    val feedReady: Boolean get() = control.feedReady
+    val feedReadiness: String get() = control.feedReadiness
     var controlMode = ControlMode.VELOCITY_LQR
         private set
-    var speedStatus = "Off"
-        private set
+    val speedStatus: String get() = control.speedStatus
 
-    private var requestedPower = 0.0
-    private var spinupStartedNanos = -1L
     private var manualBlockerOpen = false
     private var blockerPermitted = true
-    private val lqr = FlywheelLqr()
-    private val voltageTrim = FlywheelVoltageTrim()
-    internal var trimGain = 0.0
-    internal val trimVolts: Double get() = voltageTrim.volts
-    internal val appliedFlywheelVolts: Double get() = desiredPower * (if (phasedIo) frameVoltage else batteryVoltage.voltage)
-    private var lastLqrUpdateNanos: Long? = null
-    var lqrIntervalMs = 0.0
-        private set
+    internal var trimGain: Double
+        get() = control.trimGain
+        set(value) { control.trimGain = value }
+    internal val trimVolts: Double get() = control.trimVolts
+    internal val appliedFlywheelVolts: Double get() = desiredPower * voltage
+    val lqrIntervalMs: Double get() = control.intervalMs
     val lqrFrequencyHz: Double get() = if (lqrIntervalMs > 0.0) 1000.0 / lqrIntervalMs else 0.0
-    private var lastLqrModel: FlywheelLqrConfig? = null
-    internal var diagnosticModel: FlywheelLqrConfig? = null
-    var lqrFeedbackGain = 0.0
-        private set
-    var lqrRequestedVolts = 0.0
-        private set
-    var lqrModelRead = "Not sampled"
-        private set
+    internal var diagnosticModel: FlywheelLqrConfig?
+        get() = control.diagnosticModel
+        set(value) { control.diagnosticModel = value }
+    val lqrFeedbackGain: Double get() = control.feedbackGain
+    val lqrRequestedVolts: Double get() = control.requestedVolts
+    val lqrModelRead: String get() = control.modelRead
 
     companion object {
         // Installed 1:1 goBILDA shooter encoder; a geared Hub profile must not scale feedback.
@@ -172,8 +162,6 @@ class ShooterSubsystem(
         const val MAX_MOTOR_RPM = 4500.0
         const val DEFAULT_SHOOTER_PRESET = 0.720
         private const val NOMINAL_VOLTAGE = 12.0
-        private const val POWER_SPINUP_NANOS = 3_000_000_000L
-        private const val READY_SPEED_FRACTION = 0.01
         internal const val PRIMARY_ENCODER_PORT = "driveFL"
         internal const val BLOCKER_OPEN = 0.65
         internal const val BLOCKER_CLOSED = 0.78
@@ -196,11 +184,11 @@ class ShooterSubsystem(
 
     /** Also sync the mode while idle, so a stale manual override cannot bypass velocity control. */
     fun setControlMode(mode: ControlMode) {
-        val selected = if (mode == ControlMode.VELOCITY_PID) ControlMode.VELOCITY_LQR else mode
+        val selected = if (mode == ControlMode.MANUAL_POWER) mode else ControlMode.VELOCITY_LQR
         if (selected != controlMode) {
-            resetSpeedHold()
+            control.reset()
             controlMode = selected
-            stopFlywheels()
+            applyNormalizedPower(0.0)
             updateBlocker()
         }
     }
@@ -218,62 +206,18 @@ class ShooterSubsystem(
             setFlywheelPower(0.0)
             return false
         }
-        if (clipped != requestedPower) resetSpeedHold()
-        requestedPower = clipped
         readSpeeds()
         val now = nanoTime()
-        if (spinupStartedNanos == -1L) spinupStartedNanos = now
-
-        if (mode == ControlMode.MANUAL_POWER) {
+        control.request(clipped, now)
+        if (controlMode == ControlMode.MANUAL_POWER) {
             applyNormalizedPower(clipped)
-            feedReady = now - spinupStartedNanos >= POWER_SPINUP_NANOS
-            feedReadiness = if (feedReady) "Timed feed ready - speed unverified"
-                else "Timed spin-up: wait 3 seconds - speed unverified"
-            speedStatus = "Voltage-normalized power"
-            updateBlocker()
-            return false
+            control.manual(now)
+        } else {
+            // Both motors track the primary encoder and use the same voltage sample.
+            val available = voltage
+            control.regulate(measuredRpm1, diagnosticRpm ?: clipped * MAX_MOTOR_RPM, now, available, loopProfiler)
+            applyNormalizedPower(control.requestedVolts / NOMINAL_VOLTAGE, available)
         }
-
-        targetRpm = diagnosticRpm ?: clipped * MAX_MOTOR_RPM
-        val model = diagnosticModel ?: readFlywheelLqrConfig(lastLqrModel)
-        if (model !== lastLqrModel) {
-            voltageTrim.reset()
-            lastLqrModel = model
-            lqrModelRead = "kV=${model.kV}, kA=${model.kA}, RPM cost=${model.rpmTolerance}, V cost=${model.voltageTolerance}"
-        }
-        val previous = lastLqrUpdateNanos
-        lqrIntervalMs = if (previous != null) (now-previous).coerceAtLeast(0L)/1_000_000.0 else 0.0
-        val dt = if (previous != null && now > previous) (now-previous)/1_000_000_000.0
-            else ShooterLqrTuning.NOMINAL_PERIOD_SECONDS
-        lastLqrUpdateNanos = now
-        // Flywheel 1 remains the measured state; both motors receive the same voltage.
-        val outputVolts = timed(LoopStage.SHOOTER_LQR) { lqr.calculate(measuredRpm1, targetRpm, dt, model) }
-        if (outputVolts == null) {
-            voltageTrim.reset()
-            lastLqrUpdateNanos = null
-            lqrFeedbackGain = 0.0
-            lqrRequestedVolts = 0.0
-            atSpeed = false
-            feedReady = false
-            stopFlywheels()
-            speedStatus = "LQR disabled: invalid model, weights, or RPM feedback"
-            feedReadiness = "LQR disabled - feeding blocked"
-            updateBlocker()
-            return false
-        }
-        lqrFeedbackGain = lqr.feedbackGain
-        val available = if (phasedIo) frameVoltage else batteryVoltage.voltage
-        lqrRequestedVolts = voltageTrim.apply(outputVolts, targetRpm - measuredRpm1, dt, available, trimGain)
-            .coerceAtLeast(0.0)
-        // Existing compensation converts the 12 V fraction to volts / cached battery V.
-        applyNormalizedPower(lqrRequestedVolts / NOMINAL_VOLTAGE)
-
-        atSpeed = withinTolerance(measuredRpm1)
-        // Latch feeding once ready; release, mode/preset changes, or disabled gains reset it.
-        feedReady = feedReady || atSpeed
-        speedStatus = if (atSpeed) "LQR holding target RPM" else "LQR reaching target RPM"
-        feedReadiness = if (feedReady) "Feeding latched: target speed reached"
-            else "Waiting for flywheel 1 RPM"
         updateBlocker()
         return atSpeed
     }
@@ -292,29 +236,21 @@ class ShooterSubsystem(
     fun setFlywheelPower(power: Double) {
         val clipped = if (power.isFinite()) power.coerceIn(-1.0, 0.0) else 0.0
         applyNormalizedPower(clipped)
-        resetSpeedHold()
+        control.idle(clipped < 0.0)
         readSpeeds()
-        speedStatus = if (clipped < 0.0) "Reversing" else "Off"
         updateBlocker()
     }
 
     /** Manual requests and LQR volts/12 express power at 12 V; clamp only after compensation. */
-    private fun applyNormalizedPower(power: Double) {
-        val voltage = if (phasedIo) frameVoltage else batteryVoltage.voltage
+    private fun applyNormalizedPower(power: Double, available: Double = voltage) {
         desiredPower = if (power.isFinite())
-            (power * (NOMINAL_VOLTAGE / voltage)).coerceIn(-1.0, 1.0) else 0.0
-        if (!phasedIo) timed(LoopStage.SHOOTER_OUTPUT) {
-            flywheels.forEach { it.power = desiredPower }
-        }
+            (power * (NOMINAL_VOLTAGE / available)).coerceIn(-1.0, 1.0) else 0.0
+        if (!phasedIo) timed(LoopStage.SHOOTER_OUTPUT) { outputs.writeNow(desiredPower) }
     }
 
     private inline fun <T> timed(stage: LoopStage, block: () -> T): T {
         val timing = loopProfiler ?: return block()
         return timing.measure(stage, block)
-    }
-
-    private fun stopFlywheels() {
-        applyNormalizedPower(0.0)
     }
 
     private fun readSpeeds() { if (!phasedIo) sampleSpeeds(includeDiagnostics = true) }
@@ -334,31 +270,13 @@ class ShooterSubsystem(
         }
     }
 
-    private fun withinTolerance(measuredRpm: Double): Boolean =
-        targetRpm > 0.0 && measuredRpm.isFinite() &&
-            abs(measuredRpm - targetRpm) <= targetRpm * READY_SPEED_FRACTION
-
-    private fun resetSpeedHold() {
-        voltageTrim.reset()
-        requestedPower = 0.0
-        spinupStartedNanos = -1L
-        targetRpm = 0.0
-        lastLqrUpdateNanos = null
-        lqrIntervalMs = 0.0
-        lqrFeedbackGain = 0.0
-        lqrRequestedVolts = 0.0
-        atSpeed = false
-        feedReady = false
-        feedReadiness = "Shooter off"
-    }
-
     private fun updateBlocker() {
         val manualOpenAllowed = manualBlockerOpen && controlMode == ControlMode.MANUAL_POWER
         blockerOpen = blockerPermitted && (manualOpenAllowed || feedReady)
         blockerStatus = when {
             !blockerPermitted -> "Blocked by automatic feed interlock"
             manualOpenAllowed -> "Manual open"
-            requestedPower > 0.0 -> feedReadiness
+            control.requested > 0.0 -> feedReadiness
             manualBlockerOpen -> "Manual override disabled in LQR"
             else -> "Shooter off"
         }

@@ -7,7 +7,6 @@ import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
-import kotlin.math.pow
 import kotlin.math.sin
 
 /** Robot-relative drive powers in [-1, 1]: forward, left, counterclockwise turn. */
@@ -41,6 +40,17 @@ class ChaseController(
     /** Only strafe once the ball is this close (m). */
     var strafeRadius: Double = 0.6,
 ) {
+    /** Refresh only the live drive gains. Camera and map settings stay fixed after START. */
+    internal fun applyTuning() {
+        kTurn = AutoDogTuning.kTurn
+        kForward = AutoDogTuning.kForward
+        kStrafe = AutoDogTuning.kStrafe
+        maxForward = AutoDogTuning.maxForward
+        maxStrafe = AutoDogTuning.maxStrafe
+        maxTurn = AutoDogTuning.maxTurn
+        intakeOffset = AutoDogTuning.intakeOffset
+    }
+
     fun compute(robotX: Double, robotY: Double, robotTheta: Double, targetX: Double, targetY: Double): DrivePower {
         val dx = targetX - robotX
         val dy = targetY - robotY
@@ -53,9 +63,9 @@ class ChaseController(
         val headingError = atan2(fy, fx)
 
         val turn = clamp(kTurn * headingError, maxTurn)
-        val align = max(0.0, cos(headingError)).pow(3)
+        val align = max(0.0, cos(headingError))
         val toIntake = max(0.0, distance - intakeOffset)
-        val forward = min(maxForward, kForward * (toIntake + 0.1)) * align
+        val forward = min(maxForward, kForward * (toIntake + 0.1)) * (align * align * align)
         val left = if (distance < strafeRadius && abs(headingError) < PI / 3) {
             clamp(kStrafe * fy, maxStrafe)
         } else {

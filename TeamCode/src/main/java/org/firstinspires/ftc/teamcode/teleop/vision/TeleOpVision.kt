@@ -1,20 +1,16 @@
 package org.firstinspires.ftc.teamcode.teleop.vision
 
+import org.firstinspires.ftc.teamcode.wrapAngle
 import com.pedropathing.math.Pose
-import org.firstinspires.ftc.teamcode.vision.HiveVisionTuning
-import org.firstinspires.ftc.teamcode.vision.RobotPose
-import org.firstinspires.ftc.teamcode.vision.SnapScriptBridge
-import org.firstinspires.ftc.teamcode.vision.SnapScriptVision
-import org.firstinspires.ftc.teamcode.vision.SnapVisionFrame
-import org.firstinspires.ftc.teamcode.vision.TimedVisionPose
-import org.firstinspires.ftc.teamcode.vision.VisionOdometryFusion
-import org.firstinspires.ftc.teamcode.vision.isFinite
-import kotlin.math.atan2
+import org.firstinspires.ftc.teamcode.vision.*
 import kotlin.math.cos
 import kotlin.math.sin
 
-/** Samples SnapScript once per frame and aligns it with the same odometry used by the driver. */
-internal class TeleOpVision(private val camera: SnapScriptVision?) {
+/** Sample SnapScript once per control frame and project it against the driver's odometry. */
+internal class TeleOpVision(
+    private val camera: SnapScriptVision?,
+    private val clockMillis: () -> Double = { SnapScriptBridge.monotonicMillis() }
+) {
     private val fusion = VisionOdometryFusion()
     var frame = NO_CAMERA_FRAME
         private set
@@ -29,33 +25,30 @@ internal class TeleOpVision(private val camera: SnapScriptVision?) {
     fun reset() = fusion.reset()
 
     fun update(pose: Pose, sampleMillis: Double, projectForAim: Boolean, odometryReady: Boolean = true) {
-        val heading = Math.toRadians(HiveVisionTuning.odometryStartHeadingDegrees)
-        val x = pose.x() * METERS_PER_INCH
-        val y = pose.y() * METERS_PER_INCH
-        val fieldHeading = heading + pose.heading()
-        val odometry = RobotPose(
-            HiveVisionTuning.odometryStartXInches * METERS_PER_INCH + cos(heading) * x - sin(heading) * y,
-            HiveVisionTuning.odometryStartYInches * METERS_PER_INCH + sin(heading) * x + cos(heading) * y,
-            atan2(sin(fieldHeading), cos(fieldHeading))
-        )
-        val validOdometry = odometry.takeIf { odometryReady && it.isFinite() }
-        if (validOdometry != null) odometryFieldPose = validOdometry
+        val odometry = if (odometryReady) pose.inField().takeIf { it.isFinite() } else null
+        if (odometry != null) odometryFieldPose = odometry
         val sample = camera?.read() ?: NO_CAMERA_FRAME
-        val packet = sample.packet
-        val captureMillis = sample.captureMillis
-        val uncertaintyMillis = sample.uncertaintyMillis
-        val timed = if (packet != null && captureMillis != null && uncertaintyMillis != null) {
-            TimedVisionPose(packet.robot, captureMillis, packet.cameraEntryMillis, uncertaintyMillis, sample.receivedMillis)
-        } else null
         fusedFieldPose = fusion.update(
-            sampleMillis, validOdometry, timed, HiveVisionTuning.fusionGain,
-            projectForAim, SnapScriptBridge.monotonicMillis()
+            sampleMillis, odometry, sample.timedPose, HiveVisionTuning.fusionGain,
+            projectForAim, clockMillis()
         )
         frame = fusion.rejection?.let { sample.copy(status = it) } ?: sample
     }
 
+    private fun Pose.inField(): RobotPose {
+        val origin = Math.toRadians(HiveVisionTuning.odometryStartHeadingDegrees)
+        val c = cos(origin)
+        val s = sin(origin)
+        val x = x() * METERS_PER_INCH
+        val y = y() * METERS_PER_INCH
+        return RobotPose(
+            HiveVisionTuning.odometryStartXInches * METERS_PER_INCH + c * x - s * y,
+            HiveVisionTuning.odometryStartYInches * METERS_PER_INCH + s * x + c * y,
+            wrapAngle(origin + heading())
+        )
+    }
+
     private companion object {
-        const val METERS_PER_INCH = 0.0254
         val NO_CAMERA_FRAME = SnapVisionFrame(status = "Configure USB camera as limelight")
     }
 }

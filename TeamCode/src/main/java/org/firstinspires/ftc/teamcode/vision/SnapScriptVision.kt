@@ -27,8 +27,12 @@ class HiveVisionTuning {
     }
 }
 
-data class FieldGyroSample(val yawDegrees: Double, val pitchDegrees: Double, val rollDegrees: Double,
-                           val acquisitionMillis: Double)
+data class FieldGyroSample(
+    val yawDegrees: Double, val pitchDegrees: Double, val rollDegrees: Double, val acquisitionMillis: Double
+) {
+    internal fun valid() = yawDegrees.isFinite() && pitchDegrees.isFinite() &&
+        rollDegrees.isFinite() && acquisitionMillis.isFinite()
+}
 
 data class SnapVisionFrame(
     val packet: SnapScriptPacket? = null,
@@ -36,108 +40,129 @@ data class SnapVisionFrame(
     val uncertaintyMillis: Double? = null,
     val receivedMillis: Double = 0.0,
     val status: String = "Waiting for Limelight"
-)
+) {
+    // The faster control loop may process this same frame several times.
+    internal val timedPose = if (packet != null && captureMillis != null && uncertaintyMillis != null) {
+        TimedVisionPose(packet.robot, captureMillis, packet.cameraEntryMillis, uncertaintyMillis, receivedMillis)
+    } else null
 
-/** All Limelight input writes run on a worker, never on the motor/control loop. */
-class SnapScriptVision(private val camera: Limelight3A) {
+    internal fun at(now: Double) = if (packet != null && now - receivedMillis > 250.0) {
+        copy(packet = null, captureMillis = null, status = "Stale SnapScript frame")
+    } else this
+}
+
+/** All protocol state belongs to the camera worker. A null return retains the prior snapshot. */
+internal class SnapScriptReader(private val send: (DoubleArray) -> Boolean) {
     private val clock = SnapScriptBridge()
-    private val worker = Executors.newSingleThreadScheduledExecutor { r -> Thread(r,"HIVE vision").apply { isDaemon=true } }
+    private val inputs = SnapInputScheduler(clock)
+    private var lastEntry = Double.NaN
+    private var advanced = 0.0
+    private var sentGyro: FieldGyroSample? = null
+
+    fun process(
+        out: DoubleArray, now: Double, age: Long, captureLatency: Double, gyro: FieldGyroSample?
+    ): SnapVisionFrame? {
+        val latency = captureLatency.takeIf { it in 0.0..250.0 } ?: 37.62
+        fun normal() = clock.orientationInput(
+            gyro?.yawDegrees ?: 0.0, gyro?.pitchDegrees ?: 0.0, gyro?.rollDegrees ?: 0.0,
+            gyro?.acquisitionMillis ?: now, now, latency, gyro != null
+        )
+        inputs.update(out, now, { normal() }, send)
+        if (out.size >= 8 && out[7].isFinite() && out[7] != lastEntry) {
+            lastEntry = out[7]
+            advanced = now
+        }
+        if (out.size < 8 || now - advanced > 250.0 || age > 250) {
+            return SnapVisionFrame(status = "No fresh SnapScript output")
+        }
+        val frame = if (out[0] != -1.0 && clock.accept(out, now)) decode(out, latency, now) else null
+        if (!inputs.waiting && gyro != sentGyro && send(normal())) sentGyro = gyro
+        return frame
+    }
+
+    private fun decode(out: DoubleArray, latency: Double, now: Double): SnapVisionFrame {
+        val mount = HiveCameraMount.robotToCamera()
+        val packet = SnapScriptPacket.decode(
+            out, mount.p.x, mount.p.y, mount.r.yaw(), HiveVisionTuning.limelightHeadingDirection,
+            Math.toRadians(HiveVisionTuning.limelightHeadingOffsetDegrees)
+        )
+        val stamp = clock.captureTime(out, latency, now, 2.0)
+        val status = when {
+            packet == null -> "No valid HIVE fit"
+            stamp.isEmpty() -> "Tracking; clock synchronizing"
+            !HiveCameraMount.configured -> "Tracking; camera XY offsets nominal"
+            else -> "Tracking"
+        }
+        return SnapVisionFrame(packet, stamp.getOrNull(0), stamp.getOrNull(1), now, status)
+    }
+}
+
+/** Input writes run on the camera worker, including the final clear on shutdown. */
+class SnapScriptVision(private val camera: Limelight3A) {
+    private val worker = Executors.newSingleThreadScheduledExecutor { r ->
+        Thread(r, "HIVE vision").apply { isDaemon = true }
+    }
+    private val reader = SnapScriptReader { camera.updatePythonInputs(it) }
     private var task: ScheduledFuture<*>? = null
     @Volatile private var latest = SnapVisionFrame()
     @Volatile private var gyro: FieldGyroSample? = null
     @Volatile private var running = false
-    private val inputs = SnapInputScheduler(clock)
     private var decodedResult: LLResult? = null
     private var decodedOutput = DoubleArray(0)
-    private var lastNewFrame = Double.NaN
-    private var lastAdvance = 0.0
-    private var lastSentGyro: FieldGyroSample? = null
-    private var lastCaptureLatency = 37.62
+    private var latency = 37.62
     private var selectedPipeline = 8
 
-    fun start() {
+    @Synchronized fun start() {
         if (running) return
-        selectedPipeline=HiveVisionTuning.pipeline
+        selectedPipeline = HiveVisionTuning.pipeline
         camera.pipelineSwitch(selectedPipeline)
         camera.setPollRateHz(100)
         camera.start()
-        running=true
-        task=worker.scheduleWithFixedDelay({
-            try { tick() } catch (e: Exception) {
-                latest=SnapVisionFrame(status="Limelight: ${e.message ?: e.javaClass.simpleName}")
-            }
-        },0,10,TimeUnit.MILLISECONDS)
+        running = true
+        task = worker.scheduleWithFixedDelay(::poll, 0, 10, TimeUnit.MILLISECONDS)
     }
 
-    /** Opt-in for a future REV Hub adapter; yaw must be aligned with FIELD axes, not reset-to-zero gyro yaw. */
+    /** Only send gyro samples already aligned with the field axes. */
     fun setFieldOrientation(sample: FieldGyroSample?) {
-        gyro = sample?.takeIf {
-            it.yawDegrees.isFinite() && it.pitchDegrees.isFinite() &&
-                it.rollDegrees.isFinite() && it.acquisitionMillis.isFinite()
-        }
+        gyro = sample?.takeIf(FieldGyroSample::valid)
     }
 
-    fun read(): SnapVisionFrame {
-        val frame=latest
-        val now=SnapScriptBridge.monotonicMillis()
-        return if (frame.packet!=null && now-frame.receivedMillis>250) frame.copy(packet=null,captureMillis=null,status="Stale SnapScript frame") else frame
-    }
+    fun read() = latest.at(SnapScriptBridge.monotonicMillis())
 
-    private fun normalInputs(now: Double): DoubleArray {
-        val g=gyro
-        return clock.orientationInput(g?.yawDegrees ?: 0.0,g?.pitchDegrees ?: 0.0,g?.rollDegrees ?: 0.0,
-            g?.acquisitionMillis ?: now, now,lastCaptureLatency,g!=null)
-    }
-
-    private fun tick() {
+    private fun poll() {
         if (!running) return
-        val now=SnapScriptBridge.monotonicMillis()
-        val result=camera.latestResult ?: return
-        if (result.pipelineIndex!=selectedPipeline) {
-            latest=SnapVisionFrame(status="Select HIVE SnapScript pipeline $selectedPipeline")
-            return
+        val frame = try {
+            val now = SnapScriptBridge.monotonicMillis()
+            val result = camera.latestResult ?: return
+            if (result.pipelineIndex != selectedPipeline) {
+                SnapVisionFrame(status = "Select HIVE SnapScript pipeline $selectedPipeline")
+            } else {
+                if (result !== decodedResult) {
+                    // The SDK reparses and pads PythonOut on every getter call.
+                    decodedOutput = result.pythonOutput
+                    latency = result.captureLatency
+                    decodedResult = result
+                }
+                reader.process(decodedOutput, now, result.staleness, latency, gyro) ?: return
+            }
+        } catch (e: Exception) {
+            SnapVisionFrame(status = "Limelight: ${e.message ?: e.javaClass.simpleName}")
         }
-        if (result !== decodedResult) {
-            // The SDK reparses and pads PythonOut on every getter call.
-            decodedOutput = result.pythonOutput // native isValid may be false for a valid SnapScript pose
-            lastCaptureLatency = result.captureLatency.takeIf { it.isFinite() && it in 0.0..250.0 } ?: 37.62
-            decodedResult = result
-        }
-        val out = decodedOutput
-        inputs.update(out, now, { normalInputs(now) }) { camera.updatePythonInputs(it) }
-        val isNew=out.size>=8 && out[7].isFinite() && out[7]!=lastNewFrame
-        if (isNew) { lastNewFrame=out[7]; lastAdvance=now }
-        if (out.size<8 || now-lastAdvance>250 || result.staleness>250) {
-            latest=SnapVisionFrame(status="No fresh SnapScript output")
-            return
-        }
-        if (out[0]!=-1.0 && clock.accept(out,now)) {
-            val mount=HiveCameraMount.robotToCamera()
-            val packet=SnapScriptPacket.decode(out,mount.p.x,mount.p.y,mount.r.yaw(),
-                HiveVisionTuning.limelightHeadingDirection,
-                Math.toRadians(HiveVisionTuning.limelightHeadingOffsetDegrees))
-            val timestamp=clock.captureTime(out,lastCaptureLatency,now,2.0)
-            val capture=timestamp.getOrNull(0)
-            val uncertainty=timestamp.getOrNull(1)
-            latest=SnapVisionFrame(packet,capture,uncertainty,now,
-                if (packet==null) "No valid HIVE fit" else if (capture==null) "Tracking; clock synchronizing"
-                else if (!HiveCameraMount.configured) "Tracking; camera XY offsets nominal" else "Tracking")
-        }
-        if (!inputs.waiting) {
-            val sample=gyro
-            if (sample!=lastSentGyro && camera.updatePythonInputs(normalInputs(now))) lastSentGyro=sample
-        }
+        synchronized(this) { if (running) latest = frame }
     }
 
     @Synchronized fun stop() {
         if (!running) return
-        running=false
+        running = false
         task?.cancel(false)
         worker.execute {
-            try { camera.updatePythonInputs(DoubleArray(13).apply { this[0]=1.0 }) }
-            finally { camera.stop() }
+            try {
+                camera.updatePythonInputs(DoubleArray(13).apply { this[0] = 1.0 })
+            } finally {
+                camera.stop()
+            }
         }
         worker.shutdown()
-        latest=SnapVisionFrame(status="Stopped")
+        latest = SnapVisionFrame(status = "Stopped")
     }
 }

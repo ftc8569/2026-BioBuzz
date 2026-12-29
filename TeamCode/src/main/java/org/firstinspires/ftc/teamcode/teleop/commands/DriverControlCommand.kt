@@ -1,10 +1,12 @@
 package org.firstinspires.ftc.teamcode.teleop.commands
 
+import org.firstinspires.ftc.teamcode.wrapAngle
 import org.firstinspires.ftc.teamcode.pedro.SnapshotLocalizer
 import org.firstinspires.ftc.teamcode.hardware.PollenSensors
 import com.pedropathing.math.Pose
 import dev.nextftc.core.commands.Command
 import org.firstinspires.ftc.teamcode.teleop.controls.ControlSnapshot
+import org.firstinspires.ftc.teamcode.teleop.controls.PressEdge
 import org.firstinspires.ftc.teamcode.teleop.controls.ShootingDriveHold
 import org.firstinspires.ftc.teamcode.teleop.vision.HiveAimRequest
 import org.firstinspires.ftc.teamcode.teleop.vision.HiveAutoAim
@@ -39,8 +41,8 @@ internal class DriverControlCommand(
     private var aimPressed = false
     private var poseValid = false
     private var shooting = false
-    private var previousSavePressed = false
-    private var previousAimPressed = false
+    private val save = PressEdge()
+    private val recall = PressEdge()
     private var savedHiveLocation: Pose? = null
     private var manualHiveTakeover = false
 
@@ -185,19 +187,17 @@ internal class DriverControlCommand(
     }
 
     private fun updateSavedAim(pose: Pose) {
-        if (poseValid && controls.x && !previousSavePressed) {
+        if (save.sample(controls.x) && poseValid) {
             savedHiveLocation = pose
             savedHiveHeading = null
             rotatingToSavedHive = false
         }
-        previousSavePressed = controls.x
         // Gamepad 1 Y is reserved for hold-to-run manual shooting.
-        if (poseValid && aimPressed && !previousAimPressed) {
+        if (recall.sample(aimPressed) && poseValid) {
             hiveAutoAim.cancel()
             savedHiveHeading = savedHiveLocation?.let { atan2(it.y() - pose.y(), it.x() - pose.x()) }
             rotatingToSavedHive = savedHiveHeading != null
         }
-        previousAimPressed = aimPressed
     }
 
     override fun stop(interrupted: Boolean) {
@@ -208,13 +208,6 @@ internal class DriverControlCommand(
     }
 
     fun releaseHold() = shootingHold.stop()
-
-    private fun wrapAngle(angle: Double): Double {
-        var wrapped = angle
-        while (wrapped > Math.PI) wrapped -= 2.0 * Math.PI
-        while (wrapped < -Math.PI) wrapped += 2.0 * Math.PI
-        return wrapped
-    }
 
     private companion object {
         const val MANUAL_TURN_DEADBAND = 0.05

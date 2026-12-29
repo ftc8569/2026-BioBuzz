@@ -63,16 +63,19 @@ internal class ShooterIntakeCommand(
                 shooter.setFlywheelPower(shooterPower)
             }
         }
-        if (automaticMatch != null) {
+        val chasing = autoDogIntake()
+        intakePower = if (automaticMatch != null) {
             val requested = automaticMatch.update(
                 g1, g2, g1.right_bumper && !g1.a, shooter.targetRpm, shooter.atSpeed,
                 blockerFeedDelay.remainingSeconds(), shooter.blockerClosedIssued
             )
             shooter.permitBlocker(automaticMatch.feed)
-            intakePower = blockerFeedDelay.apply(allowedIntakePower(requested), shooter.blockerOpen, waitForClose = true)
-            intake.setPower(intakePower)
-            return@measure
-        }
+            allowedIntakePower(requested, chasing, waitForClose = true)
+        } else chassisIntake(shooterMode, chasing)
+        intake.setPower(intakePower)
+    }
+
+    private fun chassisIntake(shooterMode: ControlMode, chasing: Boolean): Double {
         val manualBlockerOpen = g1.b || g2.b
         shooter.setManualBlockerOpen(manualBlockerOpen)
         val manualIntakePower = when {
@@ -94,18 +97,16 @@ internal class ShooterIntakeCommand(
         val collectingDuringSpinup = !g1.a && shooterPower > 0.0 &&
             !shooter.blockerOpen && manualIntakePower > 0.0
         val requested = if (collectingDuringSpinup) manualIntakePower else requestedIntakePower
-        intakePower = blockerFeedDelay.apply(
-            allowedIntakePower(requested), shooter.blockerOpen, waitForClose = collectingDuringSpinup || autoDogIntake()
-        )
-        intake.setPower(intakePower)
+        return allowedIntakePower(requested, chasing, waitForClose = collectingDuringSpinup || chasing)
     }
 
-    private fun allowedIntakePower(requested: Double): Double {
+    private fun allowedIntakePower(requested: Double, chasing: Boolean, waitForClose: Boolean): Double {
         // Manual collection, reverse, cancellation and shot timing take precedence over Auto Dog.
-        val power = if (requested == 0.0 && !g1.a && autoDogIntake()) AutoDogTuning.intakePower else requested
+        val power = if (requested == 0.0 && !g1.a && chasing) AutoDogTuning.intakePower else requested
         val atTarget = if (shooter.blockerOpen) shooter.blockerOpenIssued
             else !shooter.blockerReferenced || shooter.blockerClosedIssued
-        return if (power <= 0.0 || atTarget) power else 0.0
+        val allowed = if (power <= 0.0 || atTarget) power else 0.0
+        return blockerFeedDelay.apply(allowed, shooter.blockerOpen, waitForClose)
     }
 
     fun recordBlockerCommit() {

@@ -8,7 +8,6 @@ import com.qualcomm.robotcore.hardware.DcMotorEx
 import com.qualcomm.robotcore.hardware.DcMotorSimple
 import org.firstinspires.ftc.teamcode.hardware.BLOCKER_REFERENCE_PROMPT
 import org.firstinspires.ftc.teamcode.hardware.HubBulkCaching
-import org.firstinspires.ftc.teamcode.hardware.PositionalServo
 import org.firstinspires.ftc.teamcode.hardware.attemptCleanup
 import org.firstinspires.ftc.teamcode.hardware.outputWrites
 import org.firstinspires.ftc.teamcode.hardware.positionalServo
@@ -20,8 +19,7 @@ class ShooterMotorDiagnosticTeleOp : OpMode() {
     private lateinit var shooter1: DcMotorEx
     private lateinit var shooter2: DcMotorEx
     private lateinit var primaryEncoder: DcMotorEx
-    private lateinit var blocker: PositionalServo
-    private var started = false
+    private lateinit var blocker: DiagnosticBlocker
     private val hubs = HubBulkCaching()
     private var initialPosition1 = 0
     private var initialPosition2 = 0
@@ -39,8 +37,8 @@ class ShooterMotorDiagnosticTeleOp : OpMode() {
         shooter1 = hardwareMap.get(DcMotorEx::class.java, "shooter1")
         shooter2 = hardwareMap.get(DcMotorEx::class.java, "shooter2")
         primaryEncoder = hardwareMap.get(DcMotorEx::class.java, ShooterSubsystem.PRIMARY_ENCODER_PORT)
-        blocker = hardwareMap.positionalServo("blocker")
-        // Reverse both motor polarities while preserving logical forward/reverse controls.
+        blocker = DiagnosticBlocker(hardwareMap.positionalServo("blocker"))
+        // Apply the same motor directions as the match controller.
         shooter1.direction = DcMotorSimple.Direction.FORWARD
         shooter2.direction = DcMotorSimple.Direction.REVERSE
         shooter1.zeroPowerBehavior = DcMotor.ZeroPowerBehavior.FLOAT
@@ -51,26 +49,17 @@ class ShooterMotorDiagnosticTeleOp : OpMode() {
         shooter2.power = 0.0
         initialPosition1 = primaryEncoder.currentPosition
         initialPosition2 = shooter2.currentPosition
-        started = false
     }
 
-    override fun init_loop() {
-        blocker.confirmOnPress(gamepad2.y, DIAGNOSTIC_BLOCKER_CLOSED)
-        telemetry.addData("Blocker reference", if (blocker.referenced) "Closed confirmed" else BLOCKER_REFERENCE_PROMPT)
-        telemetry.update()
-    }
-
-    override fun start() {
-        started = true
-        blocker.update(DIAGNOSTIC_BLOCKER_CLOSED)
-    }
+    override fun init_loop() = blocker.reference(gamepad2.y, telemetry)
+    override fun start() = blocker.start()
 
     override fun loop() {
-        if (!started) return
+        if (!::blocker.isInitialized || !blocker.started) return
         // Hold X or Y for one motor, B for both. Right trigger raises power to 0.80.
         val power = 0.25 + 0.55 * gamepad1.right_trigger.toDouble().coerceIn(0.0, 1.0)
-        blocker.update(DIAGNOSTIC_BLOCKER_CLOSED)
-        val closed = blocker.lastIssued == DIAGNOSTIC_BLOCKER_CLOSED
+        blocker.update(close = true, open = false)
+        val closed = blocker.closed
         shooter1.power = if (closed && (gamepad1.x || gamepad1.b)) power else 0.0
         shooter2.power = if (closed && (gamepad1.y || gamepad1.b)) power else 0.0
 
@@ -98,8 +87,7 @@ class ShooterMotorDiagnosticTeleOp : OpMode() {
     }
 
     override fun stop() {
-        started = false
-        if (::blocker.isInitialized) blocker.cancel()
+        if (::blocker.isInitialized) blocker.stop()
         outputWrites(true, 3) {
             when (it) {
                 0 -> if (::shooter1.isInitialized) shooter1.power = 0.0

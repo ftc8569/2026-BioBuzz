@@ -27,7 +27,8 @@ class PedroDogEyes(
 
     override fun look(now: Double): ChaseLook {
         val p = pose()
-        val t = PedroFrame.toTracker(p.x(), p.y(), p.heading())
-        return ChaseLook(t.x, t.y, t.theta, dog.update(now, t.x, t.y, t.theta), dog.balls)
+        val (x, y, theta) = PedroFrame.toTracker(p.x(), p.y(), p.heading())
+        val target = dog.update(now, x, y, theta)
+        return ChaseLook(x, y, theta, target, dog.balls)
     }
 }

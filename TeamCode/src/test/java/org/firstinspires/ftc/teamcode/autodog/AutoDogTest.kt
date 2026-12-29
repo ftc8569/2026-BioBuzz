@@ -108,6 +108,9 @@ class AutoDogTest {
         try {
             val rc = InetSocketAddress("127.0.0.1", link.localPort)
 
+            // A zero-length packet is legal UDP. It must not kill the receiver.
+            fakePi.send(DatagramPacket(ByteArray(0), 0, rc))
+
             // ping -> pong, and the link learns where the Pi is
             val ping = ByteBuffer.allocate(13).order(ByteOrder.LITTLE_ENDIAN)
                 .put('S'.code.toByte()).putInt(7).putDouble(123.5).array()
@@ -146,6 +149,7 @@ class AutoDogTest {
             assertEquals(1.6, px, 1e-12)
             assertEquals(2.3, py, 1e-12)
             assertEquals(1, link.pingsAnswered)
+            assertEquals(1, link.badPackets)
         } finally {
             link.close()
             fakePi.close()

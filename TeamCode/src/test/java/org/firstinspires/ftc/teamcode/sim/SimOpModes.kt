@@ -25,7 +25,6 @@ import org.firstinspires.ftc.teamcode.pedro.Constants
 import org.firstinspires.ftc.teamcode.subsystems.ShooterSubsystem
 import org.firstinspires.ftc.teamcode.teleop.BioBuzzTeleOp
 import org.firstinspires.ftc.teamcode.teleop.vision.TeleOpAutoDog
-import org.firstinspires.ftc.teamcode.vision.SnapScriptBridge
 import org.firstinspires.ftc.teamcode.vision.HiveVisionTuning
 import org.mockito.MockedStatic
 import org.mockito.Mockito.CALLS_REAL_METHODS
@@ -239,14 +238,10 @@ class SimTeleOp(
     // The original chassis-aim scenarios exercise push detection without beam sensors.
     private val hardware = SimHardware(world, SimRobotConfig(beams = automaticMode))
     private val nanoTime = { world.nanos }
-    private val op = BioBuzzTeleOp(LoopProfiler(nanoTime), TelemetryRefresh(nanoTime), false, nanoTime)
+    private val op = BioBuzzTeleOp(LoopProfiler(nanoTime), TelemetryRefresh(nanoTime), false, nanoTime) { world.nanos / 1e6 }
     val g1 = Gamepad()
     val g2 = Gamepad()
     private val millis = { world.nanos / 1e6 }
-    // TeleOpVision reads this static clock. The mock holds on the thread that made it.
-    private val bridge = mockStatic(SnapScriptBridge::class.java) {
-        if (it.method.name == "monotonicMillis") millis() else CALLS_REAL_METHODS.answer(it)
-    }
     private val pedro = pedroOnSimulatedTime(nanoTime)
     // RobotLog needs Android. The timing report writes to it once a second.
     private val log = mockStatic(RobotLog::class.java)
@@ -305,7 +300,7 @@ class SimTeleOp(
         closed = true
         try { op.onStop() } finally {
             CommandManager.cancelAll()
-            listOf(bridge, pedro, log).forEach { it.close() }
+            listOf(pedro, log).forEach { it.close() }
         }
     }
 }
@@ -362,13 +357,9 @@ class SimBallWebcam(
     }
 }
 
-/** What the real INIT, START and STOP need from this thread: the clocks Pedro and SnapScript read, and Android's log. */
+/** What the real INIT, START and STOP need from this thread: the Pedro clock, and Android's log. */
 private class SimStatics(world: SimWorld, extra: List<AutoCloseable>) : AutoCloseable {
-    private val millis = { world.nanos / 1e6 }
     private val all = listOf<AutoCloseable>(
-        mockStatic(SnapScriptBridge::class.java) {
-            if (it.method.name == "monotonicMillis") millis() else CALLS_REAL_METHODS.answer(it)
-        },
         pedroOnSimulatedTime { world.nanos },
         mockStatic(RobotLog::class.java),
     ) + extra
@@ -403,7 +394,7 @@ class SimTeleOpRun(
     val g1 = Gamepad()
     val g2 = Gamepad()
     private val nanoTime = { world.nanos }
-    val op = BioBuzzTeleOp(LoopProfiler(nanoTime), TelemetryRefresh(nanoTime), false, nanoTime)
+    val op = BioBuzzTeleOp(LoopProfiler(nanoTime), TelemetryRefresh(nanoTime), false, nanoTime) { world.nanos / 1e6 }
     private val statics = SimStatics(world, listOfNotNull(webcam?.installed()))
     private var voltageAt = 0.0
 

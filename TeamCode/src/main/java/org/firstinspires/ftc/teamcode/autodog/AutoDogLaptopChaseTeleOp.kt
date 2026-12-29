@@ -53,24 +53,24 @@ class AutoDogLaptopChaseTeleOp : LinearOpMode() {
         var lastLog = 0.0
         try {
             while (opModeIsActive()) {
-                val loc = odometry.read()
+                val pose = odometry.readTracker()
                 val now = link.clock()
-                val (rx, ry) = FieldFrame.inchesToTracker(loc.x(), loc.y())
-                val theta = loc.heading()
+                val (rx, ry, theta) = pose
                 link.sendPose(rx, ry, theta, now)
 
                 val target = link.latestTarget
-                val fresh = target != null && target.hasTarget && target.age(now) < tune.maxTargetAgeS
-                driver.step(gamepad1, rx, ry, theta, if (fresh) target!!.predictedTo(now) else null)
+                val prediction = target?.takeIf { it.hasTarget }?.predictedTo(now)
+                val fresh = target != null && target.age(now) < tune.maxTargetAgeS
+                driver.step(gamepad1, rx, ry, theta, if (fresh) prediction else null)
 
                 out.addData("Mode", driver.mode)
                 out.addData("Laptop", if (link.pingsAnswered > 0) "synced (${link.pingsAnswered} pings)" else "waiting for ping")
                 out.addData("Pose (tracker m)", "%.2f, %.2f, %.0f deg".format(rx, ry, Math.toDegrees(theta)))
                 val targetText = when {
                     target == null -> "none received"
-                    !target.hasTarget -> "laptop sees no ball"
+                    prediction == null -> "laptop sees no ball"
                     else -> {
-                        val (gx, gy) = target.predictedTo(now)
+                        val (gx, gy) = prediction
                         "#%d %c at %.2f, %.2f (age %.0f ms)".format(
                             target.trackId, target.color, gx, gy, 1000 * target.age(now))
                     }

@@ -80,4 +80,24 @@ class CameraLockTest {
         assertFalse(lock.locked)
         verify(exposure, never()).setMode(ExposureControl.Mode.Manual)
     }
+
+    @Test
+    fun `re-enabling lock requires one uninterrupted settling period`() {
+        var enabled = true
+        var reads = 0
+        val lock = CameraLock({
+            reads++
+            CameraLockSettings(enabled = enabled)
+        }, { true }, { exposure }, { gain }, { white })
+        lock.update(1.0)
+        enabled = false
+        lock.update(2.0)
+        enabled = true
+        lock.update(5.0)
+        assertFalse(lock.locked)
+        lock.update(6.5)
+        assertTrue(lock.locked)
+        lock.update(7.0)
+        assertEquals(4, reads)
+    }
 }

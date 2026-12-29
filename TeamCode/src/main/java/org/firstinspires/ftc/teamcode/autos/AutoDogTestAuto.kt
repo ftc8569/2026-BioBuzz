@@ -14,7 +14,6 @@ import org.firstinspires.ftc.teamcode.autodog.PedroDogEyes
 import org.firstinspires.ftc.teamcode.commands.ChaseBallsCommand
 import org.firstinspires.ftc.teamcode.commands.DriveToPoseCommand
 import org.firstinspires.ftc.teamcode.commands.pathAroundFrame
-import org.firstinspires.ftc.teamcode.hardware.attemptCleanup
 import java.util.function.DoubleSupplier
 import java.util.function.LongSupplier
 
@@ -31,8 +30,6 @@ abstract class AutoDogTestAuto(private val blue: Boolean, private val nanoTime: 
     private var camera: AutoDogCamera? = null
     private var eyes: PedroDogEyes? = null
     private var chase: ChaseBallsCommand? = null
-    private var startedNanos = 0L
-    private var cameraClosed = false
 
     override fun initializeExtras() {
         phase = "INIT ball camera"
@@ -44,8 +41,9 @@ abstract class AutoDogTestAuto(private val blue: Boolean, private val nanoTime: 
         val cam = checkNotNull(camera)
         val drive = checkNotNull(follower)
         val limits = AutoDogTuning.autoLimits(blue)
-        startedNanos = nanoTime.asLong
-        val look = PedroDogEyes({ drive.pose() }, AutoDogPipeline.fromTuning({ cam.processor.latest }, fieldSize = PedroFrame.FIELD_INCHES * FieldFrame.INCH), limits.area)
+        val startedNanos = nanoTime.asLong
+        val pipeline = AutoDogPipeline.fromTuning({ cam.processor.latest }, fieldSize = PedroFrame.FIELD_INCHES * FieldFrame.INCH)
+        val look = PedroDogEyes(drive::pose, pipeline, limits.area)
         eyes = look
         // The budget is worked out when the shot is over, from what is left of the 30 s.
         val budget = DoubleSupplier {
@@ -73,9 +71,8 @@ abstract class AutoDogTestAuto(private val blue: Boolean, private val nanoTime: 
     }
 
     override fun releaseAuto() {
-        if (cameraClosed) return
-        attemptCleanup(null) { camera?.close() }?.let { throw it }
-        cameraClosed = true
+        camera?.close()
+        camera = null
     }
 
     private fun dogStatus(): String {

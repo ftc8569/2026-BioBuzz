@@ -26,8 +26,8 @@ class AutoShotTuning {
     }
 }
 
-internal class AutoTurret(private val hardware: TurretHardware) {
-    private val control = TurretControl()
+internal class AutoTurret(private val hardware: TurretHardware, clockMillis: () -> Long) {
+    private val control = TurretControl(clockMillis)
     private var referencePressed = false
 
     fun reference(pressed: Boolean, clearCache: () -> Unit) {
@@ -43,8 +43,7 @@ internal class AutoTurret(private val hardware: TurretHardware) {
         val calibration = readTurretCalibration()
         val leftSign = MatchTeleOpTuning.turretLeftSign
         val rightSign = MatchTeleOpTuning.turretRightSign
-        if (!calibration.valid || targetDegrees !in calibration.minDegrees..calibration.maxDegrees ||
-            (leftSign != 1 && leftSign != -1) || (rightSign != 1 && rightSign != -1)) {
+        if (!calibration.valid || !calibration.reachable(targetDegrees) || !TurretHardware.validSigns(leftSign, rightSign)) {
             hardware.write(0.0, leftSign, rightSign)
             return false
         }

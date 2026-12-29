@@ -104,24 +104,24 @@ object HiveFrame {
     private fun segmentDistance(bar: DoubleArray, x0: Double, y0: Double, x1: Double, y1: Double): Double {
         var t0 = 0.0
         var t1 = 1.0
-        val d = doubleArrayOf(x1 - x0, y1 - y0)
-        val p = doubleArrayOf(x0, y0)
         for (k in 0..1) {
+            val d = if (k == 0) x1 - x0 else y1 - y0
+            val p = if (k == 0) x0 else y0
             val lo = bar[2 * k]
             val hi = bar[2 * k + 1]
-            if (abs(d[k]) < 1e-12) {
-                if (p[k] < lo || p[k] > hi) { t0 = 2.0; break }
+            if (abs(d) < 1e-12) {
+                if (p < lo || p > hi) { t0 = 2.0; break }
             } else {
-                val a = (lo - p[k]) / d[k]
-                val b = (hi - p[k]) / d[k]
+                val a = (lo - p) / d
+                val b = (hi - p) / d
                 t0 = max(t0, min(a, b))
                 t1 = min(t1, max(a, b))
             }
         }
         if (t0 <= t1) return 0.0
         var best = min(pointDistance(bar, x0, y0), pointDistance(bar, x1, y1))
-        for (x in doubleArrayOf(bar[0], bar[1])) for (y in doubleArrayOf(bar[2], bar[3])) {
-            best = min(best, distanceToSegment(x, y, x0, y0, x1, y1))
+        for (i in 0..1) for (j in 2..3) {
+            best = min(best, distanceToSegment(bar[i], bar[j], x0, y0, x1, y1))
         }
         return best
     }

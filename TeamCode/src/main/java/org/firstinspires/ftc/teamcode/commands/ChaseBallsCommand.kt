@@ -76,13 +76,7 @@ class ChaseBallsCommand @JvmOverloads constructor(
             return
         }
         val tune = AutoDogTuning
-        chase.kTurn = tune.kTurn
-        chase.kForward = tune.kForward
-        chase.kStrafe = tune.kStrafe
-        chase.maxForward = tune.maxForward
-        chase.maxStrafe = tune.maxStrafe
-        chase.maxTurn = tune.maxTurn
-        chase.intakeOffset = tune.intakeOffset
+        chase.applyTuning()
         val aim = look.aim
         // Nothing to chase: turn on the spot to look around, which cannot leave the area.
         power = if (aim != null) chase.compute(look.x, look.y, look.theta, aim.x, aim.y)

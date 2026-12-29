@@ -1,6 +1,6 @@
 package org.firstinspires.ftc.teamcode.autodog
 
-import kotlin.math.atan2
+import org.firstinspires.ftc.teamcode.wrapAngle
 import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.max
@@ -31,8 +31,9 @@ class ChaseTarget(
 enum class Rejection { PROJECTION, FIELD, RAMP, ROBOT, RAISED }
 
 class TickResult(val t: Double, val pose: TrackerPose?) {
+    internal var footprint: List<DoubleArray> = emptyList()
     val accepted = ArrayList<Projection>()
-    val rejected = IntArray(Rejection.values().size)
+    val rejected = IntArray(Rejection.entries.size)
     var matches = 0
     var spawned = 0
     var deleted = 0
@@ -92,10 +93,6 @@ class PoseBuffer(private val capacity: Int = 500, private val maxExtrapolation: 
         return TrackerPose(a.x + u * (b.x - a.x), a.y + u * (b.y - a.y), wrapAngle(a.theta + u * dth))
     }
 
-    companion object {
-        /** Wraps to (-pi, pi]. */
-        fun wrapAngle(a: Double) = atan2(sin(a), cos(a))
-    }
 }
 
 /** Gates applied to a projected detection in field coordinates (design doc 2.5). */
@@ -141,13 +138,16 @@ object Gating {
         val (xMin, xMax, yMin, yMax) = cfg.robotFootprint
         val c = cos(pose.theta)
         val s = sin(pose.theta)
-        return listOf(xMin to yMin, xMax to yMin, xMax to yMax, xMin to yMax).map { (px, py) ->
+        fun corner(px: Double, py: Double) =
             doubleArrayOf(pose.x + c * px - s * py, pose.y + s * px + c * py)
-        }
+        return listOf(corner(xMin, yMin), corner(xMax, yMin), corner(xMax, yMax), corner(xMin, yMax))
     }
 
     /** Null when the point passes every gate, else the gate it failed. */
-    fun gate(x: Double, y: Double, cfg: TrackerConfig, pose: TrackerPose): Rejection? {
+    fun gate(x: Double, y: Double, cfg: TrackerConfig, pose: TrackerPose): Rejection? =
+        gate(x, y, cfg, robotFootprint(cfg, pose))
+
+    internal fun gate(x: Double, y: Double, cfg: TrackerConfig, footprint: List<DoubleArray>): Rejection? {
         val m = cfg.fieldMargin
         if (cfg.gateField && !(x >= m && x <= cfg.fieldWidth - m && y >= m && y <= cfg.fieldHeight - m)) {
             return Rejection.FIELD
@@ -155,7 +155,7 @@ object Gating {
         for (poly in cfg.rampPolygons) {
             if (inExpandedPolygon(x, y, poly, cfg.rampMargin)) return Rejection.RAMP
         }
-        if (pointInPolygon(x, y, robotFootprint(cfg, pose))) return Rejection.ROBOT
+        if (pointInPolygon(x, y, footprint)) return Rejection.ROBOT
         return null
     }
 }
@@ -172,27 +172,18 @@ class BallTracker(
     val cfg: TrackerConfig = TrackerConfig.biobuzz(),
     val poses: PoseBuffer = PoseBuffer(),
 ) {
-    private val projectors = HashMap<Double, Projector>()
-    private val colorVotes = HashMap<Int, LinkedHashMap<Char, Int>>()
+    private val projector = Projector(intrinsics, mount, cfg.ballRadius, cfg.maxRange)
     private var nextId = 1
     var tracks: List<BallTrack> = emptyList()
         private set
     var targetId: Int? = null
         private set
 
-    private fun projectorFor(color: Char?): Projector {
-        val r = color?.let { cfg.ballRadii[it] } ?: cfg.ballRadius
-        return projectors.getOrPut(r) { Projector(intrinsics, mount, r, cfg.maxRange) }
+    /** Track IDs increase monotonically and surviving tracks keep their original order. */
+    fun colorOf(trackId: Int): Char? {
+        val index = tracks.binarySearchBy(trackId) { it.id }
+        return if (index < 0) null else tracks[index].color
     }
-
-    private fun vote(trackId: Int, color: Char?) {
-        if (color == null) return
-        val votes = colorVotes.getOrPut(trackId) { LinkedHashMap() }
-        votes[color] = (votes[color] ?: 0) + 1
-    }
-
-    /** The color most often seen for a track (the first seen wins a tie). */
-    fun colorOf(trackId: Int): Char? = colorVotes[trackId]?.maxByOrNull { it.value }?.key
 
     fun confirmedTracks(): List<BallTrack> = tracks.filter { it.confirmed(cfg.confirmHits) }
 
@@ -211,132 +202,111 @@ class BallTracker(
      */
     fun tick(t: Double, detections: List<PixelDetection>, pose: TrackerPose? = poses.at(t)): TickResult {
         val result = TickResult(t, pose)
-        if (pose == null) {
-            // No trustworthy pose for this frame. Projecting with a stale pose would
-            // smear every ball in the direction of motion, so coast instead.
-            for (track in tracks) track.predict(t, cfg.accelSigma)
-            result.target = target(t, null)
-            return result
-        }
-
-        // 1-4: project each detection to the field and gate it
-        val kept = ArrayList<Pair<Projection, Char?>>()
-        for (det in detections) {
-            val projector = projectorFor(det.color)
-            projector.setPose(pose.x, pose.y, pose.theta)
-            // The center of a big blob moves more from frame to frame than that of a small one.
-            val sigma = maxOf(cfg.pixelSigma, cfg.pixelSigmaPerRadius * det.radius)
-            val proj = projector.project(
-                det.u, det.v, sigma, cfg.jacobianStepPx, cfg.poseSigmaXy, cfg.poseSigmaTheta)
-            if (proj == null) {
-                result.rejected[Rejection.PROJECTION.ordinal]++
-                continue
-            }
-            if (cfg.maxSizeRatio > 0 &&
-                det.radius > cfg.maxSizeRatio * expectedRadius(projector.planeHeight, det.u, det.v, proj.range)) {
-                result.rejected[Rejection.RAISED.ordinal]++
-                continue
-            }
-            val why = Gating.gate(proj.x, proj.y, cfg, pose)
-            if (why != null) {
-                result.rejected[why.ordinal]++
-                continue
-            }
-            kept.add(proj to det.color)
-            result.accepted.add(proj)
-        }
-
-        // 5: predict every track to the frame time
         for (track in tracks) track.predict(t, cfg.accelSigma)
-
-        // 6: associate. Gate at chi^2, then claim pairs cheapest first.
-        class Pair3(val d2: Double, val track: Int, val det: Int)
-        val pairs = ArrayList<Pair3>()
-        for (i in tracks.indices) for (j in kept.indices) {
-            val p = kept[j].first
-            val d2 = tracks[i].mahalanobis2(p.x, p.y, p.cov)
-            if (d2 <= cfg.gateChi2) pairs.add(Pair3(d2, i, j))
+        // Without a trustworthy capture pose we only coast. A missing pose
+        // cannot confirm a ball, count as a miss, or remove an existing track.
+        if (pose != null) {
+            result.footprint = Gating.robotFootprint(cfg, pose)
+            projector.setPose(pose.x, pose.y, pose.theta)
+            observe(detections, result)
+            associate(result)
         }
-        pairs.sortWith(compareBy<Pair3> { it.d2 }.thenBy { it.track }.thenBy { it.det })
-        val trackUsed = BooleanArray(tracks.size)
-        val detUsed = BooleanArray(kept.size)
-        for (pair in pairs) {
-            if (trackUsed[pair.track] || detUsed[pair.det]) continue
-            trackUsed[pair.track] = true
-            detUsed[pair.det] = true
-            // 7: update matched tracks
-            val track = tracks[pair.track]
-            val p = kept[pair.det].first
-            track.update(p.x, p.y, p.cov)
-            track.ageFrames++
-            vote(track.id, kept[pair.det].second)
-            result.matches++
-        }
-
-        // 9: coast unmatched tracks
-        for (i in tracks.indices) {
-            if (!trackUsed[i]) {
-                tracks[i].framesUnseen++
-                tracks[i].ageFrames++
-            }
-        }
-
-        // 8: spawn a track for each unmatched detection
-        val all = ArrayList(tracks)
-        for (j in kept.indices) {
-            if (detUsed[j]) continue
-            val p = kept[j].first
-            val track = BallTrack(nextId++, p.x, p.y, p.cov, t, cfg.initVelocityVar)
-            all.add(track)
-            vote(track.id, kept[j].second)
-            result.spawned++
-        }
-
-        // 10: delete stale tracks, and tracks under the robot (a ball just intaked)
-        val footprint = if (cfg.dropTracksUnderRobot) Gating.robotFootprint(cfg, pose) else null
-        val survivors = ArrayList<BallTrack>()
-        for (track in all) {
-            val limit = if (track.confirmed(cfg.confirmHits)) cfg.maxFramesUnseen else cfg.tentativeMaxFramesUnseen
-            val stale = track.framesUnseen > limit
-            val lost = track.positionTrace > cfg.maxPositionTrace
-            val eaten = footprint != null && Gating.pointInPolygon(track.x[0], track.x[1], footprint)
-            if (stale || lost || eaten) {
-                result.deleted++
-                colorVotes.remove(track.id)
-            } else {
-                survivors.add(track)
-            }
-        }
-        tracks = survivors
-
-        // 11: select the target
         result.target = target(t, pose)
         return result
     }
 
+    private fun observe(detections: List<PixelDetection>, tick: TickResult) {
+        for (det in detections) {
+            val radius = det.color?.let { cfg.ballRadii[it] } ?: cfg.ballRadius
+            val p = projector.project(det, radius, cfg)
+            if (p == null) {
+                tick.rejected[Rejection.PROJECTION.ordinal]++
+                continue
+            }
+            val rejected = if (cfg.maxSizeRatio > 0 &&
+                det.radius > cfg.maxSizeRatio * expectedRadius(radius, det.u, det.v, p.range)
+            ) Rejection.RAISED else Gating.gate(p.x, p.y, cfg, tick.footprint)
+            if (rejected == null) tick.accepted.add(p) else tick.rejected[rejected.ordinal]++
+        }
+    }
+
+    private class Match(val cost: Double, val track: Int, val detection: Int)
+
+    private fun associate(tick: TickResult) {
+        val seen = tick.accepted
+        val candidates = ArrayList<Match>(seen.size)
+        for (i in tracks.indices) for (j in seen.indices) {
+            val p = seen[j]
+            val cost = tracks[i].mahalanobis2(p.x, p.y, p.cov)
+            if (cost <= cfg.gateChi2) candidates.add(Match(cost, i, j))
+        }
+        // Stable sorting breaks ties in track order, then detection order.
+        candidates.sortBy { it.cost }
+        val used = BooleanArray(tracks.size)
+        val claimed = BooleanArray(seen.size)
+        for (pair in candidates) {
+            if (used[pair.track] || claimed[pair.detection]) continue
+            used[pair.track] = true
+            claimed[pair.detection] = true
+            val track = tracks[pair.track]
+            val p = seen[pair.detection]
+            track.update(p.x, p.y, p.cov)
+            track.vote(p.color)
+            tick.matches++
+        }
+
+        val survivors = ArrayList<BallTrack>(tracks.size + seen.size - tick.matches)
+        fun retain(track: BallTrack) {
+            val limit = if (track.confirmed(cfg.confirmHits)) cfg.maxFramesUnseen else cfg.tentativeMaxFramesUnseen
+            val lost = track.framesUnseen > limit || track.positionTrace > cfg.maxPositionTrace
+            val taken = cfg.dropTracksUnderRobot && Gating.pointInPolygon(track.x[0], track.x[1], tick.footprint)
+            if (lost || taken) tick.deleted++ else survivors.add(track)
+        }
+        for (i in tracks.indices) {
+            val track = tracks[i]
+            track.ageFrames++
+            if (!used[i]) track.framesUnseen++
+            retain(track)
+        }
+        for (j in seen.indices) {
+            if (claimed[j]) continue
+            val p = seen[j]
+            val track = BallTrack(nextId++, p.x, p.y, p.cov, tick.t, cfg.initVelocityVar)
+            track.vote(p.color)
+            retain(track)
+            tick.spawned++
+        }
+        tracks = survivors
+    }
+
     /**
-     * The closest confirmed track, predicted to time t. Keeps the current target
-     * unless another is closer by more than cfg.targetSwitchMargin. With no pose
-     * given it uses the buffer's pose at t, or failing that its newest pose.
+     * The closest confirmed track with switch hysteresis. Only the mean is
+     * needed here, even when the control loop asks for a future timestamp.
      */
     fun target(t: Double, pose: TrackerPose? = null, color: Char? = null): ChaseTarget? {
         val robot = pose ?: poses.at(t) ?: poses.latest() ?: return null
-        class Option(val dist: Double, val track: BallTrack, val x: DoubleArray)
-        val options = ArrayList<Option>()
-        for (track in confirmedTracks()) {
-            if (color != null && colorOf(track.id) != color) continue
-            val (x, _) = track.predicted(t, cfg.accelSigma)
-            options.add(Option(hypot(x[0] - robot.x, x[1] - robot.y), track, x))
+        var best: BallTrack? = null
+        var nearest = Double.POSITIVE_INFINITY
+        var current: BallTrack? = null
+        var currentDistance = Double.POSITIVE_INFINITY
+        for (track in tracks) {
+            if (!track.confirmed(cfg.confirmHits) || (color != null && track.color != color)) continue
+            val distance = hypot(track.xAt(t) - robot.x, track.yAt(t) - robot.y)
+            if (distance < nearest) {
+                best = track
+                nearest = distance
+            }
+            if (track.id == targetId) {
+                current = track
+                currentDistance = distance
+            }
         }
-        if (options.isEmpty()) {
-            targetId = null
-            return null
+        if (current != null && currentDistance - nearest <= cfg.targetSwitchMargin) {
+            best = current
+            nearest = currentDistance
         }
-        var best = options.minByOrNull { it.dist }!!
-        val current = options.firstOrNull { it.track.id == targetId }
-        if (current != null && current.dist - best.dist <= cfg.targetSwitchMargin) best = current
-        targetId = best.track.id
-        return ChaseTarget(
-            best.track.id, t, best.x[0], best.x[1], best.x[2], best.x[3], colorOf(best.track.id), best.dist)
+        targetId = best?.id
+        val chosen = best ?: return null
+        return ChaseTarget(chosen.id, t, chosen.xAt(t), chosen.yAt(t), chosen.x[2], chosen.x[3], chosen.color, nearest)
     }
 }

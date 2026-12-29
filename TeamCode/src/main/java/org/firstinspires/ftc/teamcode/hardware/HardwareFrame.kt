@@ -1,16 +1,18 @@
 package org.firstinspires.ftc.teamcode.hardware
 
-/** A failed read invalidates the entire frame; stale outputs must never be committed. */
+/** A complete snapshot authorizes one write, consumed even if a device fails. */
 internal class HardwareFrame(private val read: () -> Unit, private val write: () -> Unit) {
-    private var ready = false
+    private var pending: (() -> Unit)? = null
+
     fun begin() {
-        ready = false
+        pending = null
         read()
-        ready = true
+        pending = write
     }
+
     fun commit() {
-        check(ready) { "No complete hardware snapshot for this frame" }
-        ready = false
-        write()
+        val action = checkNotNull(pending) { "No complete hardware snapshot for this frame" }
+        pending = null
+        action()
     }
 }

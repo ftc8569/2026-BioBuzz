@@ -6,90 +6,120 @@ import com.bylazar.field.Line
 import kotlin.math.cos
 import kotlin.math.sin
 
-/** Bounded, independent field trails; caller updates at telemetry rate. Coordinates are inches. */
+/** Append bounded trails at telemetry cadence, even between canvas refreshes. */
 class VisionFieldPlot(private val field: FieldManager) {
     companion object {
         const val ODOMETRY = "#00bfff"
         const val LIMELIGHT = "#ff00ff"
         const val FUSED = "#00ff66"
-        private const val MAX_TRAIL_SAMPLES = 180
-        private const val MAX_SEGMENT_INTERVALS = 8
-        private const val TRAIL_TOLERANCE_METERS = 0.1 * 0.0254
+        private const val MAX_SAMPLES = 180
+        private const val MAX_INTERVALS = 8
+        private const val TOLERANCE = .1 * METERS_PER_INCH
     }
-    private val odometry = java.util.ArrayDeque<RobotPose>()
-    private val limelight = java.util.ArrayDeque<RobotPose>()
-    private val fused = java.util.ArrayDeque<RobotPose>()
-    private var lastVisionFrame = Double.NaN
-    fun clear() { odometry.clear(); limelight.clear(); fused.clear(); lastVisionFrame=Double.NaN }
+
+    private val odometry = Trail(ODOMETRY)
+    private val limelight = Trail(LIMELIGHT)
+    private val fused = Trail(FUSED)
+    private var lastEntry = Double.NaN
+
+    fun clear() {
+        odometry.clear()
+        limelight.clear()
+        fused.clear()
+        lastEntry = Double.NaN
+    }
 
     fun draw(odom: RobotPose, vision: SnapVisionFrame, estimate: RobotPose) {
-        fun add(trail: java.util.ArrayDeque<RobotPose>, pose: RobotPose) {
-            trail.addLast(pose)
-            if (trail.size > MAX_TRAIL_SAMPLES) trail.removeFirst()
-        }
-        add(odometry,odom); add(fused,estimate)
-        vision.packet?.let {
-            if(it.cameraEntryMillis!=lastVisionFrame) { add(limelight,it.robot); lastVisionFrame=it.cameraEntryMillis }
+        odometry.add(odom)
+        fused.add(estimate)
+        val packet = vision.packet
+        if (packet != null && packet.cameraEntryMillis != lastEntry) {
+            limelight.add(packet.robot)
+            lastEntry = packet.cameraEntryMillis
         }
         if (!field.shouldUpdateCanvas) return
-        field.canvas.bgID=null // Avoid an unrelated season's default background.
-        field.setOffsets(FieldPresetParams(name="BIOBUZZ field center", reverseXY=false))
-        field.setStyle("transparent","#777777",.3)
-        field.moveCursor(-72.0,-72.0); field.line(72.0,-72.0)
-        field.moveCursor(72.0,-72.0); field.line(72.0,72.0)
-        field.moveCursor(72.0,72.0); field.line(-72.0,72.0)
-        field.moveCursor(-72.0,72.0); field.line(-72.0,-72.0)
-        field.moveCursor(-72.0,0.0); field.line(72.0,0.0)
-        field.moveCursor(0.0,-72.0); field.line(0.0,72.0)
-        trail(odometry,ODOMETRY); trail(limelight,LIMELIGHT); trail(fused,FUSED)
-        marker(odom,ODOMETRY,3.5)
-        vision.packet?.let { marker(it.robot,LIMELIGHT,2.5) }
-        marker(estimate,FUSED,1.5)
+        grid()
+        odometry.draw()
+        limelight.draw()
+        fused.draw()
+        marker(odom, ODOMETRY, 3.5)
+        if (packet != null) marker(packet.robot, LIMELIGHT, 2.5)
+        marker(estimate, FUSED, 1.5)
         field.update()
     }
 
-    private fun trail(samples: java.util.ArrayDeque<RobotPose>, color: String) {
-        if (samples.size < 2) return
-        field.setStyle("transparent",color,.4)
-        val style = field.currentStyle
-        val points = samples.toTypedArray()
-        var first = 0
-        while (first < points.lastIndex) {
-            // Limit the search window to bound CPU work on a jagged trail.
-            var last = minOf(points.lastIndex, first + MAX_SEGMENT_INTERVALS)
-            while (last > first + 1 && !fitsSegment(points, first, last)) last--
-            val start = points[first]
-            val end = points[last]
-            if (start.xMeters != end.xMeters || start.yMeters != end.yMeters) {
-                field.canvas.items.add(Line(start.xMeters / .0254, start.yMeters / .0254,
-                    end.xMeters / .0254, end.yMeters / .0254, style))
-            }
-            first = last
+    private fun grid() {
+        field.canvas.bgID = null
+        field.setOffsets(FieldPresetParams(name = "BIOBUZZ field center", reverseXY = false))
+        field.setStyle("transparent", "#777777", .3)
+        fun segment(x: Double, y: Double, endX: Double, endY: Double) {
+            field.moveCursor(x, y)
+            field.line(endX, endY)
         }
+        segment(-72.0, -72.0, 72.0, -72.0)
+        segment(72.0, -72.0, 72.0, 72.0)
+        segment(72.0, 72.0, -72.0, 72.0)
+        segment(-72.0, 72.0, -72.0, -72.0)
+        segment(-72.0, 0.0, 72.0, 0.0)
+        segment(0.0, -72.0, 0.0, 72.0)
     }
 
-    private fun fitsSegment(points: Array<RobotPose>, first: Int, last: Int): Boolean {
-        val start = points[first]
-        val end = points[last]
-        val dx = end.xMeters - start.xMeters
-        val dy = end.yMeters - start.yMeters
-        val lengthSquared = dx * dx + dy * dy
-        for (i in first + 1 until last) {
-            val x = points[i].xMeters - start.xMeters
-            val y = points[i].yMeters - start.yMeters
-            // Measure distance to the finite segment so reversals stay visible.
-            val t = if (lengthSquared == 0.0) 0.0 else ((dx * x + dy * y) / lengthSquared).coerceIn(0.0, 1.0)
-            val ex = x - t * dx
-            val ey = y - t * dy
-            if (ex * ex + ey * ey > TRAIL_TOLERANCE_METERS * TRAIL_TOLERANCE_METERS) return false
+    private inner class Trail(private val color: String) {
+        // Kotlin's deque supports indexed reads without copying all 180 points per refresh.
+        private val points = ArrayDeque<RobotPose>(MAX_SAMPLES)
+
+        fun clear() = points.clear()
+
+        fun add(pose: RobotPose) {
+            if (points.size == MAX_SAMPLES) points.removeFirst()
+            points.addLast(pose)
         }
-        return true
+
+        fun draw() {
+            if (points.size < 2) return
+            field.setStyle("transparent", color, .4)
+            val style = field.currentStyle
+            var first = 0
+            while (first < points.lastIndex) {
+                var last = minOf(points.lastIndex, first + MAX_INTERVALS)
+                while (last > first + 1 && !fits(first, last)) last--
+                val a = points[first]
+                val b = points[last]
+                if (a.xMeters != b.xMeters || a.yMeters != b.yMeters) {
+                    field.canvas.items.add(Line(
+                        a.xMeters / METERS_PER_INCH, a.yMeters / METERS_PER_INCH,
+                        b.xMeters / METERS_PER_INCH, b.yMeters / METERS_PER_INCH, style
+                    ))
+                }
+                first = last
+            }
+        }
+
+        private fun fits(first: Int, last: Int): Boolean {
+            val a = points[first]
+            val b = points[last]
+            val dx = b.xMeters - a.xMeters
+            val dy = b.yMeters - a.yMeters
+            val length = dx * dx + dy * dy
+            for (i in first + 1 until last) {
+                val x = points[i].xMeters - a.xMeters
+                val y = points[i].yMeters - a.yMeters
+                // Distance to a finite segment preserves reversals along a straight line.
+                val t = if (length == 0.0) 0.0 else ((dx * x + dy * y) / length).coerceIn(0.0, 1.0)
+                val ex = x - t * dx
+                val ey = y - t * dy
+                if (ex * ex + ey * ey > TOLERANCE * TOLERANCE) return false
+            }
+            return true
+        }
     }
 
     private fun marker(pose: RobotPose, color: String, radius: Double) {
-        field.setStyle("transparent",color,.6)
-        val x=pose.xMeters/.0254; val y=pose.yMeters/.0254
-        field.moveCursor(x,y); field.circle(radius)
-        field.line(x+8*cos(pose.headingRadians),y+8*sin(pose.headingRadians))
+        val x = pose.xMeters / METERS_PER_INCH
+        val y = pose.yMeters / METERS_PER_INCH
+        field.setStyle("transparent", color, .6)
+        field.moveCursor(x, y)
+        field.circle(radius)
+        field.line(x + 8 * cos(pose.headingRadians), y + 8 * sin(pose.headingRadians))
     }
 }

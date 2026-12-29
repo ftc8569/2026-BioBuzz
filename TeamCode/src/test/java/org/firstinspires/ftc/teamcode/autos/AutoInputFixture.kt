@@ -14,7 +14,7 @@ import org.mockito.MockedStatic
 import org.mockito.Mockito.*
 
 internal fun stubAutoFollower(factory: MockedStatic<Constants>, map: HardwareMap, follower: Follower) {
-    factory.`when`<Follower> { Constants.create(eq(map), any(Runnable::class.java), anyDouble()) }.thenAnswer { call ->
+    factory.`when`<Follower> { Constants.create(eq(map) ?: map, any(Runnable::class.java) ?: Runnable {}, anyDouble()) }.thenAnswer { call ->
         val sampleCheck = call.getArgument<Runnable>(1)
         doAnswer { sampleCheck.run(); null }.`when`(follower).update()
         follower

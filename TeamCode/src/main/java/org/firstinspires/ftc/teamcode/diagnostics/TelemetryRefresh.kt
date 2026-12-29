@@ -4,17 +4,18 @@ package org.firstinspires.ftc.teamcode.diagnostics
 class TelemetryRefresh @JvmOverloads constructor(
     private val nanoTime: () -> Long = System::nanoTime
 ) {
-    private var lastRefresh: Long? = null
+    private var lastRefresh = 0L
+    private var published = false
 
     /** Minimum time between published frames. 50 ms (20 Hz) by default. */
     var periodNanos: Long = DETAILED_PERIOD_NANOS
 
-    fun reset() { lastRefresh = null }
+    fun reset() { published = false }
 
     fun isDue(): Boolean {
         val now = nanoTime()
-        val previous = lastRefresh
-        if (previous != null && now - previous < periodNanos) return false
+        if (published && now - lastRefresh < periodNanos) return false
+        published = true
         lastRefresh = now
         return true
     }

@@ -93,8 +93,7 @@ class AutoDogPipeline(
     /** Only a ball for which this is true can be the aim. null: every ball. */
     var allowed: ((MapBall) -> Boolean)? = null
 
-    var balls: List<MapBall> = emptyList()
-        private set
+    val balls: List<MapBall> get() = ballMap.balls
     var fps = 0.0
         private set
     var lastTick: TickResult? = null
@@ -123,28 +122,7 @@ class AutoDogPipeline(
         tracker.poses.add(now, rx, ry, theta)
         val frame = frames()
         tookFrame = frame != null && frame.seq != lastSeq
-        if (frame != null && tookFrame) {
-            lastSeq = frame.seq
-            val before = lastFrame
-            if (before != null && frame.t > before.t) fps = 0.9 * fps + 0.1 / (frame.t - before.t)
-            lastFrame = frame
-            val tick = tracker.tick(frame.t, frame.detections)
-            lastTick = tick
-            // A frame the pose buffer cannot place is not evidence of where balls are.
-            val seenFrom = tick.pose
-            if (seenFrom != null) {
-                lastTickAt = now
-                val footprint = Gating.robotFootprint(cfg, seenFrom)
-                balls = ballMap.update(
-                    frame.t,
-                    tracker.confirmedTracks().map {
-                        TrackState(it.id, it.x[0], it.x[1], it.x[2], it.x[3], tracker.colorOf(it.id))
-                    },
-                    { x, y -> view.sees(seenFrom, x, y, viewRangeM()) },
-                    { x, y -> Gating.pointInPolygon(x, y, footprint) },
-                )
-            }
-        }
+        if (frame != null && tookFrame) process(frame, now)
         // Camera stalled or unplugged: no aim rather than a chase after a stale map.
         visionFresh = now - lastTickAt < maxTargetAgeS()
         val filter = allowed
@@ -152,10 +130,31 @@ class AutoDogPipeline(
         return aim
     }
 
+    private fun process(frame: FrameBalls, now: Double) {
+        val before = lastFrame
+        if (before != null && frame.t > before.t) fps = 0.9 * fps + 0.1 / (frame.t - before.t)
+        lastSeq = frame.seq
+        lastFrame = frame
+        val tick = tracker.tick(frame.t, frame.detections)
+        lastTick = tick
+        // A frame without a capture pose cannot refresh or clear a remembered ball.
+        val seenFrom = tick.pose ?: return
+        lastTickAt = now
+        val confirmed = tracker.tracks.mapNotNull {
+            if (it.confirmed(cfg.confirmHits)) TrackState(it.id, it.x[0], it.x[1], it.x[2], it.x[3], it.color)
+            else null
+        }
+        ballMap.update(
+            frame.t, confirmed,
+            { x, y -> view.sees(seenFrom, x, y, viewRangeM()) },
+            { x, y -> Gating.pointInPolygon(x, y, tick.footprint) },
+        )
+    }
+
     /** Dpad left and right step through the chase modes; [down] and [right] are the buttons now. */
     fun stepMode(down: Boolean, right: Boolean) {
         if (down && !dpadWasDown) {
-            val modes = ChaseMode.values()
+            val modes = ChaseMode.entries
             selector.mode = modes[(selector.mode.ordinal + (if (right) 1 else modes.size - 1)) % modes.size]
         }
         dpadWasDown = down

@@ -92,18 +92,15 @@ class AutoDogChaseTeleOp : LinearOpMode() {
         val tracker = dog.tracker
         val selector = dog.selector
         var lastLog = 0.0
-        var lastSent = 0L
         try {
             while (opModeIsActive()) {
-                val loc = odometry.read()
+                val pose = odometry.readTracker()
                 val now = System.nanoTime() / 1e9
                 cameraLock.update(now) // in case START came before the camera had settled
-                val (rx, ry) = FieldFrame.inchesToTracker(loc.x(), loc.y())
-                val theta = loc.heading()
+                val (rx, ry, theta) = pose
 
                 dog.stepMode(gamepad1.dpad_left || gamepad1.dpad_right, gamepad1.dpad_right)
                 val aim = dog.update(now, rx, ry, theta)
-                val frame = processor.latest
                 val balls = dog.balls
                 val lastTick = dog.lastTick
                 val lastFrame = dog.lastFrame
@@ -112,14 +109,11 @@ class AutoDogChaseTeleOp : LinearOpMode() {
 
                 driver.step(gamepad1, rx, ry, theta, aim?.let { it.x to it.y })
 
-                val newFrame = frame != null && frame.seq != lastSent
-                if (stream != null && newFrame) {
-                    lastSent = frame!!.seq
-                    if (stream.connected) {
-                        stream.sendTick(StreamJson.tick(
-                            frame, TrackerPose(rx, ry, theta), lastTick, tracker, balls, aim, selector.mode,
-                            driver.mode, driver.power, fps))
-                    }
+                // Use the exact frame processed by the tracker, even if the camera has advanced.
+                if (dog.tookFrame && lastFrame != null && stream?.connected == true) {
+                    stream.sendTick(StreamJson.tick(
+                        lastFrame, pose, lastTick, tracker, balls, aim, selector.mode,
+                        driver.mode, driver.power, fps))
                 }
                 streamFrame()
 

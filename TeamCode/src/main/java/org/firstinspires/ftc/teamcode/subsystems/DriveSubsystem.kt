@@ -1,88 +1,77 @@
 package org.firstinspires.ftc.teamcode.subsystems
 
-import org.firstinspires.ftc.teamcode.hardware.outputWrites
 import com.qualcomm.robotcore.hardware.DcMotor
 import com.qualcomm.robotcore.hardware.DcMotorSimple
 import com.qualcomm.robotcore.hardware.HardwareMap
 import dev.nextftc.core.subsystems.Subsystem
+import org.firstinspires.ftc.teamcode.hardware.MotorOutputs
 import kotlin.math.abs
 
 class DriveSubsystem(hardwareMap: HardwareMap) : Subsystem {
-    private val frontLeft = hardwareMap.get(DcMotor::class.java, "driveFL")
-    private val frontRight = hardwareMap.get(DcMotor::class.java, "driveFR")
-    private val backLeft = hardwareMap.get(DcMotor::class.java, "driveBL")
-    private val backRight = hardwareMap.get(DcMotor::class.java, "driveBR")
-
-    internal val motors = listOf(frontLeft, frontRight, backLeft, backRight)
+    internal val motors = listOf("driveFL", "driveFR", "driveBL", "driveBR").map {
+        hardwareMap.get(DcMotor::class.java, it)
+    }
+    private val outputs = MotorOutputs(motors)
     private var phasedIo = false
-    private val desired = DoubleArray(4)
-    private val manualPowers = DoubleArray(4)
-    private val committed = DoubleArray(4) { Double.NaN }
-    private var threshold = 0.0
+    var commandedPowerMagnitude = 0.0
+        private set
+
+    init {
+        motors[0].direction = DcMotorSimple.Direction.REVERSE
+        motors[2].direction = DcMotorSimple.Direction.REVERSE
+    }
 
     internal fun enablePhasedIo() {
         phasedIo = true
-        // Establish modes once; no recurring mode/direction traffic in the loop.
-        motors.forEachIndexed { index, motor ->
-            motor.direction = if (index == 0 || index == 2) DcMotorSimple.Direction.REVERSE else DcMotorSimple.Direction.FORWARD
+        motors.forEachIndexed { i, motor ->
+            motor.direction = if (i % 2 == 0) DcMotorSimple.Direction.REVERSE else DcMotorSimple.Direction.FORWARD
             motor.mode = DcMotor.RunMode.RUN_WITHOUT_ENCODER
             motor.zeroPowerBehavior = DcMotor.ZeroPowerBehavior.BRAKE
         }
         forceStop()
     }
 
-    /** Both manual and Pedro requests go through this one output cache. */
-    internal fun requestWheelPowers(powers: DoubleArray, powerThreshold: Double = 0.0) {
-        require(powers.size == 4)
-        for (i in desired.indices) desired[i] = if (powers[i].isFinite()) powers[i].coerceIn(-1.0, 1.0) else 0.0
-        threshold = powerThreshold
-        // Intake assist computes in this frame, so expose what the writer will actually
-        // send/retain, including Pedro's deadband against the last successful command.
-        commandedPowerMagnitude = desired.indices.maxOf { i ->
-            abs(if (shouldWrite(i)) desired[i] else committed[i])
+    /** Manual and follower requests share the same acknowledged wheel commands. */
+    private inline fun request(threshold: Double, power: (Int) -> Double) {
+        var peak = 0.0
+        for (i in motors.indices) {
+            val effective = outputs.request(i, power(i), if (phasedIo) threshold else 0.0)
+            peak = maxOf(peak, abs(effective))
         }
+        commandedPowerMagnitude = peak
         if (!phasedIo) commitOutputs(force = true)
     }
 
-    private fun shouldWrite(i: Int): Boolean {
-        val previous = committed[i]
-        val value = desired[i]
-        return previous.isNaN() || (value != previous &&
-            (abs(value - previous) >= threshold || kotlin.math.sign(value) != kotlin.math.sign(previous)))
+    internal fun requestWheelPowers(powers: DoubleArray, powerThreshold: Double = 0.0) {
+        require(powers.size == motors.size)
+        request(powerThreshold) { powers[it] }
     }
 
     internal fun commitOutputs(force: Boolean = false) {
-        outputWrites(force, motors.size) { i ->
-            val motor = motors[i]
-            val value = desired[i]
-            if (force || shouldWrite(i)) {
-                motor.power = value
-                committed[i] = value
-            }
-        }
-        commandedPowerMagnitude = committed.maxOf { if (it.isFinite()) abs(it) else 0.0 }
+        outputs.commit(force)
+        // Forced writes bypass the normal deadband and can change the retained power.
+        if (force) commandedPowerMagnitude = outputs.issuedMagnitude()
     }
 
     internal fun forceStop() {
-        desired.fill(0.0)
-        commitOutputs(force = true)
-    }
-
-    var commandedPowerMagnitude = 0.0
-        private set
-
-    init {
-        frontLeft.direction = DcMotorSimple.Direction.REVERSE
-        backLeft.direction = DcMotorSimple.Direction.REVERSE
+        outputs.requestAll(0.0)
+        outputs.commit(force = true)
+        commandedPowerMagnitude = 0.0
     }
 
     fun drive(forward: Double, strafe: Double, turn: Double) {
         val denominator = maxOf(abs(forward) + abs(strafe) + abs(turn), 1.0)
-        manualPowers[0] = (forward + strafe + turn) / denominator * 0.9
-        manualPowers[1] = (forward - strafe - turn) / denominator * 0.9
-        manualPowers[2] = (forward - strafe + turn) / denominator * 0.9
-        manualPowers[3] = (forward + strafe - turn) / denominator * 0.9
-        requestWheelPowers(manualPowers)
+        val frontLeftBackRight = forward + strafe
+        val frontRightBackLeft = forward - strafe
+        request(0.0) { i ->
+            val wheel = when (i) {
+                0 -> frontLeftBackRight + turn
+                1 -> frontRightBackLeft - turn
+                2 -> frontRightBackLeft + turn
+                else -> frontLeftBackRight - turn
+            }
+            wheel / denominator * 0.9
+        }
     }
 
     fun stop() = drive(0.0, 0.0, 0.0)

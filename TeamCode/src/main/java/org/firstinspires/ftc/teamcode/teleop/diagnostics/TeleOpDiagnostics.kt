@@ -18,7 +18,8 @@ import org.firstinspires.ftc.teamcode.hardware.PollenSensors
 /** Formats display rows from sampled inputs and cached controller state. */
 internal class TeleOpDiagnostics {
     private var fieldPlot: VisionFieldPlot? = null
-    private var timingRows: List<Pair<String, String>> = emptyList()
+    private val timingRows = ArrayList<Pair<String, String>>(LoopStage.entries.size)
+    private val timingLabels = LoopStage.entries.map { "Timing: ${it.label}" }
 
     fun initFieldPlot() {
         fieldPlot = VisionFieldPlot(PanelsField.field)
@@ -29,11 +30,11 @@ internal class TeleOpDiagnostics {
     }
 
     fun resetTimings() {
-        timingRows = emptyList()
+        timingRows.clear()
     }
 
     fun addPollenSlots(telemetry: Telemetry, sensors: PollenSensors) {
-        PollenSlotTelemetry.addRows(telemetry, (0..3).map(sensors::occupied))
+        PollenSlotTelemetry.addRows(telemetry, sensors)
     }
 
     fun addDriveRows(
@@ -102,8 +103,9 @@ internal class TeleOpDiagnostics {
     fun addTimingRows(telemetry: Telemetry, profiler: LoopProfiler, detailed: Boolean) {
         profiler.measure(LoopStage.TIMING_REPORT) {
             profiler.snapshotIfDue(includeStages = detailed)?.let { samples ->
-                timingRows = samples.map { sample ->
-                    "Timing: ${sample.stage.label}" to
+                timingRows.clear()
+                samples.mapTo(timingRows) { sample ->
+                    timingLabels[sample.stage.ordinal] to
                         String.format(Locale.US, "avg=%.3f ms p95=%.3f ms p99=%.3f ms max=%.3f ms n=%d (tail n=%d)",
                             sample.averageMs, sample.p95Ms, sample.p99Ms, sample.maxMs, sample.calls, sample.percentileCalls)
                 }

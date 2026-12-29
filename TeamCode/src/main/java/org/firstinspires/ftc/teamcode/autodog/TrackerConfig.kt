@@ -57,11 +57,11 @@ data class CameraMount(
 
 class TrackerConfig {
     // Field and ball geometry
-    var fieldWidth = 144 * FieldFrame.INCH
-    var fieldHeight = 144 * FieldFrame.INCH
+    var fieldWidth = FieldFrame.FIELD_SIZE_M
+    var fieldHeight = FieldFrame.FIELD_SIZE_M
     var fieldMargin = 0.10
     /** Ball center height for a color with no entry in ballRadii. */
-    var ballRadius = 1.4 * FieldFrame.INCH
+    var ballRadius = POLLEN_RADIUS
     /** Per-color radius: each color is projected onto the plane at its own center height. */
     var ballRadii: Map<Char, Double> = emptyMap()
     /** False skips the field-bounds gate, for a floor where odometry does not start at a known spot. */
@@ -112,13 +112,15 @@ class TrackerConfig {
         const val RED_NECTAR = 'R'
         const val BLUE_NECTAR = 'B'
 
+        private const val POLLEN_RADIUS = 1.4 * FieldFrame.INCH
+        private const val NECTAR_RADIUS = 1.8 * FieldFrame.INCH
+
         /** BIOBUZZ: yellow POLLEN is 2.8 in across, red and blue NECTAR 3.6 in (manual 9.8). */
         fun biobuzz(): TrackerConfig = TrackerConfig().apply {
-            ballRadius = 1.4 * FieldFrame.INCH
             ballRadii = mapOf(
-                POLLEN to 1.4 * FieldFrame.INCH,
-                RED_NECTAR to 1.8 * FieldFrame.INCH,
-                BLUE_NECTAR to 1.8 * FieldFrame.INCH,
+                POLLEN to POLLEN_RADIUS,
+                RED_NECTAR to NECTAR_RADIUS,
+                BLUE_NECTAR to NECTAR_RADIUS,
             )
         }
     }

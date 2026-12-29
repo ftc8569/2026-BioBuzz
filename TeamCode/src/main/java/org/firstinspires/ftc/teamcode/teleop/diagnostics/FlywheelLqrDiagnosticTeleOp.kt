@@ -36,9 +36,7 @@ private fun readFlywheelTrialSettings(): FlywheelTrialSettings? {
     val model = readFlywheelLqrConfig()
     if (!target.isFinite() || target !in 100.0..ShooterSubsystem.MAX_MOTOR_RPM ||
         !duration.isFinite() || duration !in 0.1..10.0 || !trim.isFinite() || trim < 0.0 ||
-        model.kV <= 0.0 || !model.kV.isFinite() || model.kA <= 0.0 || !model.kA.isFinite() ||
-        model.rpmTolerance <= 0.0 || !model.rpmTolerance.isFinite() ||
-        model.voltageTolerance <= 0.0 || !model.voltageTolerance.isFinite()
+        !model.valid
     ) return null
     return FlywheelTrialSettings(target, duration, model, trim)
 }
@@ -50,17 +48,14 @@ class FlywheelLqrDiagnosticTeleOp : LinearOpMode() {
         val hubs = HubBulkCaching()
         val destination = File(hardwareMap.appContext.filesDir, "flywheel-trials")
         val exporter = Executors.newSingleThreadExecutor()
-        var capture: FlywheelTrialCapture? = null
+        var trial: FlywheelTrialState? = null
         var pendingExport: Future<File>? = null
-        var trialStatus = "Ready"
         var opModeEnd = FlywheelTrialEnd.OPMODE_STOP
 
         fun exportTrial(end: FlywheelTrialEnd) {
-            val finished = capture ?: return
+            val finished = trial?.finish(end) ?: return
             val stopped = System.nanoTime()
-            capture = null
             shooter.diagnosticModel = null
-            trialStatus = "$end. Writing capture."
             pendingExport = exporter.submit<File> {
                 try {
                     finished.export(destination, end, stopped)
@@ -89,50 +84,29 @@ class FlywheelLqrDiagnosticTeleOp : LinearOpMode() {
             if (isStopRequested) return
             shooter.startBlockerControl()
             val refresh = TelemetryRefresh()
-            var previousHold = gamepad1.right_bumper
+            val state = FlywheelTrialState(gamepad1.right_bumper, ::readFlywheelTrialSettings)
+            trial = state
             while (opModeIsActive()) {
                 val hold = gamepad1.right_bumper
                 val cancel = gamepad1.a
                 val export = pendingExport
                 if (export != null && export.isDone) {
-                    trialStatus = try {
+                    val message = try {
                         "Saved ${export.get().name}"
                     } catch (failure: Exception) {
                         "Capture write failed: ${failure.cause?.message ?: failure.message}"
                     }
+                    state.exportFinished(message)
                     pendingExport = null
                 }
                 hubs.clear()
                 shooter.beginFrame(includeDiagnostics = false)
                 val now = System.nanoTime()
-                if (hold && !previousHold && !cancel && capture == null && pendingExport == null) {
-                    val settings = readFlywheelTrialSettings()
-                    when {
-                        !shooter.blockerClosedIssued -> trialStatus = "Wait for confirmed blocker to close"
-                        settings == null || !shooter.measuredRpm1.isFinite() ->
-                            trialStatus = "Invalid trial settings or flywheel 1 feedback"
-                        shooter.measuredRpm1 > settings.targetRpm * 0.01 ->
-                            trialStatus = "Wait for flywheel 1 to coast, then press RB again"
-                        else -> {
-                            shooter.diagnosticModel = settings.model
-                            shooter.trimGain = settings.trimGain
-                            capture = FlywheelTrialCapture(settings, now)
-                            trialStatus = "Capturing"
-                        }
-                    }
-                }
-                previousHold = hold
-                val active = capture
-                val end = when {
-                    active == null -> null
-                    cancel -> FlywheelTrialEnd.CANCELED
-                    !hold -> FlywheelTrialEnd.RELEASED
-                    !shooter.measuredRpm1.isFinite() -> FlywheelTrialEnd.FAILED
-                    active.full -> FlywheelTrialEnd.BUFFER_FULL
-                    active.elapsedSeconds(now) >= active.settings.durationSeconds -> FlywheelTrialEnd.COMPLETED
-                    else -> null
-                }
+                val end = state.update(now, hold, cancel, shooter.blockerClosedIssued, shooter.measuredRpm1)
+                val active = state.capture
                 if (active != null && end == null) {
+                    shooter.diagnosticModel = active.settings.model
+                    shooter.trimGain = active.settings.trimGain
                     val target = active.settings.targetRpm
                     shooter.updateDiagnosticShot(target)
                     shooter.commitOutputs()
@@ -149,8 +123,8 @@ class FlywheelLqrDiagnosticTeleOp : LinearOpMode() {
                     if (end != null) exportTrial(end)
                 }
                 if (refresh.isDue()) {
-                    telemetry.addData("Trial", trialStatus)
-                    telemetry.addData("Setpoint RPM", capture?.settings?.targetRpm ?: FlywheelTrialTuning.targetRpm)
+                    telemetry.addData("Trial", state.status)
+                    telemetry.addData("Setpoint RPM", state.capture?.settings?.targetRpm ?: FlywheelTrialTuning.targetRpm)
                     telemetry.addData("Measured flywheel 1 RPM", shooter.measuredRpm1)
                     telemetry.addData("LQR requested volts", shooter.lqrRequestedVolts)
                     telemetry.addData("Applied volts", shooter.appliedFlywheelVolts)

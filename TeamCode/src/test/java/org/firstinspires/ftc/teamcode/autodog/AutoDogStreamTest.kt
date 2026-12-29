@@ -147,4 +147,14 @@ class AutoDogStreamTest {
         assertTrue(jpeg != null && jpeg.size > 1000 && jpeg[0] == 0xFF.toByte() && jpeg[1] == 0xD8.toByte())
         assertEquals("the next frame comes too soon", null, (processor.processFrame(img, System.nanoTime()) as FrameBalls).jpeg)
     }
+
+    @Test
+    fun `JPEG schedule checks elapsed time before clamping an accepted frame quality`() {
+        val schedule = FrameMath.JpegSchedule()
+        assertEquals(null, schedule.qualityAt(100_000_000L, 0.25, 80))
+        assertEquals(100, schedule.qualityAt(250_000_000L, 0.25, 120))
+        assertEquals(null, schedule.qualityAt(500_000_000L, Double.NaN, 80))
+        assertEquals(null, schedule.qualityAt(500_000_000L, 0.0, 80))
+        assertEquals(10, schedule.qualityAt(500_000_000L, 0.25, 5))
+    }
 }

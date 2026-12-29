@@ -77,11 +77,16 @@ class AutoDogStream(port: Int, private val meta: () -> String) : AutoCloseable {
         if (connected && !queue.offer(message)) dropped++
     }
 
-    fun sendTick(json: String) = offer(pack('T', json.toByteArray()))
+    fun sendTick(json: String) {
+        if (connected) offer(pack('T', json.toByteArray()))
+    }
 
     fun sendFrame(seq: Long, jpeg: ByteArray) {
-        val payload = ByteBuffer.allocate(4 + jpeg.size).putInt(seq.toInt()).put(jpeg).array()
-        offer(pack('F', payload))
+        if (!connected) return
+        // Build header and payload together to avoid an extra copy of the JPEG.
+        val message = ByteBuffer.allocate(9 + jpeg.size)
+        message.put('F'.code.toByte()).putInt(4 + jpeg.size).putInt(seq.toInt()).put(jpeg)
+        offer(message.array())
     }
 
     override fun close() {

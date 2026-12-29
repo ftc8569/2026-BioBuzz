@@ -21,9 +21,8 @@ import java.util.function.LongSupplier
 /** Common lifecycle for autos that own hardware, guarding each phase after acquiring it. */
 abstract class GuardedAuto : OpMode() {
     private val hubs = HubBulkCaching()
-    private var ready = false
-    private var running = false
-    private var released = false
+    private enum class Stage { INITIALIZING, READY, STARTING, RUNNING, STOPPING, RELEASED }
+    private var stage = Stage.INITIALIZING
     private var failure: Throwable? = null
     private var failureMessage: String? = null
     protected var phase: String = "INIT"
@@ -94,6 +93,18 @@ abstract class GuardedAuto : OpMode() {
         check(status == GoBildaPinpointDriver.DeviceStatus.READY) { "Pinpoint status: $status" }
     }
 
+    protected fun updateFollower() {
+        phase = "LOOP Pedro / Pinpoint"
+        checkNotNull(follower).update()
+    }
+
+    protected fun addPoseTelemetry() {
+        val drive = checkNotNull(follower)
+        telemetry.addData("x") { drive.pose().x() }
+        telemetry.addData("y") { drive.pose().y() }
+        telemetry.addData("heading (deg)") { Math.toDegrees(drive.pose().heading()) }
+    }
+
     protected fun initializeIntake() {
         phase = "INIT intake"
         intakeSetupAttempted = true
@@ -105,7 +116,7 @@ abstract class GuardedAuto : OpMode() {
         shooterSetupAttempted = true
         shooter = ShooterSubsystem(hardwareMap, clock::getAsLong)
         phase = "INIT turret"
-        turret = TurretHardware.find(hardwareMap)?.let(::AutoTurret)
+        turret = TurretHardware.find(hardwareMap)?.let { AutoTurret(it) { clock.asLong / 1_000_000 } }
         turret?.stop()
     }
 
@@ -125,15 +136,16 @@ abstract class GuardedAuto : OpMode() {
     }
 
     final override fun init() {
+        if (stage != Stage.INITIALIZING) return
         guarded("INIT") {
             initializeAuto()
-            ready = true
+            if (stage == Stage.INITIALIZING) stage = Stage.READY
         }
     }
 
     final override fun init_loop() {
         failureMessage?.let(::displayFailure)
-        if (!ready) return
+        if (stage != Stage.READY) return
         guarded("INIT turret reference") {
             turret?.reference(gamepad2?.x == true, hubs::clear)
             shooter?.let {
@@ -145,8 +157,8 @@ abstract class GuardedAuto : OpMode() {
     }
 
     final override fun start() {
-        if (!ready) return
-        ready = false
+        if (stage != Stage.READY) return
+        stage = Stage.STARTING
         guarded("START") {
             startingPose?.let {
                 phase = "START Pedro / Pinpoint"
@@ -155,12 +167,12 @@ abstract class GuardedAuto : OpMode() {
                 checkNotNull(follower).setPose(it)
             }
             startAuto()
-            running = true
+            if (stage == Stage.STARTING) stage = Stage.RUNNING
         }
     }
 
     final override fun loop() {
-        if (!running) return
+        if (stage != Stage.RUNNING) return
         guarded("LOOP hub bulk cache") {
             hubs.clear()
             phase = "LOOP routine"
@@ -180,9 +192,8 @@ abstract class GuardedAuto : OpMode() {
     }
 
     private fun shutdown(cause: Throwable?): Throwable? {
-        running = false
-        ready = false
-        if (released) return cause
+        if (stage == Stage.RELEASED) return cause
+        stage = Stage.STOPPING
         shooter?.cancelBlockerMotion()
         var cleanup = attemptCleanup(null) { endRoutine(interrupted = true) }
         cleanup = attemptCleanup(cleanup) { shooter?.stopVoltagePolling() }
@@ -196,7 +207,7 @@ abstract class GuardedAuto : OpMode() {
         if (shooterSetupAttempted && shooter == null) cleanup = stopMotors(cleanup, "shooter1", "shooter2")
         cleanup = attemptCleanup(cleanup, ::releaseAuto)
         cleanup = attemptCleanup(cleanup, hubs::restore)
-        released = cleanup == null
+        if (cleanup == null) stage = Stage.RELEASED
         return when {
             cleanup == null -> cause
             cause == null -> cleanup

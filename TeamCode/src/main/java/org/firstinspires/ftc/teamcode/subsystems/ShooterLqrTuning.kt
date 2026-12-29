@@ -45,4 +45,10 @@ internal data class FlywheelLqrConfig(
     val kA: Double, // V / (RPM/s)
     val rpmTolerance: Double,
     val voltageTolerance: Double
-)
+) {
+    // The model is immutable. Validate once per live edit or frozen diagnostic trial.
+    val valid = kV.isFinite() && kV > 0.0 && kA.isFinite() && kA > 0.0 &&
+        rpmTolerance.isFinite() && rpmTolerance > 0.0 &&
+        voltageTolerance.isFinite() && voltageTolerance > 0.0
+    val decayRate = kV / kA
+}

@@ -14,6 +14,7 @@ import org.firstinspires.ftc.teamcode.autodog.ChaseMode
 import org.firstinspires.ftc.teamcode.autodog.DrivePower
 import org.firstinspires.ftc.teamcode.autodog.FieldFrame
 import org.firstinspires.ftc.teamcode.autodog.PushWatch
+import org.firstinspires.ftc.teamcode.autodog.TrackerPose
 import kotlin.math.cos
 import kotlin.math.sin
 
@@ -36,16 +37,15 @@ internal class TeleOpAutoDog(
     private val chase = ChaseController()
     /** Made by [reset]; until then there is nothing to update. */
     private var pipeline: AutoDogPipeline? = null
-    private var waitingForPose = false
     private var push = PushWatch(AutoDogTuning.autoPickupDistanceM, AutoDogTuning.pushStopS)
     /** True once a camera frame could be placed on the field. */
     private var sawFrame = false
-    private var robotX = 0.0
-    private var robotY = 0.0
-    private var robotTheta = 0.0
+    /** A target is only meaningful alongside the pose used to select it. */
+    private var robot: TrackerPose? = null
+    private var restartOnRecovery = false
 
     /** The ball or group to chase, or null when there is nothing fresh to chase. */
-    val aim: Aim? get() = if (waitingForPose) null else pipeline?.aim
+    val aim: Aim? get() = if (robot == null) null else pipeline?.aim
 
     val cameraStatus: String
         get() = camera?.status ?: "not opened"
@@ -59,7 +59,8 @@ internal class TeleOpAutoDog(
     fun reset() {
         push = PushWatch(AutoDogTuning.autoPickupDistanceM, AutoDogTuning.pushStopS)
         pipeline = AutoDogPipeline.fromTuning({ processor.latest }, startAfterSeq = processor.latest?.seq ?: 0L)
-        waitingForPose = false
+        robot = null
+        restartOnRecovery = false
         sawFrame = false
     }
 
@@ -74,30 +75,34 @@ internal class TeleOpAutoDog(
         if (pose == null) {
             // Ball IDs restart with the map. Only an already latched stop survives pose loss.
             if (!gaveUp) push.reset()
-            waitingForPose = true
+            robot = null
+            restartOnRecovery = true
             sawFrame = false
             return
         }
-        if (waitingForPose) {
+        if (restartOnRecovery) {
             pipeline = pipeline?.restartTracking()
-            waitingForPose = false
+            restartOnRecovery = false
         }
         val pipeline = pipeline ?: return
         val now = clock()
         camera?.lock?.update(now)
 
+        val placed = place(pose)
+        robot = placed
+        pipeline.update(now, placed.x, placed.y, placed.theta)
+        if (pipeline.lastTick?.pose != null) sawFrame = true
+    }
+
+    private fun place(pose: Pose): TrackerPose {
         val tune = AutoDogTuning
         val startHeading = Math.toRadians(tune.startHeadingDeg)
         val c = cos(startHeading)
         val s = sin(startHeading)
         val fieldX = tune.startXInches + c * pose.x() - s * pose.y()
         val fieldY = tune.startYInches + s * pose.x() + c * pose.y()
-        val (rx, ry) = FieldFrame.inchesToTracker(fieldX, fieldY)
-        robotX = rx
-        robotY = ry
-        robotTheta = startHeading + pose.heading()
-        pipeline.update(now, rx, ry, robotTheta)
-        if (pipeline.lastTick?.pose != null) sawFrame = true
+        return TrackerPose(fieldX * FieldFrame.INCH + FieldFrame.HALF,
+            fieldY * FieldFrame.INCH + FieldFrame.HALF, startHeading + pose.heading())
     }
 
     /**
@@ -105,17 +110,11 @@ internal class TeleOpAutoDog(
      * Call it once per loop while the chase has the robot, and [released] when it has not.
      */
     fun chasePower(): DrivePower? {
+        val pose = robot ?: return null
         val target = aim ?: return null
         if (push.update(clock(), target.ballId, target.distance)) return null
-        val tune = AutoDogTuning
-        chase.kTurn = tune.kTurn
-        chase.kForward = tune.kForward
-        chase.kStrafe = tune.kStrafe
-        chase.maxForward = tune.maxForward
-        chase.maxStrafe = tune.maxStrafe
-        chase.maxTurn = tune.maxTurn
-        chase.intakeOffset = tune.intakeOffset
-        return chase.compute(robotX, robotY, robotTheta, target.x, target.y)
+        chase.applyTuning()
+        return chase.compute(pose.x, pose.y, pose.theta, target.x, target.y)
     }
 
     fun describeTarget(): String {

@@ -12,6 +12,7 @@ class Projection(
     val v: Double,
     /** Ray length from the camera to the hit point (m). */
     val range: Double,
+    val color: Char? = null,
 )
 
 /**
@@ -29,11 +30,15 @@ class Projector(
 ) {
     private val rRc: DoubleArray
     private val tRc = doubleArrayOf(mount.x, mount.y, mount.z)
-    private var rFc = DoubleArray(9)
-    private var oF = DoubleArray(3)
+    private val camera = Transform()
+    private val plusHeading = Transform()
+    private val minusHeading = Transform()
+    private val center = Ray()
+    private val plus = Ray()
+    private val minus = Ray()
     var poseX = 0.0; private set
     var poseY = 0.0; private set
-    var poseTheta = 0.0; private set
+    var poseTheta = Double.NaN; private set
 
     init {
         // Camera axes in robot axes for a level, forward-facing camera:
@@ -47,20 +52,52 @@ class Projector(
         setPose(0.0, 0.0, 0.0)
     }
 
-    /** Camera rotation and origin in the field frame for a robot pose. */
-    private fun cameraInField(x: Double, y: Double, theta: Double, rOut: DoubleArray, oOut: DoubleArray) {
-        val rz = rotZ(theta)
-        mul3(rz, rRc).copyInto(rOut)
-        oOut[0] = rz[0] * tRc[0] + rz[1] * tRc[1] + rz[2] * tRc[2] + x
-        oOut[1] = rz[3] * tRc[0] + rz[4] * tRc[1] + rz[5] * tRc[2] + y
-        oOut[2] = rz[6] * tRc[0] + rz[7] * tRc[1] + rz[8] * tRc[2]
+    /** The mount is fixed. A new field heading rotates only the first two rows. */
+    private inner class Transform {
+        val rotation = DoubleArray(9)
+        val origin = DoubleArray(3)
+
+        fun place(x: Double, y: Double, theta: Double) {
+            val c = cos(theta)
+            val s = sin(theta)
+            for (i in 0..2) {
+                rotation[i] = c * rRc[i] - s * rRc[i + 3]
+                rotation[i + 3] = s * rRc[i] + c * rRc[i + 3]
+                rotation[i + 6] = rRc[i + 6]
+            }
+            origin[0] = c * tRc[0] - s * tRc[1] + x
+            origin[1] = s * tRc[0] + c * tRc[1] + y
+            origin[2] = tRc[2]
+        }
     }
 
     fun setPose(x: Double, y: Double, theta: Double) {
+        if (theta == poseTheta && x == poseX && y == poseY) return
         poseX = x
         poseY = y
         poseTheta = theta
-        cameraInField(x, y, theta, rFc, oF)
+        camera.place(x, y, theta)
+        plusHeading.place(x, y, theta + HEADING_STEP)
+        minusHeading.place(x, y, theta - HEADING_STEP)
+    }
+
+    /** Scratch for one normalized pixel and its current plane intersection. */
+    private class Ray {
+        var xn = 0.0
+        var yn = 0.0
+        var x = 0.0
+        var y = 0.0
+        var range = 0.0
+
+        fun hit(transform: Transform, plane: Double, limit: Double): Boolean {
+            val r = transform.rotation
+            val o = transform.origin
+            range = (plane - o[2]) / (r[6] * xn + r[7] * yn + r[8])
+            if (!range.isFinite() || range <= 0.0 || range > limit) return false
+            x = o[0] + range * (r[0] * xn + r[1] * yn + r[2])
+            y = o[1] + range * (r[3] * xn + r[4] * yn + r[5])
+            return true
+        }
     }
 
     /**
@@ -68,6 +105,12 @@ class Projector(
      * iteration (5 steps) as cv2.undistortPoints, which the Python tracker uses.
      */
     fun normalized(u: Double, v: Double): DoubleArray {
+        val ray = Ray()
+        ray.normalize(u, v)
+        return doubleArrayOf(ray.xn, ray.yn)
+    }
+
+    private fun Ray.normalize(u: Double, v: Double) {
         val k1 = intrinsics.dist[0]
         val k2 = intrinsics.dist[1]
         val p1 = intrinsics.dist[2]
@@ -77,26 +120,22 @@ class Projector(
         val y0 = (v - intrinsics.cy) / intrinsics.fy
         var x = x0
         var y = y0
-        repeat(5) {
+        for (i in 0 until 5) {
             val r2 = x * x + y * y
             val radial = 1.0 + ((k3 * r2 + k2) * r2 + k1) * r2
-            if (radial <= 0.0) return doubleArrayOf(x, y)
+            if (radial <= 0.0) break
             val dx = 2 * p1 * x * y + p2 * (r2 + 2 * x * x)
             val dy = p1 * (r2 + 2 * y * y) + 2 * p2 * x * y
             x = (x0 - dx) / radial
             y = (y0 - dy) / radial
         }
-        return doubleArrayOf(x, y)
+        xn = x
+        yn = y
     }
 
-    /** Ray through normalized (xn, yn) to the plane: [x, y, range], or null on a miss. */
-    private fun hit(xn: Double, yn: Double, r: DoubleArray, o: DoubleArray): DoubleArray? {
-        val dx = r[0] * xn + r[1] * yn + r[2]
-        val dy = r[3] * xn + r[4] * yn + r[5]
-        val dz = r[6] * xn + r[7] * yn + r[8]
-        val s = (planeHeight - o[2]) / dz
-        if (s.isNaN() || s.isInfinite() || s <= 0.0 || s > maxRange) return null
-        return doubleArrayOf(o[0] + s * dx, o[1] + s * dy, s)
+    private fun Ray.project(u: Double, v: Double, plane: Double, limit: Double): Boolean {
+        normalize(u, v)
+        return hit(camera, plane, limit)
     }
 
     /**
@@ -112,51 +151,53 @@ class Projector(
         step: Double = 0.5,
         poseSigmaXy: Double = 0.0,
         poseSigmaTheta: Double = 0.0,
-    ): Projection? {
-        val n0 = normalized(u, v)
-        val center = hit(n0[0], n0[1], rFc, oF) ?: return null
-        val uPlus = normalized(u + step, v).let { hit(it[0], it[1], rFc, oF) } ?: return null
-        val uMinus = normalized(u - step, v).let { hit(it[0], it[1], rFc, oF) } ?: return null
-        val vPlus = normalized(u, v + step).let { hit(it[0], it[1], rFc, oF) } ?: return null
-        val vMinus = normalized(u, v - step).let { hit(it[0], it[1], rFc, oF) } ?: return null
+    ): Projection? = projectAt(u, v, pixelSigma, step, poseSigmaXy, poseSigmaTheta, planeHeight, maxRange, null)
 
-        // Jacobian d(x, y) / d(u, v)
-        val jxu = (uPlus[0] - uMinus[0]) / (2 * step)
-        val jyu = (uPlus[1] - uMinus[1]) / (2 * step)
-        val jxv = (vPlus[0] - vMinus[0]) / (2 * step)
-        val jyv = (vPlus[1] - vMinus[1]) / (2 * step)
-        val var2 = pixelSigma * pixelSigma
-        val cov = doubleArrayOf(
-            var2 * (jxu * jxu + jxv * jxv), var2 * (jxu * jyu + jxv * jyv),
-            var2 * (jxu * jyu + jxv * jyv), var2 * (jyu * jyu + jyv * jyv),
-        )
-        if (poseSigmaXy > 0) {
-            cov[0] += poseSigmaXy * poseSigmaXy
-            cov[3] += poseSigmaXy * poseSigmaXy
-        }
+    /** Each color has its own center height. The camera transforms are shared across the frame. */
+    internal fun project(det: PixelDetection, radius: Double, cfg: TrackerConfig): Projection? {
+        val sigma = maxOf(cfg.pixelSigma, cfg.pixelSigmaPerRadius * det.radius)
+        return projectAt(det.u, det.v, sigma, cfg.jacobianStepPx, cfg.poseSigmaXy, cfg.poseSigmaTheta,
+            radius, cfg.maxRange, det.color)
+    }
+
+    private fun projectAt(
+        u: Double, v: Double, sigma: Double, step: Double, poseSigmaXy: Double, poseSigmaTheta: Double,
+        plane: Double, limit: Double, color: Char?,
+    ): Projection? {
+        if (!center.project(u, v, plane, limit)) return null
+        if (!plus.project(u + step, v, plane, limit) || !minus.project(u - step, v, plane, limit)) return null
+        val xu = (plus.x - minus.x) / (2 * step)
+        val yu = (plus.y - minus.y) / (2 * step)
+        if (!plus.project(u, v + step, plane, limit) || !minus.project(u, v - step, plane, limit)) return null
+        val xv = (plus.x - minus.x) / (2 * step)
+        val yv = (plus.y - minus.y) / (2 * step)
+
+        val variance = sigma * sigma
+        val translation = if (poseSigmaXy > 0) poseSigmaXy * poseSigmaXy else 0.0
+        var xx = variance * (xu * xu + xv * xv) + translation
+        var yy = variance * (yu * yu + yv * yv) + translation
+        var xy = variance * (xu * yu + xv * yv)
         if (poseSigmaTheta > 0) {
-            val dth = 1e-3
-            val r = DoubleArray(9)
-            val o = DoubleArray(3)
-            cameraInField(poseX, poseY, poseTheta + dth, r, o)
-            val plus = hit(n0[0], n0[1], r, o)
-            cameraInField(poseX, poseY, poseTheta - dth, r, o)
-            val minus = hit(n0[0], n0[1], r, o)
-            if (plus != null && minus != null) {
-                val jx = (plus[0] - minus[0]) / (2 * dth)
-                val jy = (plus[1] - minus[1]) / (2 * dth)
-                val s2 = poseSigmaTheta * poseSigmaTheta
-                cov[0] += s2 * jx * jx
-                cov[1] += s2 * jx * jy
-                cov[2] += s2 * jx * jy
-                cov[3] += s2 * jy * jy
+            plus.xn = center.xn
+            plus.yn = center.yn
+            minus.xn = center.xn
+            minus.yn = center.yn
+            if (plus.hit(plusHeading, plane, limit) && minus.hit(minusHeading, plane, limit)) {
+                val dx = (plus.x - minus.x) / (2 * HEADING_STEP)
+                val dy = (plus.y - minus.y) / (2 * HEADING_STEP)
+                val heading = poseSigmaTheta * poseSigmaTheta
+                xx += heading * dx * dx
+                xy += heading * dx * dy
+                yy += heading * dy * dy
             }
         }
-        return Projection(center[0], center[1], cov, u, v, center[2])
+        return Projection(center.x, center.y, doubleArrayOf(xx, xy, xy, yy), u, v, center.range, color)
     }
 
     /** Field point -> pixel (the forward camera model), or null behind the camera. For tests and overlays. */
     fun fieldToPixel(x: Double, y: Double, z: Double): DoubleArray? {
+        val rFc = camera.rotation
+        val oF = camera.origin
         val px = x - oF[0]
         val py = y - oF[1]
         val pz = z - oF[2]
@@ -176,6 +217,8 @@ class Projector(
     }
 
     private companion object {
+        const val HEADING_STEP = 1e-3
+
         fun rotX(a: Double): DoubleArray {
             val c = cos(a)
             val s = sin(a)

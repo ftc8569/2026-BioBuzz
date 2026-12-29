@@ -36,17 +36,20 @@ class DriveToPoseCommand @JvmOverloads constructor(
     private val stallDegrees: Double = 5.0,
     private val settleInches: Double = 3.0,
 ) : Command() {
-    private var following = false
-    private var started = false
+    private enum class State { PENDING, AT_TARGET, FOLLOWING, BLOCKED }
+    private var state = State.PENDING
     private var restAt = Double.NaN
     private var rest = Pose.zero()
     /** True when the drive ended because the robot was not getting anywhere. */
-    var blocked = false
-        private set
+    val blocked: Boolean get() = state == State.BLOCKED
     /** The path being followed, for telemetry and tests. null before start and when none was needed. */
     var path: Path? = null
         private set
-    override val isDone: Boolean get() = started && (!following || blocked || complete.asBoolean)
+    override val isDone: Boolean get() = when (state) {
+        State.PENDING -> false
+        State.FOLLOWING -> complete.asBoolean
+        State.AT_TARGET, State.BLOCKED -> true
+    }
 
     init {
         requires(follower)
@@ -55,15 +58,13 @@ class DriveToPoseCommand @JvmOverloads constructor(
     override fun start() {
         beforeStart.run()
         val from = follower.pose()
-        following = from.distance(target) > closeEnoughInches
-        path = if (following) pathTo(from, target).also(follower::follow) else null
-        started = true
-        blocked = false
+        path = if (from.distance(target) > closeEnoughInches) pathTo(from, target).also(follower::follow) else null
+        state = if (path == null) State.AT_TARGET else State.FOLLOWING
         restAt = Double.NaN
     }
 
     override fun update() {
-        if (!following || blocked || complete.asBoolean) return
+        if (state != State.FOLLOWING || complete.asBoolean) return
         val now = nanoTime.asLong / 1e9
         val at = follower.pose()
         val moved = at.distance(rest) > stallInches || abs(angleBetween(at.heading(), rest.heading())) > Math.toRadians(stallDegrees)
@@ -71,7 +72,7 @@ class DriveToPoseCommand @JvmOverloads constructor(
             restAt = now
             rest = at
         }
-        blocked = stallS > 0 && now - restAt >= stallS
+        if (stallS > 0 && now - restAt >= stallS) state = State.BLOCKED
     }
 
     override fun stop(interrupted: Boolean) {

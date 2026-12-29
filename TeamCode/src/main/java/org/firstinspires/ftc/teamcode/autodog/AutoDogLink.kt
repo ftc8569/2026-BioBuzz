@@ -101,6 +101,10 @@ class AutoDogLink(
 
     private fun handle(packet: DatagramPacket, t1: Double) {
         val len = packet.length
+        if (len == 0) {
+            badPackets++
+            return
+        }
         val buf = ByteBuffer.wrap(packet.data, 0, len).order(ByteOrder.LITTLE_ENDIAN)
         when (buf.get().toInt().toChar()) {
             'S' -> {

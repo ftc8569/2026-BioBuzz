@@ -34,12 +34,13 @@ internal class PositionalServo(
     private val delayMillis: () -> Long,
     private val nanoTime: () -> Long = System::nanoTime
 ) {
-    private var reference: Double? = null
+    private var reference = Double.NaN
+    private var issued = Double.NaN
     private var sawRelease = false
-    private var lastMotionWrite: Long? = null
-    var lastIssued: Double? = null
-        private set
-    val referenced: Boolean get() = reference != null
+    private var moved = false
+    private var lastMotionWrite = 0L
+    val lastIssued: Double? get() = issued.takeUnless { it.isNaN() }
+    val referenced: Boolean get() = !reference.isNaN()
 
     /** A button held through INIT cannot establish the physical starting position. */
     fun confirmOnPress(pressed: Boolean, position: Double) {
@@ -54,24 +55,27 @@ internal class PositionalServo(
 
     fun update(target: Double) {
         require(target in 0.0..1.0)
-        val from = lastIssued ?: reference ?: return
-        if (target == lastIssued) return
-        val delay = delayMillis().coerceIn(1, 60_000) * 1_000_000L
-        val previous = lastMotionWrite
-        if (previous != null && nanoTime() - previous < delay) return
-        // Direction flips the sign, and SDK scaleRange can only shrink this raw delta.
-        val step = 0.25
-        val next = if (abs(target - from) <= step) target
-            else from + (target - from).coerceIn(-step, step)
+        if (!referenced || target == issued) return
+        if (moved) {
+            val delay = delayMillis().coerceIn(1, 60_000) * 1_000_000L
+            if (nanoTime() - lastMotionWrite < delay) return
+        }
+        val from = if (issued.isNaN()) reference else issued
+        val delta = target - from
+        val next = if (abs(delta) <= 0.25) target else from + delta.coerceIn(-0.25, 0.25)
+        // A failed write must leave the previous waypoint and delay unchanged.
         servo.position = next
-        lastIssued = next
-        if (next != from) lastMotionWrite = nanoTime()
+        issued = next
+        if (next != from) {
+            lastMotionWrite = nanoTime()
+            moved = true
+        }
     }
 
     fun cancel() {
         sawRelease = false
-        reference = null
-        lastIssued = null
-        lastMotionWrite = null
+        reference = Double.NaN
+        issued = Double.NaN
+        moved = false
     }
 }

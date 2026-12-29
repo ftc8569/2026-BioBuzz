@@ -27,38 +27,55 @@ object CutBall {
      * the [w] x [h] image or does not make a believable circle. [r] is the enclosing circle's radius.
      */
     fun fit(xs: DoubleArray, ys: DoubleArray, w: Int, h: Int, r: Double): DoubleArray? {
-        if (xs.isEmpty()) return null
-        if (xs.min() > EDGE_PX && ys.min() > EDGE_PX && xs.max() + 1 < w - EDGE_PX && ys.max() + 1 < h - EDGE_PX) {
-            return null
-        }
+        if (xs.size < 8 || xs.size != ys.size || !(r > 0.0)) return null
+        var touches = false
         val m = EDGE_PX + 1
-        var keep = xs.indices.filter { xs[it] > m && ys[it] > m && xs[it] < w - 1 - m && ys[it] < h - 1 - m }
-        var best: DoubleArray? = null
-        var rms = 0.0
-        repeat(2) { // the second pass leaves out dents: a hole of the ball on its outline, a shadow
-            if (keep.size < 8) return null
-            val circle = solve(xs, ys, keep) ?: return null
-            val off = DoubleArray(keep.size) { abs(hypot(xs[keep[it]] - circle[0], ys[keep[it]] - circle[1]) - circle[2]) }
-            rms = sqrt(off.sumOf { it * it } / off.size)
-            best = circle
-            val sorted = off.sortedArray()
-            val n = sorted.size
-            val median = if (n % 2 == 1) sorted[n / 2] else 0.5 * (sorted[n / 2 - 1] + sorted[n / 2])
-            val limit = max(1.0, 2.0 * median)
-            keep = keep.filterIndexed { i, _ -> off[i] <= limit }
+        val keep = IntArray(xs.size)
+        var n = 0
+        for (i in xs.indices) {
+            val x = xs[i]
+            val y = ys[i]
+            if (x <= EDGE_PX || y <= EDGE_PX || x + 1 >= w - EDGE_PX || y + 1 >= h - EDGE_PX) touches = true
+            if (x > m && y > m && x < w - 1 - m && y < h - 1 - m) keep[n++] = i
         }
-        val c = best ?: return null
-        if (c[2] < 0.9 * r || c[2] > MAX_GROWTH * r || rms > MAX_RMS * c[2]) return null
-        return c
+        if (!touches || n < 8) return null
+
+        // Reject dents and shadows once. Only the second fit needs an RMS check.
+        val first = solve(xs, ys, keep, n) ?: return null
+        val errors = DoubleArray(n) { i -> residual(xs, ys, keep[i], first) }
+        val sorted = errors.sortedArray()
+        val median = (sorted[(n - 1) / 2] + sorted[n / 2]) * 0.5
+        val limit = max(1.0, 2.0 * median)
+        n = 0
+        for (i in errors.indices) if (errors[i] <= limit) keep[n++] = keep[i]
+        if (n < 8) return null
+        val c = solve(xs, ys, keep, n) ?: return null
+        if (c[2] < 0.9 * r || c[2] > MAX_GROWTH * r) return null
+        var sum = 0.0
+        for (i in 0 until n) {
+            val error = residual(xs, ys, keep[i], c)
+            sum += error * error
+        }
+        return c.takeIf { sqrt(sum / n) <= MAX_RMS * c[2] }
     }
 
+    private fun residual(xs: DoubleArray, ys: DoubleArray, i: Int, circle: DoubleArray) =
+        abs(hypot(xs[i] - circle[0], ys[i] - circle[1]) - circle[2])
+
     /** Least squares circle: (x - a)^2 + (y - b)^2 = c^2 is linear in a, b and c^2 - a^2 - b^2. */
-    private fun solve(xs: DoubleArray, ys: DoubleArray, idx: List<Int>): DoubleArray? {
+    private fun solve(xs: DoubleArray, ys: DoubleArray, idx: IntArray, n: Int): DoubleArray? {
         // Around the mean of the points, for the conditioning of the 3 x 3 system.
-        val mx = idx.sumOf { xs[it] } / idx.size
-        val my = idx.sumOf { ys[it] } / idx.size
+        var mx = 0.0
+        var my = 0.0
+        for (j in 0 until n) {
+            mx += xs[idx[j]]
+            my += ys[idx[j]]
+        }
+        mx /= n
+        my /= n
         var sxx = 0.0; var sxy = 0.0; var syy = 0.0; var sxz = 0.0; var syz = 0.0; var sz = 0.0
-        for (i in idx) {
+        for (j in 0 until n) {
+            val i = idx[j]
             val x = xs[i] - mx
             val y = ys[i] - my
             val z = x * x + y * y
@@ -67,9 +84,9 @@ object CutBall {
         // With centered points the sums of x and y are zero, so a and b come from a 2 x 2 system.
         val det = 4 * (sxx * syy - sxy * sxy)
         if (abs(det) < 1e-9) return null
-        val a = (2 * sxz * syy - 2 * syz * sxy) * 2 / det / 2
-        val b = (2 * syz * sxx - 2 * sxz * sxy) * 2 / det / 2
-        val c2 = sz / idx.size + a * a + b * b
+        val a = (2 * sxz * syy - 2 * syz * sxy) / det
+        val b = (2 * syz * sxx - 2 * sxz * sxy) / det
+        val c2 = sz / n + a * a + b * b
         if (c2 <= 0) return null
         return doubleArrayOf(a + mx, b + my, sqrt(c2))
     }

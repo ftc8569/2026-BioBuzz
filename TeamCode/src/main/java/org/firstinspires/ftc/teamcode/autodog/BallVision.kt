@@ -6,6 +6,7 @@ import android.graphics.Paint
 import org.firstinspires.ftc.robotcore.internal.camera.calibration.CameraCalibration
 import org.firstinspires.ftc.vision.VisionProcessor
 import org.opencv.core.Core
+import org.opencv.core.CvType
 import org.opencv.core.Mat
 import org.opencv.core.MatOfByte
 import org.opencv.core.MatOfInt
@@ -141,6 +142,12 @@ class BallDetector {
     private val mask = Mat()
     private val mask2 = Mat()
     private val hierarchy = Mat()
+    // Reuse native buffers on the camera thread. Only clipped contours and hulls need JVM points.
+    private val points = MatOfPoint2f()
+    private val center = Point()
+    private val radius = FloatArray(1)
+    private val hullIndex = MatOfInt()
+    private val hull = MatOfPoint()
     private var kernel: Mat? = null
     private var kernelPx = -1
 
@@ -173,18 +180,19 @@ class BallDetector {
             kernel?.let { Imgproc.morphologyEx(mask, mask, Imgproc.MORPH_OPEN, it) }
             val contours = ArrayList<MatOfPoint>()
             Imgproc.findContours(mask, contours, hierarchy, Imgproc.RETR_EXTERNAL, Imgproc.CHAIN_APPROX_SIMPLE)
-            val center = Point()
-            val radius = FloatArray(1)
             for (contour in contours) {
                 val area = Imgproc.contourArea(contour)
                 if (area > minArea && area < maxArea) {
-                    val points = MatOfPoint2f(*contour.toArray())
+                    contour.convertTo(points, CvType.CV_32F)
                     Imgproc.minEnclosingCircle(points, center, radius)
                     var u = center.x
                     var w = center.y
                     var r = radius[0].toDouble()
                     var fill = if (r > 0) area / (Math.PI * r * r) else 0.0
-                    if (v.fitCutBalls) {
+                    val bounds = Imgproc.boundingRect(contour)
+                    val edge = CutBall.EDGE_PX
+                    if (v.fitCutBalls && (bounds.x <= edge || bounds.y <= edge ||
+                        bounds.x + bounds.width >= mask.cols() - edge || bounds.y + bounds.height >= mask.rows() - edge)) {
                         // Cut off by the image edge: the circle of its outline, judged against the part in view.
                         val all = contour.toArray()
                         val whole = CutBall.fit(
@@ -207,7 +215,7 @@ class BallDetector {
                     // Taller than wide: balls on top of each other that merged into one blob.
                     var upright = false
                     if (clump) {
-                        val box = Imgproc.boundingRect(contour)
+                        val box = bounds
                         upright = box.height >= Stacking.TALL * box.width
                         if (upright && area >= v.clumpMinAreaPx / (shrink * shrink)) {
                             val k = shrink.toDouble()
@@ -218,13 +226,11 @@ class BallDetector {
                         val box = Imgproc.minAreaRect(points).size
                         val short = minOf(box.width, box.height)
                         val long = maxOf(box.width, box.height)
-                        val hullIndex = MatOfInt()
                         Imgproc.convexHull(contour, hullIndex)
                         val all = contour.toArray()
-                        val hull = MatOfPoint(*hullIndex.toArray().map { all[it] }.toTypedArray())
+                        val indices = hullIndex.toArray()
+                        hull.fromArray(*Array(indices.size) { all[indices[it]] })
                         val hullArea = Imgproc.contourArea(hull)
-                        hullIndex.release()
-                        hull.release()
                         if (short > 0 && long / short <= v.clumpMaxAspect && hullArea > 0 &&
                             area / hullArea >= v.clumpMinSolidity) {
                             val m = Imgproc.moments(contour)
@@ -234,8 +240,7 @@ class BallDetector {
                             keep = true
                         }
                     }
-                    points.release()
-                    if (keep && (peakVMin <= 0 || peakV(contour) >= peakVMin)) {
+                    if (keep && (peakVMin <= 0 || peakV(bounds) >= peakVMin)) {
                         found.add(Blob(
                             FrameMath.fullResolution(u, shrink), FrameMath.fullResolution(w, shrink),
                             r * shrink, color, fill, area * shrink * shrink, clump).also {
@@ -273,8 +278,7 @@ class BallDetector {
      * The 90th percentile of V over the mask pixels in the contour's bounding box, with
      * the linear interpolation of numpy.percentile, as detect.py computes it.
      */
-    private fun peakV(contour: MatOfPoint): Double {
-        val box = Imgproc.boundingRect(contour)
+    private fun peakV(box: org.opencv.core.Rect): Double {
         val n = box.width * box.height
         if (hsvBytes.size < 3 * n) hsvBytes = ByteArray(3 * n)
         if (maskBytes.size < n) maskBytes = ByteArray(n)
@@ -348,17 +352,16 @@ class BallVisionProcessor : VisionProcessor {
     /** Seconds between the frames encoded as JPEG for the test stream; 0 encodes none. */
     @Volatile var jpegEveryS = 0.0
     @Volatile var jpegQuality = 80
-    private var lastJpegAt = 0L
+    private val jpegSchedule = FrameMath.JpegSchedule()
+    private val options = MatOfInt()
     private val bgr = Mat()
     private val encoded = MatOfByte()
 
     private fun jpegOf(frame: Mat, now: Long): ByteArray? {
-        val every = jpegEveryS
-        if (every <= 0.0 || (now - lastJpegAt) / 1e9 < every) return null
-        lastJpegAt = now
+        val quality = jpegSchedule.qualityAt(now, jpegEveryS, jpegQuality) ?: return null
         Imgproc.cvtColor(frame, bgr, if (frame.channels() == 4) Imgproc.COLOR_RGBA2BGR else Imgproc.COLOR_RGB2BGR)
-        Imgcodecs.imencode(".jpg", bgr, encoded, MatOfInt(Imgcodecs.IMWRITE_JPEG_QUALITY, jpegQuality.coerceIn(10, 100)))
-        return encoded.toArray()
+        options.fromArray(Imgcodecs.IMWRITE_JPEG_QUALITY, quality)
+        return if (Imgcodecs.imencode(".jpg", bgr, encoded, options)) encoded.toArray() else null
     }
     @Volatile var width = 0
         private set
@@ -374,17 +377,19 @@ class BallVisionProcessor : VisionProcessor {
         val start = System.nanoTime()
         val time = FrameMath.frameTime(start, captureTimeNanos, AutoDogTuning.captureLatencyS)
         // Balls stacked in a FLOWER are not handed on: not to the tracker, the stream or the telemetry.
-        val blobs = detector.detect(frame).filter { !(it.stacked && AutoDogVision.dropStacked) }
+        val found = detector.detect(frame)
         val w = frame.cols()
         val h = frame.rows()
         val upsideDown = AutoDogTuning.camUpsideDown
-        val detections = blobs.map {
-            if (upsideDown) {
-                val (u, v) = FrameMath.rotated180(it.u, it.v, w, h)
-                PixelDetection(u, v, it.color, it.radius)
-            } else {
-                PixelDetection(it.u, it.v, it.color, it.radius)
-            }
+        val dropStacked = AutoDogVision.dropStacked
+        val blobs = ArrayList<Blob>(found.size)
+        val detections = ArrayList<PixelDetection>(found.size)
+        for (blob in found) {
+            if (dropStacked && blob.stacked) continue
+            blobs.add(blob)
+            val u = if (upsideDown) w - 1 - blob.u else blob.u
+            val v = if (upsideDown) h - 1 - blob.v else blob.v
+            detections.add(PixelDetection(u, v, blob.color, blob.radius))
         }
         val end = System.nanoTime()
         // Encoded after the timing, so that the stream does not change the latency it reports.
