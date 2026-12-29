@@ -121,8 +121,11 @@ object AutoDogTuning {
     @JvmField var autoParkReserveS = 8.0
     /** The chase ends once this many balls were collected (an estimate, see PickupCounter). 0: no limit. */
     @JvmField var autoMaxBalls = 3
-    /** The chase ends when there was nothing to chase for this long. */
-    @JvmField var autoNoBallS = 2.0
+    /**
+     * The chase ends when there was nothing to chase for this long. The autos start with the intake
+     * and the camera facing the wall, so it must last until the search turn has the FIELD in view.
+     */
+    @JvmField var autoNoBallS = 5.0
     /** Balls closer than this to the FIELD's center line are not chased (m). */
     @JvmField var autoCenterMarginM = 0.30
     /** Balls closer than this to a wall are not chased (m). */

@@ -201,7 +201,7 @@ which one ended the chase)
 | The chase takes at most this long | 8 s | `autoChaseBudgetS` |
 | Time of the 30 s kept for the drive to the parking spot (test autos) | 8 s | `autoParkReserveS` |
 | It ends once this many balls were collected; 0 for no limit | 3 | `autoMaxBalls` |
-| It ends when there was nothing to chase for this long | 2 s | `autoNoBallS` |
+| It ends when there was nothing to chase for this long; the autos start facing the wall and must turn around first | 5 s | `autoNoBallS` |
 | Balls this close to the center line are not chased | 0.30 m | `autoCenterMarginM` |
 | Balls this close to a wall are not chased | 0.15 m | `autoWallMarginM` |
 | It ends when the robot's center is this far outside the area of the balls | 0.15 m | `autoRobotSlackM` |
