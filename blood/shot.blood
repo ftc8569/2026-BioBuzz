@@ -1,4 +1,4 @@
-@derive(Copy)
+@derive(Copy, std.Json)
 pub struct Pose2 {
     pub x: f64 = 0.0
     pub y: f64 = 0.0
