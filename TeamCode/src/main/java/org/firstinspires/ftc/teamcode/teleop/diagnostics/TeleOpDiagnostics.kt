@@ -14,7 +14,7 @@ import org.firstinspires.ftc.teamcode.vision.RobotPose
 import org.firstinspires.ftc.teamcode.vision.SnapVisionFrame
 import org.firstinspires.ftc.teamcode.vision.VisionFieldPlot
 import org.firstinspires.ftc.teamcode.hardware.PollenSensors
-import org.firstinspires.ftc.teamcode.hardware.BlazeSession
+import org.firstinspires.ftc.teamcode.hardware.AsyncSdkReads
 
 /** Formats display rows from sampled inputs and cached controller state. */
 internal class TeleOpDiagnostics {
@@ -111,7 +111,7 @@ internal class TeleOpDiagnostics {
         append(fraction).append(" ms")
     }
 
-    fun addTimingRows(telemetry: Telemetry, profiler: LoopProfiler, detailed: Boolean, blaze: BlazeSession?) {
+    fun addTimingRows(telemetry: Telemetry, profiler: LoopProfiler, detailed: Boolean, reader: AsyncSdkReads?) {
         profiler.measure(LoopStage.TIMING_REPORT) {
             profiler.snapshotIfDue(includeStages = detailed)?.let { samples ->
                 timingRows.clear()
@@ -125,8 +125,8 @@ internal class TeleOpDiagnostics {
                             append(" n=").append(sample.calls).append(" (tail n=").append(sample.percentileCalls).append(')')
                         }
                 }
+                if (reader != null) RobotLog.ii("BioBuzzSdk", reader.summary() + " " + timingRows.firstOrNull()?.second)
                 if (detailed && timingRows.isNotEmpty()) {
-                    if (blaze != null) RobotLog.ii("BioBuzzBlaze", blaze.summary())
                     RobotLog.ii("BioBuzzLoop", timingRows.joinToString("; ") { "${it.first}: ${it.second}" })
                 }
             }

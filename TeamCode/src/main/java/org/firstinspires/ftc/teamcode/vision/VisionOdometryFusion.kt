@@ -37,6 +37,8 @@ private class PoseHistory {
     }
 
     fun record(time: Double, pose: RobotPose) {
+        // A fast loop may reuse a sample. Distinct poses can still share a timestamp.
+        if (time == latestTime && pose == poses[index(size - 1)]) return
         while (size == CAPACITY || (size > 0 && times[oldest] < time - DURATION_MS)) {
             poses[oldest] = null
             oldest = index(1)

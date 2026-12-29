@@ -13,26 +13,59 @@ samples per trail. Slow loops skip missed updates. Detailed timing reports go to
 the `BioBuzzLoop` Robot Controller log once per second. Only stages that ran
 during the window are listed. Click again to return to quiet mode.
 
-Automatic match mode commits joystick drive before polling sensors. Pinpoint
+The synchronous NextFTC TeleOp commits joystick drive before polling sensors in automatic mode. Pinpoint
 and vision fusion update at up to 50 Hz while the shoot request is idle and on
 each control frame while aiming or chasing. The chassis-aim mode updates pose every frame.
 Drive encoder deltas are sampled for chassis-aim details only. Active LQR
 samples the primary flywheel every frame. Beam and turret reads share the hub
 cache with any required motor feedback.
 
-## BioBuzz Blaze TeleOp
+## BioBuzz Async SDK TeleOp
 
-Blaze streams Pinpoint and one bulk request at a time per hub. The loop
-installs one snapshot per hub before reading the beam, turret and motor
-inputs. Missing or older-than-20-ms bulk packets trigger a synchronous SDK
-refresh on that hub. A failed refresh stops the OpMode. Pinpoint samples
-are checked every frame and stale poses disable assisted control.
+This experimental OpMode shares the NextFTC commands, telemetry and actuator
+outputs. The APK on this branch excludes BlazeFTC. After the starting pose is
+set, the OpMode primes the hub inputs once and starts a single SDK polling
+thread. Each poll takes one bulk packet per hub. Digital beams use the
+configured SDK 12 digital ports directly in those packets, avoiding separate
+pin-direction queries. The turret uses raw ticks. The flywheel uses the
+magnitude of the driveFL velocity. Debounce and LQR use the sample clock so
+repeating a frame does not manufacture new evidence of readiness.
 
-Detailed logging adds cumulative `BioBuzzBlaze` counts for frames, unavailable
-poses, distinct packets used per hub and SDK fallbacks. The hub count is
-the number of snapshots consumed, not the packet rate on the wire.
-The raw callback keys and 34-byte Lynx payload depend on BlazeFTC 0.1.68t
-and SDK 12. Check both when changing either dependency.
+Pinpoint is polled at intervals of at least 15 ms. A bad status, failed read,
+nonfinite state or expired pose disables pose assistance. Failed reads back off
+for 100 ms, then a fresh READY sample can restore assistance. A fake hub
+response or bulk data older than 50 ms ends the OpMode and runs normal output
+shutdown. The age budget starts before the first transaction. A prolonged
+I2C stall can therefore also stop the OpMode. Both limits are experimental.
+Writes, telemetry and contention for the SDK transport can still delay a loop.
+
+In quiet and detailed modes, capture the one-second `BioBuzzSdk` lines.
+Compare window mean, tail p95 and maximum interval, then difference the
+cumulative frame, complete bulk poll, valid pose, rejected pose and unavailable
+frame counters. The percentiles cover the latest 1,024 intervals per window.
+A fast controller can reuse many snapshots. The foreground bulk and Pinpoint
+timings measure access to snapshots, not bus latency. Keep quiet and detailed
+runs separate, and compare identical driver inputs and camera availability.
+A 0.3 ms interval is an unverified target.
+
+### Isolating communication failures
+
+The [previous runs](performance/control-hub.md) recorded two different links
+failing. The logs do not establish one cause. With robot power off, change
+one item at a time and compare the same short, secured test.
+
+1. For `I2C_TIMEOUT_SDA_STUCK`, inspect the Pinpoint connection on Control Hub
+   173 bus 1. Reseat both ends and try a known-good four-pin cable. If the
+   fault persists, isolate the port by moving to another available external
+   I2C bus and updating the active configuration to match. Check for a stable
+   READY status and increasing pose counts. A failed bus can require a full
+   power cycle. See the [FTC I2C discussion](https://ftc-community.firstinspires.org/t/i2c-timeout-sda-stuck-error/1068).
+2. For module 3 timeouts, inspect both ends of the three-pin RS485 link and
+   the Expansion Hub power connection. Substitute known-good cables one at a
+   time. Check for timeouts during driving and again during Stop. See
+   [REV's hub troubleshooting guide](https://docs.revrobotics.com/duo-control/troubleshooting-the-control-system/expansion-hub-troubleshooting).
+3. A missing webcam is a separate failure. Verify the active configuration
+   matches the connected webcam serial before including vision in a benchmark.
 
 ## Scheduler and total-loop measurement
 

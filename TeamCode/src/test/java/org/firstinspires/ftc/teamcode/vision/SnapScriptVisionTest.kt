@@ -119,6 +119,17 @@ class VisionProjectionTest {
         assertNull(fusion.poseForAim)
     }
 
+    @Test fun reusedSensorFrameDoesNotEvictCaptureHistory() {
+        val fusion = VisionOdometryFusion()
+        val origin = RobotPose(0.0, 0.0, 0.0)
+        val current = RobotPose(0.1, 0.0, 0.0)
+        fusion.update(0.0, origin, null, 0.0)
+        repeat(1500) { fusion.update(10.0, current, null, 0.0) }
+        val capture = TimedVisionPose(origin, 0.0, 1.0)
+        fusion.update(10.0, current, capture, 0.0, projectForAim = true)
+        assertEquals(0.1, fusion.poseForAim!!.xMeters, 1e-9)
+    }
+
     @Test fun captureAtRepeatedTimestampKeepsFirstRemainingSample() {
         val fusion = VisionOdometryFusion(maxPositionErrorMeters = 15.0)
         fusion.update(0.0, RobotPose(0.0, 0.0, 0.0), null, .15)

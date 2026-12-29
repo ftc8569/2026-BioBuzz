@@ -22,10 +22,18 @@ internal class PollenSensors(hardwareMap: HardwareMap, private val fourthEnabled
     fun occupied(index: Int): Boolean? = beams[index].occupied
     fun rawBlocked(index: Int): Boolean? = beams[index].raw
 
-    fun sample(nowMs: Long) {
+    private var ports: Array<BulkPorts.Port?>? = null
+
+    fun bind(lookup: BulkPorts) {
+        ports = Array(inputs.size) { i -> inputs[i]?.let(lookup::beam) }
+    }
+
+    fun sample(nowMs: Long, frame: HubFrame? = null) {
         for (i in inputs.indices) {
             if (i == 3 && !fourthEnabled) continue
-            beams[i].update(inputs[i]?.let { !it.state }, nowMs)
+            val blocked = if (frame == null) inputs[i]?.let { !it.state }
+                else checkNotNull(ports)[i]?.let(frame::blocked)
+            beams[i].update(blocked, nowMs)
         }
     }
 }
@@ -33,7 +41,7 @@ internal class PollenSensors(hardwareMap: HardwareMap, private val fourthEnabled
 internal class TurretHardware private constructor(
     left: CRServo,
     right: CRServo,
-    encoder: DcMotorEx
+    private val encoder: DcMotorEx
 ) {
     private val controller = encoder.controller
     private val port = encoder.portNumber
@@ -42,7 +50,11 @@ internal class TurretHardware private constructor(
         private set
 
     // Read raw channel ticks so reversing the paired intake motor cannot invert turret feedback.
-    fun sample() { ticks = controller.getMotorCurrentPosition(port) }
+    private var bulkPort: BulkPorts.Port? = null
+    fun bind(lookup: BulkPorts) { bulkPort = lookup.motor(encoder) }
+    fun sample(frame: HubFrame? = null) {
+        ticks = if (frame == null) controller.getMotorCurrentPosition(port) else frame.ticks(checkNotNull(bulkPort))
+    }
 
     fun write(power: Double, leftSign: Int, rightSign: Int) {
         val command = if (power.isFinite() && validSigns(leftSign, rightSign)) power.coerceIn(-0.25, 0.25) else 0.0

@@ -1,5 +1,7 @@
 package org.firstinspires.ftc.teamcode.subsystems
 
+import org.firstinspires.ftc.teamcode.hardware.BulkPorts
+import org.firstinspires.ftc.teamcode.hardware.HubFrame
 import com.qualcomm.robotcore.hardware.DcMotor
 import com.qualcomm.robotcore.hardware.DcMotorEx
 import com.qualcomm.robotcore.hardware.DcMotorSimple
@@ -75,7 +77,18 @@ class ShooterSubsystem(
         if (phasedIo) commitOutputs()
     }
 
-    internal fun beginFrame(readFeedback: Boolean = true, includeDiagnostics: Boolean = true) {
+    private lateinit var primaryPort: BulkPorts.Port
+    private lateinit var secondaryPort: BulkPorts.Port
+    private var feedbackFrame: HubFrame? = null
+    private var regulatedFrame: HubFrame? = null
+
+    internal fun bind(lookup: BulkPorts) {
+        primaryPort = lookup.motor(primaryEncoder)
+        secondaryPort = lookup.motor(shooter2)
+    }
+
+    internal fun beginFrame(readFeedback: Boolean = true, includeDiagnostics: Boolean = true, frame: HubFrame? = null) {
+        feedbackFrame = frame
         frameBatterySample = batteryVoltage.sample
         if (readFeedback || includeDiagnostics) sampleSpeeds(includeDiagnostics)
     }
@@ -208,6 +221,7 @@ class ShooterSubsystem(
         }
         readSpeeds()
         val now = nanoTime()
+        if (control.requested != clipped) regulatedFrame = null
         control.request(clipped, now)
         if (controlMode == ControlMode.MANUAL_POWER) {
             applyNormalizedPower(clipped)
@@ -215,7 +229,13 @@ class ShooterSubsystem(
         } else {
             // Both motors track the primary encoder and use the same voltage sample.
             val available = voltage
-            control.regulate(measuredRpm1, diagnosticRpm ?: clipped * MAX_MOTOR_RPM, now, available, loopProfiler)
+            val frame = feedbackFrame
+            val target = diagnosticRpm ?: clipped * MAX_MOTOR_RPM
+            // Repeated controller ticks must not integrate the same encoder sample again.
+            if (frame == null || frame !== regulatedFrame || control.targetRpm != target) {
+                control.regulate(measuredRpm1, target, frame?.started ?: now, available, loopProfiler)
+                regulatedFrame = frame
+            }
             applyNormalizedPower(control.requestedVolts / NOMINAL_VOLTAGE, available)
         }
         updateBlocker()
@@ -257,13 +277,13 @@ class ShooterSubsystem(
 
     private fun sampleSpeeds(includeDiagnostics: Boolean) {
         timed(LoopStage.SHOOTER_ENCODERS) {
-            measuredTicksPerSecond1 = abs(primaryEncoder.velocity)
+            measuredTicksPerSecond1 = abs(feedbackFrame?.velocity(primaryPort) ?: primaryEncoder.velocity)
             measuredRpm1 = if (rpmConfigurationValid)
                 measuredTicksPerSecond1 * 60.0 / SHOOTER_ENCODER_TICKS_PER_REV else Double.NaN
             if (includeDiagnostics) {
-                encoderPosition1 = primaryEncoder.currentPosition
-                encoderPosition2 = shooter2.currentPosition
-                measuredTicksPerSecond2 = abs(shooter2.velocity)
+                encoderPosition1 = feedbackFrame?.position(primaryPort) ?: primaryEncoder.currentPosition
+                encoderPosition2 = feedbackFrame?.position(secondaryPort) ?: shooter2.currentPosition
+                measuredTicksPerSecond2 = abs(feedbackFrame?.velocity(secondaryPort) ?: shooter2.velocity)
                 measuredRpm2 = if (configuredTicksPerRev2.isFinite() && configuredTicksPerRev2 > 0.0)
                     measuredTicksPerSecond2 * 60.0 / configuredTicksPerRev2 else Double.NaN
             }

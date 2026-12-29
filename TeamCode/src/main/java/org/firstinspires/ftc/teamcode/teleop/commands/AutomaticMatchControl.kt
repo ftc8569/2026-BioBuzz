@@ -1,5 +1,7 @@
 package org.firstinspires.ftc.teamcode.teleop.commands
 
+import org.firstinspires.ftc.teamcode.hardware.BulkPorts
+import org.firstinspires.ftc.teamcode.hardware.HubFrame
 import org.firstinspires.ftc.teamcode.wrapAngle
 import org.firstinspires.ftc.teamcode.teleop.controls.readTurretCalibration
 import com.qualcomm.hardware.gobilda.GoBildaPinpointDriver
@@ -55,9 +57,11 @@ internal class AutomaticMatchControl(
 
     init { turret?.stop() }
 
-    fun sample(nowMs: Long) {
+    fun bind(lookup: BulkPorts) { turret?.bind(lookup) }
+
+    fun sample(nowMs: Long, frame: HubFrame? = null) {
         this.nowMs = nowMs
-        turret?.sample()
+        turret?.sample(frame)
     }
 
     fun samplePinpointReady(streamReady: Boolean? = null): Boolean {
