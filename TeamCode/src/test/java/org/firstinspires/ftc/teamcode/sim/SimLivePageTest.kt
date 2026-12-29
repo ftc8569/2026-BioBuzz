@@ -197,6 +197,13 @@ class SimLivePageTest {
         }
     }
 
+    @Test(timeout = 20_000) fun `a truncated post cannot press a gamepad control`() = serving { page ->
+        val before = page.sample()
+        raw(page.server.port, "POST /gamepad HTTP/1.1\r\nContent-Length: 100\r\n\r\ng1.ly=-1".toByteArray())
+        val after = waitFor("another half second") { page.sample().takeIf { it.t >= before.t + 0.5 } }
+        assertTrue(hypot(after.x - before.x, after.y - before.y) < 0.5)
+    }
+
     @Test(timeout = 20_000) fun `malformed gamepad input does not stop the server`() = serving { page ->
         val before = page.sample()
         val bad = listOf(

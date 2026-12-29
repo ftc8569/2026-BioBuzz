@@ -133,16 +133,36 @@ class SimLiveServer(port: Int = 0) : AutoCloseable {
     private fun answer(client: Socket) {
         client.soTimeout = 3000
         val input = client.getInputStream().buffered()
-        fun line() = buildString {
-            while (length < 8192) { val c = input.read(); if (c < 0 || c == '\n'.code) break; if (c != '\r'.code) append(c.toChar()) }
+        fun badRequest() = client.getOutputStream().write(
+            "HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray()
+        )
+        fun line(): String? {
+            val text = StringBuilder()
+            while (text.length < 8192) {
+                when (val c = input.read()) {
+                    -1 -> return null
+                    '\n'.code -> return text.toString().removeSuffix("\r")
+                    else -> text.append(c.toChar())
+                }
+            }
+            return null
         }
-        val request = line().split(' ')
-        var length = 0
+        val request = line()?.split(' ') ?: return badRequest()
+        var contentLength: Int? = null
         while (true) {
-            val header = line().ifEmpty { break }
-            if (header.startsWith("Content-Length:", ignoreCase = true)) length = header.substringAfter(':').trim().toIntOrNull() ?: 0
+            val header = line() ?: return badRequest()
+            if (header.isEmpty()) break
+            if (header.startsWith("Content-Length:", ignoreCase = true)) {
+                if (contentLength != null) return badRequest()
+                contentLength = header.substringAfter(':').trim().toIntOrNull()?.takeIf { it in 0..8192 }
+                    ?: return badRequest()
+            }
         }
-        val body = String(input.readNBytes(length.coerceIn(0, 8192)), Charsets.US_ASCII)
+        // A disconnected client can leave a valid-looking control at the start of an incomplete POST.
+        val length = contentLength ?: 0
+        val payload = input.readNBytes(length)
+        if (payload.size != length) return badRequest()
+        val body = String(payload, Charsets.US_ASCII)
         val json = "application/json"
         // The page asks again on an error, so it waits for the first simulated robot.
         fun ready(text: String?) = if (text != null) Triple("200 OK", json, text.toByteArray())
@@ -152,10 +172,15 @@ class SimLiveServer(port: Int = 0) : AutoCloseable {
             "GET /meta.json" -> ready(page.meta)
             "GET /state.json" -> ready(page.state)
             "POST /gamepad" -> try {
-                page.gamepads = body.split('&').filter { '=' in it }.associate {
-                    URLDecoder.decode(it.substringBefore('='), "UTF-8") to
-                        (URLDecoder.decode(it.substringAfter('='), "UTF-8").toDoubleOrNull()?.takeIf(Double::isFinite) ?: 0.0)
+                val controls = mutableMapOf<String, Double>()
+                if (body.isNotEmpty()) for (entry in body.split('&')) {
+                    if ('=' !in entry) return badRequest()
+                    val key = URLDecoder.decode(entry.substringBefore('='), "UTF-8")
+                    val value = URLDecoder.decode(entry.substringAfter('='), "UTF-8").toDoubleOrNull()
+                    if (key in controls || value == null || !value.isFinite()) return badRequest()
+                    controls[key] = value
                 }
+                page.gamepads = controls
                 Triple("200 OK", json, "{}".toByteArray())
             } catch (e: IllegalArgumentException) {
                 // Bad percent-encoding. The pads stay as they were.
