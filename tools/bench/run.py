@@ -43,6 +43,23 @@ def verify(name, expected, actual):
             raise ValueError(f"{name} diverged at frame {i + 1}: {a} vs {b}")
 
 
+def check_match(cmd, runtime):
+    """Compare every physical port, including unchanged frames, in both TeleOp modes."""
+    if runtime == "blood":
+        replay = [*cmd, "match"]
+    else:
+        replay = [*cmd[:-1], "org.firstinspires.ftc.teamcode.bench.MatchReplay"]
+    lines = subprocess.check_output(replay, text=True).splitlines()
+    rows = [list(map(float, line.split()[1:])) for line in lines if line.startswith("frame ")]
+    runs = json.loads((ROOT / "docs/performance/actuators.json").read_text())
+    expected = [values for count, *values in runs for _ in range(count)]
+    if len(rows) != len(expected) or len(rows) != 442:
+        raise ValueError("missing match frames")
+    for i, (a, b) in enumerate(zip(expected, rows)):
+        verify(f"match row {i}", a, b)
+    print("442 match frames agree on all 8 motors and the blocker", flush=True)
+
+
 def measure(cmd, name, reference):
     n, warm, samples = CASES[name]
     out = subprocess.check_output([*cmd, name, str(n), str(warm), str(samples)], text=True)
@@ -68,6 +85,7 @@ def main():
         p.error("need at least one fork")
     reference = json.loads(args.reference.read_text())["traces"] if args.reference else {}
     cmd = command(args.runtime)
+    check_match(cmd, args.runtime)
     results = dict(runtime=args.runtime, platform=platform.platform(), cases=CASES, traces={},
                    forks={name: [] for name in CASES})
     for fork in range(args.forks):
