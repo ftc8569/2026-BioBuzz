@@ -58,7 +58,7 @@ abstract class AutoDogTestAuto(private val blue: Boolean, private val nanoTime: 
         val cam = checkNotNull(camera)
         val drive = checkNotNull(follower)
         val limits = AutoDogTuning.autoLimits(blue)
-        val route = FlowerRoute(AutoDogTuning.autoFlowerClearanceM, limits.robotArea)
+        val route = FlowerRoute(AutoDogTuning.autoFlowerClearanceM, limits.robotArea, AutoDogTuning.autoHiveClearanceM)
         val launchPose = startingPose()
         val parkReserveS = AutoDogTuning.autoParkReserveS
         val secondShot = AutoDogTuning.autoSecondShot

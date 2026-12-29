@@ -76,7 +76,7 @@ class ChaseLimits(
     val robotSlack: Double = 0.15,
     /** A chased ball this close to the robot's center counts as at the intake. */
     val pickupDistance: Double = 0.35,
-    /** Turn rate while there is nothing to chase (the chase controller's units). 0: stand still. */
+    /** Turn rate while there is nothing to chase (the chase controller's units, negative is clockwise). 0: stand still. */
     val searchTurn: Double = 0.25,
     /** Where the robot's center may be; the chase ends when it is outside. */
     val robotArea: ChaseArea = area.grownBy(robotSlack),

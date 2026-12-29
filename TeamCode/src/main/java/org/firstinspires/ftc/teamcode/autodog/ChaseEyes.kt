@@ -15,7 +15,7 @@ fun interface ChaseEyes {
  * The eyes of a chase inside a Pedro autonomous. The pose is the follower's, which the auto has
  * given in Pedro's corner-origin inches (see [PedroFrame]) and which `follower.update()` has just
  * refreshed. Only balls inside [area] that the robot can drive straight at without touching a
- * FLOWER (see [FlowerRoute]) can be the aim.
+ * FLOWER or the HIVE's frame (see [FlowerRoute]) can be the aim.
  */
 class PedroDogEyes(
     private val pose: () -> Pose,

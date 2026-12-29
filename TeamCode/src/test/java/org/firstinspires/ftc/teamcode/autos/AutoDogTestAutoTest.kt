@@ -49,6 +49,18 @@ class AutoDogTestAutoTest {
 
     @Test fun `after chasing a ball blue does the same`() = run(blue = true, chased = true)
 
+    @Test fun `the search turns the camera from the wall to the own half first`() {
+        for (blue in listOf(false, true)) {
+            val auto: AutoDogTestAuto = if (blue) BlueAutoDogTest { 0L } else RedAutoDogTest { 0L }
+            val start = auto.startingPose()
+            val heading = start.heading() + Math.signum(AutoDogTuning.autoSearchTurn) * Math.PI / 2
+            val x = start.x() + 10 * Math.cos(heading) // 10 in ahead of the robot after a quarter turn
+            assertEquals("blue=$blue", blue, x > 141.5 / 2)
+            assertEquals("away from the center line", 10.0, Math.abs(x - start.x()), 1e-6)
+            assertEquals(blue, x > start.x())
+        }
+    }
+
     private fun run(blue: Boolean, chased: Boolean = false) {
         fun coordinate(red: Double) = if (blue) 141.5 - red else red
         val follower = mock(Follower::class.java)

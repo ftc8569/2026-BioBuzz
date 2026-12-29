@@ -43,7 +43,8 @@ object AutoDogTuning {
     // tune: the count of balls still changed from frame to frame. At gain 0 the picture is almost black.
     @JvmField var camExposureMs = 5.0
     @JvmField var camGain = 205
-    @JvmField var camWhiteBalanceK = 0
+    // Fixed, because the autos start facing the wall and the camera would choose from that. 4600 K is what it reported on 2026-12-29.
+    @JvmField var camWhiteBalanceK = 4600
 
     fun cameraLock() = CameraLockSettings(camLock, camSettleS, camExposureMs, camGain, camWhiteBalanceK)
 
@@ -69,7 +70,7 @@ object AutoDogTuning {
 
     // What to chase. Gamepad 1 dpad left and right step through the modes while the OpMode runs.
     /** ball, pollen, nectar, group, pollen_group or nectar_group. Read when START is pressed. */
-    @JvmField var chaseMode = "ball"
+    @JvmField var chaseMode = "pollen"
     /** NECTAR to chase in the nectar modes: "RB" both, "R" or "B" one alliance's. */
     @JvmField var nectarColors = "RB"
     /** Keep a ball that is outside the camera's view this long (s). */
@@ -134,8 +135,11 @@ object AutoDogTuning {
     @JvmField var autoRobotSlackM = 0.15
     /** A chased ball this close to the robot's center counts as at the intake (m). */
     @JvmField var autoPickupDistanceM = 0.35
-    /** Turn power while there is nothing to chase. 0: stand still. */
-    @JvmField var autoSearchTurn = 0.25
+    /**
+     * Turn power while there is nothing to chase; negative is clockwise, 0 stands still. Both alliances
+     * start facing the wall with their own half on the robot's right, so clockwise shows it first.
+     */
+    @JvmField var autoSearchTurn = -0.25
 
     /**
      * The chase ends when the robot's center is this close to the FIELD's center line (m), which G402
@@ -145,6 +149,8 @@ object AutoDogTuning {
     @JvmField var autoCenterClearanceM = 0.28
     /** The robot's center stays this far from a FLOWER's center in an auto (m). 0: do not avoid them. */
     @JvmField var autoFlowerClearanceM = 0.40
+    /** The robot's center stays this far from the HIVE's side frames on the floor (m). 0: do not avoid them. */
+    @JvmField var autoHiveClearanceM = 0.35
     /** Drive back to the starting pose and launch what was collected before parking. */
     @JvmField var autoSecondShot = true
     /** Seconds kept for that drive and shot, besides autoParkReserveS. */

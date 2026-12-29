@@ -13,7 +13,7 @@ class FlowerRouteTest {
     private val size = 141.5 * inch
     private val flowers = FlowerZones.of(size, 0.0)
     private val tune = AutoDogTuning
-    private fun route(blue: Boolean) = FlowerRoute(tune.autoFlowerClearanceM, tune.autoLimits(blue).robotArea)
+    private fun route(blue: Boolean) = FlowerRoute(tune.autoFlowerClearanceM, tune.autoLimits(blue).robotArea, tune.autoHiveClearanceM)
     /** Meters on red's half; for blue the same spot turned half a turn. */
     private fun pose(x: Double, y: Double, blue: Boolean) =
         Pose((if (blue) size - x else x) / inch, (if (blue) size - y else y) / inch, 0.3)
@@ -56,10 +56,45 @@ class FlowerRouteTest {
         }
     }
 
+    /** From the robot's center to the nearer HIVE side frame: x 0.60 m off the middle, 1 m long. */
+    private fun toHive(xM: Double, yM: Double) =
+        hypot(kotlin.math.abs(xM - size / 2) - 0.60, maxOf(0.0, kotlin.math.abs(yM - size / 2) - 0.50))
+
+    @Test
+    fun `every way back to launch and on to parking also misses the HIVE's frames`() {
+        var detours = 0
+        for (blue in listOf(false, true)) {
+            val launch = pose(58.4934 * inch, 6.6 * inch, blue)
+            val park = pose(0.2877, 2.3921, blue)
+            for (xi in 0..13) for (yi in 0..33) {
+                val from = pose(0.17 + 0.1 * xi, 0.15 + 0.1 * yi, blue)
+                val start = toHive(from.x() * inch, from.y() * inch)
+                for (to in listOf(launch, park)) {
+                    if (from.distance(to) < 1.0) continue
+                    val path = route(blue).path(from, to)
+                    fun gap(p: Path) = (0..300).minOf { i -> p.curve.get(i / 300.0).let { toHive(it.x() * inch, it.y() * inch) } }
+                    if (gap(com.pedropathing.api.Paths.line(from, to)) < 0.05) detours++
+                    assertTrue("blue=$blue from $from to $to: ${gap(path)}",
+                        gap(path) >= minOf(start, tune.autoHiveClearanceM) - 0.03)
+                }
+            }
+        }
+        assertTrue("some straight ways do hit a frame", detours > 10)
+    }
+
+    @Test
+    fun `a ball behind the HIVE's frame is blocked, one beside it is not`() {
+        val r = route(false)
+        assertFalse(r.clearToBall(0.7, 1.8, 1.45, 1.8, 0.22))
+        assertTrue(r.clearToBall(0.7, 1.8, 0.9, 1.0, 0.22))
+        assertTrue(r.clearToBall(1.4, 0.3, 1.4, 0.9, 0.22))
+        assertTrue("0 turns it off", FlowerRoute(0.4).clearToBall(0.7, 1.8, 1.45, 1.8, 0.22))
+    }
+
     @Test
     fun `an open way stays a straight line`() {
         val from = pose(1.4, 0.3, false)
-        val to = pose(1.0, 1.5, false)
+        val to = pose(0.6, 1.5, false)
         assertEquals(from.distance(to), route(false).path(from, to).curve.length(), 1e-6)
     }
 
@@ -67,7 +102,7 @@ class FlowerRouteTest {
     fun `a ball behind a FLOWER is blocked, one in the open is not, and a robot at a FLOWER may leave it`() {
         val r = route(false)
         assertFalse(r.clearToBall(0.30, 0.60, 0.30, 1.90, 0.22))
-        assertTrue(r.clearToBall(1.0, 0.60, 1.0, 1.90, 0.22))
+        assertTrue(r.clearToBall(0.75, 0.60, 0.75, 1.90, 0.22))
         assertTrue(r.clearToBall(0.30, 1.0, 1.0, 0.8, 0.22))
         assertFalse(r.clearToBall(0.30, 1.0, 0.25, 1.6, 0.22))
         assertTrue("0 turns it off", FlowerRoute(0.0).clearToBall(0.30, 0.60, 0.30, 1.90, 0.22))

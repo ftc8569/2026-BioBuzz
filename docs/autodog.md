@@ -71,7 +71,7 @@ The speed caps start low (forward 0.35, turn 0.40).
    detection. Check both before pressing START.
 4. Press START, then hold A. Dpad left and right change what it chases (telemetry line
    "Chasing"): `ball` (closest of any kind), `pollen`, `nectar`, `group` (closest group of
-   any balls), `pollen_group`, `nectar_group`. `AutoDogTuning.chaseMode` sets the mode at
+   any balls), `pollen_group`, `nectar_group`. `AutoDogTuning.chaseMode` (now `pollen`) sets the mode at
    START, and `nectarColors` ("RB", "R" or "B") limits NECTAR to one alliance.
 
 ## What it chases (`Targeting.kt`)
@@ -175,7 +175,7 @@ val camera = AutoDogCamera(hardwareMap)
 
 // START
 val limits = AutoDogTuning.autoLimits(blue)                  // own half of the FIELD
-val route = FlowerRoute(AutoDogTuning.autoFlowerClearanceM, limits.robotArea)
+val route = FlowerRoute(AutoDogTuning.autoFlowerClearanceM, limits.robotArea, AutoDogTuning.autoHiveClearanceM)
 val eyes = PedroDogEyes({ follower.pose() },
     AutoDogPipeline.fromTuning({ camera.processor.latest }), limits.area, route)
 val chase = ChaseBallsCommand(follower, intake, eyes, limits, nanoTime)
@@ -208,9 +208,10 @@ which one ended the chase)
 | A ball this close to the robot's center counts as at the intake | 0.35 m | `autoPickupDistanceM` |
 | It also ends when the robot's center is this close to the center line (G402). Set it to at least half the robot's length, and below 0.31 m, where the autos start | 0.28 m | `autoCenterClearanceM` |
 | The robot's center stays this far from a FLOWER's center; 0 to not avoid them | 0.40 m | `autoFlowerClearanceM` |
+| The robot's center stays this far from the HIVE's two side frames; 0 to not avoid them | 0.35 m | `autoHiveClearanceM` |
 | Drive back and launch before parking | true | `autoSecondShot` |
 | Time kept for that, besides the parking reserve | 7 s | `autoScoreReserveS` |
-| Turn power while there is nothing to chase; 0 to stand still | 0.25 | `autoSearchTurn` |
+| Turn power while there is nothing to chase; negative is clockwise, toward the own half from the starting pose; 0 to stand still | -0.25 | `autoSearchTurn` |
 
 The speed caps, the gains and the intake power are the chase's own (`maxForward` and the rest
 of `AutoDogTuning`). The FLOWER zones and the checks for balls that are not on the floor apply
@@ -219,10 +220,12 @@ as in TeleOp.
 **The second shot.** It is skipped when the chase never had a ball to drive at. When only
 `autoParkReserveS` is left of the 30 s, the drive back or the shot is cut short and the robot parks.
 
-**FLOWERS.** `FlowerRoute` works on the robot's center. A ball is not chased while the straight way
-to it passes a FLOWER closer than the clearance; a robot that is already closer may only move away.
-It does not know the HIVE's structure or other robots. Check on the FIELD that the ways back to
-launch and to parking miss the HIVE.
+**FLOWERS and the HIVE.** `FlowerRoute` works on the robot's center. A ball is not chased while the straight way
+to it passes a FLOWER or a side frame of the HIVE closer than the clearance; a robot that is already closer may only move away.
+The side frames (`HiveFrame`) stand 0.60 m to the red and blue side of the FIELD's center and are
+1.0 m long, measured in the FIELD model of the NCSSM simulator (biobuzz.ncssmftc.org), which is made
+from CAD. Everything else of the HIVE is at least 0.78 m up. It does not know other robots. Check
+on the FIELD that the ways back to launch and to parking miss the HIVE.
 
 **The area.** `ChaseArea.ownHalf` takes red's half to be the low-x half of Pedro's FIELD and
 blue's the high-x half, because the team's autos start and park red at x = 58.5 in and 11.3 in
@@ -281,6 +284,8 @@ Telemetry goes to the Driver Station, to Panels at `http://192.168.43.1:8001`, a
 
 ## Before trusting it
 
+What was changed for the autonomous, and what to try when it goes wrong: [autodog-changes.md](autodog-changes.md).
+
 None of this has run on the robot yet. The tests check the math and the detector on drawn
 frames, not the real camera.
 
@@ -289,8 +294,7 @@ frames, not the real camera.
   comparing the "Target" telemetry with the tape measure.
 - **Camera lock.** A webcam picks its exposure and white balance from what is in view, so the
   same ball changes color as the robot turns. About 1.5 s after the stream starts, the auto dog OpModes
-  hold the exposure and gain set in `AutoDogTuning` (5 ms, gain 205) and the white balance that
-  the camera chose (`camLock`, `camSettleS`; telemetry line "Camera lock"). 0 keeps the camera's own choice. Point the robot at the FIELD
+  hold the exposure and gain set in `AutoDogTuning` (5 ms, gain 205, 4600 K) (`camLock`, `camSettleS`; telemetry line "Camera lock"). 0 keeps the camera's own choice. Point the robot at the FIELD
   while it is in init. To use the same picture at every match, read the three values from the
   telemetry once under the venue's lights and enter them as `camExposureMs`, `camGain` and
   `camWhiteBalanceK`. A control the camera does not have is reported as "not lockable".
