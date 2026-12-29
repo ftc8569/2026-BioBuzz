@@ -22,7 +22,7 @@ jobs:
         with:
           python-version: '3.12'
       - name: Android SDK
-        run: sdkmanager 'platforms;android-34'
+        run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34"'
       - name: JVM tests and debug APK
         run: ./gradlew :TeamCode:testDebugUnitTest :TeamCode:assembleDebug
       - name: Android lint
