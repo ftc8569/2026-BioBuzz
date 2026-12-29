@@ -68,3 +68,23 @@ Stop arrived at 14:13:00.905. The native workers exited but the SDK reported
 an uncaught bulk read failure on hub 173 during shutdown. The local fix
 abandons an incomplete frame on Stop while preserving genuine active faults.
 Stream recovery remains unverified.
+
+### Non-Blaze TeleOp with staggered telemetry on December 29, 2026
+
+Build `ed852ee` recorded 5,634 loops over 55 detailed windows from 14:19:53.637
+through 14:20:51.009. The [sdk-staggered rows](control-hub.csv) averaged 10.37 ms
+per loop, with a 29.16 ms median window p95 and 59.32 ms maximum. Control
+computation averaged 0.121 ms per loop. The 1,719 synchronous Pinpoint reads
+averaged 8.79 ms per call. The webcam failed to open. Before detailed logging,
+the SDK reported I2C_TIMEOUT_SDA_STUCK for Pinpoint on Control Hub bus 1.
+Valid pose recovery was not logged. After Stop, Expansion Hub 3 timed out on
+a status request and reconnected 253 ms after being marked unresponsive.
+There was no uncaught OpMode exception. These observations do not establish
+a common cause with the earlier Blaze failure.
+
+For context, the preceding Blaze run started streaming at 14:11:31.523.
+By 14:11:55.186 the first detailed report counted 46,346 control frames,
+6,680 distinct Control Hub snapshots and 3,465 Expansion Hub snapshots.
+This implies roughly 0.51 ms per control frame across that mixed interval,
+including the stall and fallback. No detailed pre-stall timing window was
+recorded. Frames could reuse recent sensor packets across multiple iterations.
