@@ -34,6 +34,31 @@ class TeleOpHardwareTest {
         rig.motors.forEach { verify(it, atLeastOnce()).power = 0.0 }
     }
 
+    @Test fun `a short hub dropout keeps driving without decoding the fake packet`() {
+        val rig = TeleOpTestRig(runFrameworkLoop = true, useMatchDefault = true)
+        val beam = mock(DigitalChannel::class.java)
+        `when`(rig.hardware.tryGet(DigitalChannel::class.java, "pollen1")).thenReturn(beam)
+        rig.runLoops(
+            { `when`(rig.packet.isFake).thenReturn(true); rig.op.gamepad1.left_stick_y = -1f; clearInvocations(beam) },
+            { verify(beam, never()).state; verify(rig.motors[0], atLeastOnce()).power = doubleThat { it != 0.0 } },
+            { `when`(rig.packet.isFake).thenReturn(false) },
+            { verify(beam).state }
+        )
+    }
+
+    @Test fun `a sustained hub failure ends TeleOp with outputs off`() {
+        var now = 0L
+        val rig = TeleOpTestRig(nanoTime = { now }, runFrameworkLoop = true, useMatchDefault = true)
+        val beam = mock(DigitalChannel::class.java)
+        `when`(rig.hardware.tryGet(DigitalChannel::class.java, "pollen1")).thenReturn(beam)
+        `when`(rig.packet.isFake).thenReturn(true)
+        var frames = 0
+        val step = { now += 200_000_000L; frames++; Unit }
+        assertThrows(Throwable::class.java) { rig.runLoops(step, step, step, step, step, step) }
+        assertEquals(4, frames)
+        rig.motors.forEach { verify(it, atLeastOnce()).power = 0.0 }
+    }
+
     @After fun cancelCommands() = CommandManager.cancelAll()
 
     @Test fun `flowers start retracted and first G1 Back press deploys them`() {

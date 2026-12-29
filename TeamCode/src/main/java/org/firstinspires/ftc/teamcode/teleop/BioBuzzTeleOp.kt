@@ -9,6 +9,7 @@ import org.firstinspires.ftc.teamcode.pedro.BufferedMecanum
 import org.firstinspires.ftc.teamcode.hardware.AsyncSdkReads
 import org.firstinspires.ftc.teamcode.hardware.HardwareFrame
 import org.firstinspires.ftc.teamcode.hardware.BulkInputReader
+import org.firstinspires.ftc.teamcode.hardware.BulkReadGrace
 import com.bylazar.telemetry.JoinedTelemetry
 import com.bylazar.telemetry.PanelsTelemetry
 import com.pedropathing.localization.Localizer
@@ -79,6 +80,7 @@ open class BioBuzzTeleOp @JvmOverloads internal constructor(
     private var autoDog: TeleOpAutoDog? = null
     private lateinit var mechanisms: ShooterIntakeCommand
     private lateinit var bulkInputReader: BulkInputReader
+    private val bulkGrace = BulkReadGrace()
     private lateinit var pollenSensors: PollenSensors
     private var flowerDescorer: FlowerDescorer? = null
     private var automaticMatch: AutomaticMatchControl? = null
@@ -263,22 +265,32 @@ open class BioBuzzTeleOp @JvmOverloads internal constructor(
                 if (session != null) session.beginFrame() else {
                     bulkCaching.clear()
                     bulkInputReader.read(includeDiagnostics, velocityControl)
+                    bulkGrace.succeeded()
                     null
                 }
             } catch (failure: AsyncSdkReads.ReadFailure) {
                 if (isStopRequested) throw StopDuringBulkRead()
-                throw failure
+                // The SDK reader has its own snapshot age limit.
+                if (reader != null || !bulkGrace.tolerate(nanoTime())) throw failure
+                null
             }
         }
+        // The SDK caches a failed packet's zeroes. Decode nothing from the hubs on this frame.
+        val feedbackValid = !bulkGrace.holding
         if (driver.directDrive && frame != null) driver.commitDirectDrive()
-        shooter.beginFrame(readFeedback = velocityControl, includeDiagnostics = includeDiagnostics, frame = frame)
-        if (includeDiagnostics && match == null) {
+        shooter.beginFrame(
+            readFeedback = velocityControl && feedbackValid,
+            includeDiagnostics = includeDiagnostics && feedbackValid, frame = frame
+        )
+        if (includeDiagnostics && match == null && feedbackValid) {
             profiler.measure(LoopStage.DRIVE_ENCODERS) { sampleDriveEncoders(frame) }
         }
         profiler.measure(LoopStage.MATCH_INPUTS) {
             val sampleTimeMs = nanoTime() / 1_000_000
-            pollenSensors.sample(if (frame == null) sampleTimeMs else frame.started / 1_000_000, frame)
-            match?.sample(sampleTimeMs, frame)
+            if (feedbackValid) {
+                pollenSensors.sample(if (frame == null) sampleTimeMs else frame.started / 1_000_000, frame)
+                match?.sample(sampleTimeMs, frame)
+            } else match?.holdFeedback(sampleTimeMs)
         }
         val projectForAim = if (match != null) g1.right_bumper && !g1.a
             else driver.hiveAutoAim.enabled || g1.dpad_right
@@ -367,6 +379,7 @@ open class BioBuzzTeleOp @JvmOverloads internal constructor(
                 )
                 diagnostics.addShooterRows(telemetry, shooter, mechanisms.shooterControls)
             }
+            if (bulkGrace.holding) telemetry.addLine("Hub read failed. Holding last sensor values.")
             if (reader != null) telemetry.addData("SDK Pinpoint", if (poseReady) "READY" else "Unavailable or stale")
             if (!shooter.blockerReferenced) telemetry.addLine("Blocker unconfirmed. Confirm in INIT.")
             flowerDescorer?.let { telemetry.addData("Flower descorer (G1 Back)", it.status) }

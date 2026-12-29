@@ -10,6 +10,28 @@ internal fun LynxModule.checkedBulkData(): LynxModule.BulkData {
     return packet
 }
 
+/**
+ * Ride out short hub dropouts. The caller must hold its last good feedback on a tolerated frame.
+ * Require both limits: one slow failed transaction can outlast the time limit by itself.
+ */
+internal class BulkReadGrace {
+    private var failures = 0
+    private var since = 0L
+    val holding get() = failures > 0
+
+    fun succeeded() { failures = 0 }
+
+    fun tolerate(nowNanos: Long): Boolean {
+        if (failures++ == 0) since = nowNanos
+        return failures < MIN_FAILURES || nowNanos - since < MAX_NANOS
+    }
+
+    companion object {
+        const val MIN_FAILURES = 3
+        const val MAX_NANOS = 500_000_000L
+    }
+}
+
 /** Resolve module ownership once. The active loop only follows a precomputed array. */
 internal class BulkInputReader(
     hubs: List<LynxModule>, feedback: List<DcMotor>, diagnostics: List<DcMotor>,
