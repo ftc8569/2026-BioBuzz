@@ -14,7 +14,7 @@ class MatchTeleOpTuning {
         @JvmField @Volatile var turretTicksPerTurn = 0.0
         @JvmField @Volatile var turretEncoderSign = 1
         @JvmField @Volatile var turretLeftSign = 1
-        @JvmField @Volatile var turretRightSign = -1
+        @JvmField @Volatile var turretRightSign = 1
         @JvmField @Volatile var turretMinDegrees = -60.0
         @JvmField @Volatile var turretMaxDegrees = 60.0
         @JvmField @Volatile var launcherYawDegrees = 0.0

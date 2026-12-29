@@ -7,7 +7,7 @@ pub struct MatchConfig {
     pub flowers: bool = false
     pub camera: bool = false
     pub left_sign: i64 = 1
-    pub right_sign: i64 = -1
+    pub right_sign: i64 = 1
     pub calibration: MechCalibration = MechCalibration { ticks_per_turn: 0.0, encoder_sign: 1, min_degrees: -60.0, max_degrees: 60.0 }
     pub trim: f64 = 0.008
     pub model: MechModel = MechModel {}
