@@ -4,6 +4,7 @@ import com.pedropathing.localization.MotionState
 import com.pedropathing.math.Pose
 import org.firstinspires.ftc.teamcode.teleop.vision.TeleOpAutoDog
 import org.firstinspires.ftc.teamcode.hardware.BlazeSession
+import org.firstinspires.ftc.teamcode.hardware.BlazeBulkReads
 import org.junit.Assert.*
 import org.junit.Test
 import org.mockito.Mockito.*
@@ -43,6 +44,22 @@ class BlazeTeleOpTest {
         order.verify(dog).update(pose)
         order.verify(dog).update(null)
         order.verify(dog).update(pose)
+    }
+
+    @Test fun `stop during fallback abandons the frame and closes Blaze without reporting a fault`() {
+        doThrow(BlazeBulkReads.ReadFailure(173)).`when`(stream).beginFrame()
+        rig.runLoops({ doReturn(true).`when`(rig.op).isStopRequested })
+        verify(stream).beginFrame()
+        verify(stream, never()).fresh()
+        verify(stream).close()
+        verify(rig.motors.first(), atLeastOnce()).power = 0.0
+    }
+
+    @Test fun `fallback failure during active control still aborts and reports the hub`() {
+        doThrow(BlazeBulkReads.ReadFailure(3)).`when`(stream).beginFrame()
+        val thrown = assertThrows(RuntimeException::class.java) { rig.runLoops({}) }
+        assertEquals("Bulk read failed on hub 3", thrown.message)
+        verify(stream).close()
     }
 
     @Test fun `failed startup closes Blaze once and preserves the original failure`() {

@@ -9,6 +9,8 @@ import dev.anygeneric.blazeftc.module_status
 
 /** One producer per hub. JNI reuses its byte array, so copy only the Lynx payload. */
 internal class BlazeBulkReads(private val module: LynxModule, private val clockMillis: () -> Double) {
+    class ReadFailure(address: Int) : IllegalStateException("Bulk read failed on hub $address")
+
     private class Packet(val millis: Double, val bytes: ByteArray)
     @Volatile private var latest: Packet? = null
     private var installed: Packet? = null
@@ -28,7 +30,7 @@ internal class BlazeBulkReads(private val module: LynxModule, private val clockM
             installed = null
             fallbacks++
             // Startup or stalled stream. Never continue with a stale beam or flywheel reading.
-            check(!module.bulkData.isFake) { "Bulk read failed on hub ${module.moduleAddress}" }
+            if (module.bulkData.isFake) throw ReadFailure(module.moduleAddress)
         } else if (packet !== installed) {
             val response = LynxGetBulkInputDataResponse(module)
             response.fromPayloadByteArray(packet.bytes)

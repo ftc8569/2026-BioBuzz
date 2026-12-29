@@ -4,6 +4,7 @@ import org.firstinspires.ftc.teamcode.diagnostics.TelemetryRefresh
 import org.firstinspires.ftc.teamcode.pedro.SnapshotLocalizer
 import org.firstinspires.ftc.teamcode.pedro.BufferedMecanum
 import org.firstinspires.ftc.teamcode.hardware.BlazeSession
+import org.firstinspires.ftc.teamcode.hardware.BlazeBulkReads
 import org.firstinspires.ftc.teamcode.hardware.HardwareFrame
 import org.firstinspires.ftc.teamcode.hardware.BulkInputReader
 import com.bylazar.telemetry.JoinedTelemetry
@@ -112,10 +113,16 @@ open class BioBuzzTeleOp @JvmOverloads internal constructor(
         // The timer is first, so reverse postUpdate ordering ends it last.
     }
 
+    // NextFTC 1.0.0 replaces every Exception with an untyped RuntimeException.
+    // This private signal exits the scheduler before an incomplete frame can commit.
+    private class StopDuringBulkRead : Throwable()
+
     override fun runOpMode() {
         var failure: Throwable? = null
         try {
             super.runOpMode()
+        } catch (_: StopDuringBulkRead) {
+            // Normal Stop. The finally block still forces outputs off and closes Blaze.
         } catch (t: Throwable) {
             failure = t
             throw t
@@ -243,7 +250,12 @@ open class BioBuzzTeleOp @JvmOverloads internal constructor(
         profiler.measure(LoopStage.BULK_READ) {
             val session = blaze
             if (session != null) {
-                session.beginFrame()
+                try {
+                    session.beginFrame()
+                } catch (failure: BlazeBulkReads.ReadFailure) {
+                    if (isStopRequested) throw StopDuringBulkRead()
+                    throw failure
+                }
             } else {
                 bulkCaching.clear()
                 bulkInputReader.read(includeDiagnostics, velocityControl)

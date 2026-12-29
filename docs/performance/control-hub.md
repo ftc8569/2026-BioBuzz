@@ -46,3 +46,25 @@ The full APK from `bced798` loaded the Blaze native library and cleared the olde
 | Mean telemetry update per publish | 13.77 ms | 15.06 ms |
 
 Blaze reduced time spent waiting for pose in the foreground. The measured mean loop interval increased by 16.6%. The slowest window included a 68.73 ms field plot and a 35.18 ms telemetry update. Window summaries cannot tell whether those peaks occurred on the same frame. Driver inputs differed and the logs do not report the proportion of fresh READY packets. Compare with identical inputs and lightweight loop logging before using Blaze for matches.
+
+### Bulk stream failure on December 29, 2026
+
+Build `61c9446` started Blaze TeleOp at 14:11:30. After repeated RS485 timeouts,
+the SDK abandoned a digital channel direction query on Expansion Hub 3 at
+14:11:50.013 and reported a reconnect 4 ms later. The webcam permission request
+also failed. Detailed logging began after the stream failure, so the timing
+data cannot establish when or why the callbacks stopped delivering fresh data.
+
+Across all 63 reports, the consumed packet counts stayed at 6,680 for hub 173
+and 3,465 for hub 3. Between the first and last reports both fallback counts
+and the Pinpoint unavailable count each increased by 6,136 over 6,136 frames.
+The 6,266 loops in the [blaze-fallback windows](control-hub.csv) averaged
+10.51 ms, with a median window p95 of 28.23 ms and a maximum of 70.62 ms.
+Field plotting averaged 3.71 ms per publish and telemetry updates 16.28 ms.
+These are degraded operation figures. Do not use them to claim a speedup
+from asynchronous bulk reads.
+
+Stop arrived at 14:13:00.905. The native workers exited but the SDK reported
+an uncaught bulk read failure on hub 173 during shutdown. The local fix
+abandons an incomplete frame on Stop while preserving genuine active faults.
+Stream recovery remains unverified.
