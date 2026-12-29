@@ -5,6 +5,7 @@ import com.pedropathing.api.PoseFactory;
 import com.pedropathing.math.Pose;
 import com.pedropathing.paths.Path;
 import com.qualcomm.robotcore.eventloop.opmode.Autonomous;
+import org.firstinspires.ftc.teamcode.autos.AutoShotTuning;
 
 import java.util.function.LongSupplier;
 
@@ -22,6 +23,11 @@ public class BasicBlueAuto extends BioBuzzAuto {
     @Override
     protected Pose startingPose() {
         return PoseFactory.degrees().of(83.07841726618705, 132.19424460431654, 90);
+    }
+
+    @Override
+    protected double aimDegrees() {
+        return AutoShotTuning.basicBlueDegrees;
     }
 
     @Override

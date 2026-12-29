@@ -26,7 +26,7 @@ class DriveSubsystem(hardwareMap: HardwareMap) : Subsystem {
         motors.forEachIndexed { index, motor ->
             motor.direction = if (index == 0 || index == 2) DcMotorSimple.Direction.REVERSE else DcMotorSimple.Direction.FORWARD
             motor.mode = DcMotor.RunMode.RUN_WITHOUT_ENCODER
-            motor.zeroPowerBehavior = DcMotor.ZeroPowerBehavior.FLOAT
+            motor.zeroPowerBehavior = DcMotor.ZeroPowerBehavior.BRAKE
         }
         forceStop()
     }

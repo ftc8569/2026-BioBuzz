@@ -2,6 +2,10 @@ package org.firstinspires.ftc.teamcode.teleop
 
 import com.pedropathing.math.Pose
 import com.qualcomm.hardware.lynx.LynxModule
+import com.qualcomm.robotcore.hardware.DigitalChannel
+import com.qualcomm.robotcore.hardware.Servo
+import com.qualcomm.robotcore.hardware.ServoImplEx
+import com.qualcomm.robotcore.hardware.DcMotor
 import dev.nextftc.core.commands.CommandManager
 import org.firstinspires.ftc.teamcode.diagnostics.LoopStage
 import org.firstinspires.ftc.teamcode.vision.RobotPose
@@ -15,10 +19,190 @@ import org.junit.Assert.*
 import org.junit.Test
 import org.mockito.AdditionalMatchers.eq
 import org.mockito.ArgumentMatchers.anyDouble
+import org.mockito.ArgumentMatchers.doubleThat
 import org.mockito.Mockito.*
 
 class TeleOpHardwareTest {
     @After fun cancelCommands() = CommandManager.cancelAll()
+
+    @Test fun `flowers start retracted and first G1 Back press deploys them`() {
+        var now = 0L
+        val r = TeleOpTestRig(nanoTime = { now })
+        val left = mock(ServoImplEx::class.java)
+        val right = mock(ServoImplEx::class.java)
+        `when`(r.hardware.tryGet(Servo::class.java, "flowerLeft")).thenReturn(left)
+        `when`(r.hardware.tryGet(Servo::class.java, "flowerRight")).thenReturn(right)
+        r.start()
+        verify(left).position = 0.80
+        verify(right).position = 0.20
+
+        now += 200_000_000L
+        r.op.gamepad1.back = true
+        r.frame()
+        verify(left).setPosition(eq(0.55, 1e-9))
+        verify(right).setPosition(eq(0.45, 1e-9))
+        verify(left, never()).setPosition(0.5125)
+        verify(right, never()).setPosition(0.4875)
+        now += 200_000_000L
+        r.frame()
+        verify(left).position = 0.5125
+        verify(right).position = 0.4875
+        r.frame()
+        verify(left, times(1)).position = 0.80
+        verify(right, times(1)).position = 0.20
+
+        now += 200_000_000L
+        r.op.gamepad1.back = false
+        r.frame()
+        r.op.gamepad1.back = true
+        r.frame()
+        verify(left).setPosition(eq(0.7625, 1e-9))
+        verify(right).setPosition(eq(0.2375, 1e-9))
+        now += 200_000_000L
+        r.frame()
+        verify(left, times(2)).position = 0.80
+        verify(right, times(2)).position = 0.20
+        r.op.onStop()
+    }
+
+    @Test fun `G1 Back held through Start does not deploy the flowers`() {
+        var now = 0L
+        val r = TeleOpTestRig(nanoTime = { now })
+        val left = mock(ServoImplEx::class.java)
+        val right = mock(ServoImplEx::class.java)
+        `when`(r.hardware.tryGet(Servo::class.java, "flowerLeft")).thenReturn(left)
+        `when`(r.hardware.tryGet(Servo::class.java, "flowerRight")).thenReturn(right)
+        r.configure()
+
+        r.op.gamepad1.back = true
+        r.op.onWaitForStart()
+        verify(left, never()).setPosition(anyDouble())
+        verify(right, never()).setPosition(anyDouble())
+        r.op.onStartButtonPressed()
+        now += 200_000_000L
+        r.frame()
+        verify(left).position = 0.80
+        verify(right).position = 0.20
+        verify(left, never()).setPosition(0.5125)
+        verify(right, never()).setPosition(0.4875)
+        r.op.onStop()
+    }
+
+    @Test fun `G1 right trigger keeps collecting during shooter spinup in both modes`() {
+        for (automatic in listOf(false, true)) {
+            val r = TeleOpTestRig(useMatchDefault = automatic)
+            r.configure()
+            r.op.onStartButtonPressed()
+            r.op.gamepad1.right_trigger = 0.5f
+            try {
+                r.frame()
+                val power = if (automatic) 1.0 else 0.5
+                verify(r.motors[6]).power = power
+                verify(r.motors[7]).power = power
+                verify(r.servo, never()).setPosition(anyDouble())
+
+                r.clearHardware()
+                r.op.gamepad1.right_bumper = true
+                r.frame()
+                verify(r.motors[4]).setPower(doubleThat { it > 0.0 })
+                verify(r.motors[6], never()).setPower(anyDouble())
+                verify(r.motors[7], never()).setPower(anyDouble())
+                verify(r.servo, never()).setPosition(anyDouble())
+
+                r.op.gamepad1.right_trigger = 0f
+                r.frame()
+                verify(r.motors[6]).power = 0.0
+                verify(r.motors[7]).power = 0.0
+            } finally {
+                r.op.onStop()
+            }
+        }
+    }
+
+    @Test fun `match drive writes stick release before reading Pinpoint`() {
+        val r = TeleOpTestRig(useMatchDefault = true).apply { start() }
+        r.op.gamepad1.left_stick_y = -0.5f
+        r.frame()
+        r.clearHardware()
+
+        r.op.gamepad1.left_stick_y = 0f
+        r.op.gamepad1.right_bumper = true
+        r.frame()
+
+        val wheels = r.motors.take(4)
+        val order = inOrder(*wheels.toTypedArray(), r.physical)
+        wheels.forEach { order.verify(it).setPower(eq(0.0, 0.0)) }
+        order.verify(r.physical).update()
+    }
+
+    @Test fun `quiet match driving skips explicit bulk transactions and limits idle Pinpoint polls`() {
+        var now = 0L
+        val r = TeleOpTestRig(nanoTime = { now }, useMatchDefault = true).apply { start() }
+        r.frame()
+        now += 5_000_000
+        r.frame()
+
+        verify(r.hub, never()).bulkData
+        verify(r.hub, times(2)).clearBulkCache()
+        verify(r.physical, times(1)).update()
+
+        r.op.gamepad1.right_bumper = true
+        r.frame()
+        verify(r.hub).bulkData
+        verify(r.physical, times(2)).update()
+
+        r.op.gamepad1.right_bumper = false
+        now += 20_000_000
+        r.frame()
+        verify(r.physical, times(3)).update()
+    }
+
+    @Test fun `TeleOp sets drive motors to brake on neutral`() {
+        val r = TeleOpTestRig()
+        r.configure()
+
+        r.motors.take(4).forEach { verify(it).zeroPowerBehavior = DcMotor.ZeroPowerBehavior.BRAKE }
+    }
+
+    @Test fun `manual match mode samples each enabled pollen beam once per frame`() {
+        val rig = TeleOpTestRig()
+        val beams = (1..4).map { index ->
+            mock(DigitalChannel::class.java).also { beam ->
+                `when`(rig.hardware.tryGet(DigitalChannel::class.java, "pollen$index"))
+                    .thenReturn(beam)
+            }
+        }
+        rig.start()
+        rig.frame()
+        beams.take(3).forEach { verify(it, times(1)).state }
+        verify(beams.last(), never()).state
+    }
+
+    @Test fun `manual match telemetry shows unknown pollen slots before stable readings`() {
+        val r = TeleOpTestRig().apply { start() }
+
+        r.frame()
+
+        verify(r.telemetry).addData("Pollen slots (1=flywheel -> 4=intake)", "[?] [?] [?] [?]")
+        verify(r.telemetry).addData("Beam legend", "[X] occupied | [ ] empty | [?] unknown")
+    }
+
+    @Test fun `default match mode keeps driving on shoot and holds feed without a solution`() {
+        val r = TeleOpTestRig(useMatchDefault = true).apply { start() }
+        try {
+            r.op.gamepad1.left_stick_y = -0.5f
+            r.op.gamepad1.right_bumper = true
+            `when`(r.motors[0].velocity).thenReturn(1512.0) // 3240 RPM at 28 counts/rev.
+            r.frame()
+            r.motors.take(4).forEach { verify(it).power = 0.45 }
+            verify(r.motors[4]).setPower(doubleThat { it > 0.0 })
+            verify(r.servo, never()).setPosition(0.65)
+            verify(r.motors[6], never()).setPower(1.0)
+            verify(r.motors[7], never()).setPower(1.0)
+        } finally {
+            r.op.onStop()
+        }
+    }
 
     @Test fun `TeleOp setup and STOP before Start never command blocker`() {
         val r = TeleOpTestRig()
@@ -28,17 +212,18 @@ class TeleOpHardwareTest {
         verify(r.servo, never()).setPosition(anyDouble())
     }
 
-    @Test fun `TeleOp Start closes blocker and normal STOP still closes it`() {
+    @Test fun `TeleOp Start closes known blocker and STOP cancels updates`() {
         val r = TeleOpTestRig()
         r.configure()
         verify(r.servo, never()).setPosition(anyDouble())
+        r.referenceBlocker()
         try {
             r.op.onStartButtonPressed()
             verify(r.servo).position = 0.78
         } finally {
             r.op.onStop()
         }
-        verify(r.servo, atLeast(2)).position = 0.78
+        verify(r.servo).position = 0.78
     }
 
     @Test fun `hold and hive save share one physical snapshot and computation and telemetry use caches`() {
@@ -47,9 +232,9 @@ class TeleOpHardwareTest {
         r.op.gamepad1.x = true
         r.op.gamepad1.b = true
         r.read()
-        val order = inOrder(r.hub, r.motors[4], r.physical)
+        val order = inOrder(r.hub, r.motors[0], r.physical)
         order.verify(r.hub).bulkData
-        order.verify(r.motors[4]).currentPosition
+        order.verify(r.motors[0]).currentPosition
         order.verify(r.physical).update()
         verify(r.physical, times(1)).state()
         r.clearHardware()
@@ -76,12 +261,14 @@ class TeleOpHardwareTest {
         val r = TeleOpTestRig().apply { start() }
         r.frame()
         verify(r.hub).bulkData
-        r.motors.take(6).forEach { verify(it).currentPosition }
+        r.motors.take(6).filterIndexed { index, _ -> index != 4 }.forEach { verify(it).currentPosition }
+        verify(r.motors[4], never()).currentPosition
 
         r.clearHardware()
         r.displayNanos = 10_000_000L
         r.frame()
-        verifyNoInteractions(r.hub)
+        verify(r.hub).clearBulkCache()
+        verify(r.hub, never()).bulkData
         r.motors.take(6).forEach { verify(it, never()).currentPosition }
         r.motors.slice(4..5).forEach { verify(it, never()).velocity }
         verify(r.physical).update()
@@ -90,7 +277,8 @@ class TeleOpHardwareTest {
         r.displayNanos = 50_000_000L
         r.frame()
         verify(r.hub).bulkData
-        r.motors.take(6).forEach { verify(it).currentPosition }
+        r.motors.take(6).filterIndexed { index, _ -> index != 4 }.forEach { verify(it).currentPosition }
+        verify(r.motors[4], never()).currentPosition
     }
 
     @Test fun `LQR starts on a non-display frame with fresh primary velocity only`() {
@@ -100,10 +288,11 @@ class TeleOpHardwareTest {
         r.displayNanos = 10_000_000L
         r.op.gamepad1.right_bumper = true
         r.frame()
-        val order = inOrder(r.hub, r.motors[4])
+        val order = inOrder(r.hub, r.motors[0])
         order.verify(r.hub).bulkData
-        order.verify(r.motors[4]).velocity
+        order.verify(r.motors[0]).velocity
         r.motors.take(6).forEach { verify(it, never()).currentPosition }
+        verify(r.motors[4], never()).velocity
         verify(r.motors[5], never()).velocity
     }
 
@@ -132,7 +321,7 @@ class TeleOpHardwareTest {
             doThrow(IllegalStateException("disconnected")).`when`(r.motors[failedIndex]).power = 0.0
             assertThrows(Exception::class.java) { r.op.onStop() }
             r.motors.filterIndexed { index, _ -> index != failedIndex }.forEach { verify(it).power = 0.0 }
-            verify(r.servo).position = 0.78
+            verify(r.servo, never()).setPosition(anyDouble())
         }
     }
 
@@ -146,7 +335,7 @@ class TeleOpHardwareTest {
         assertSame(disconnected, failure)
         verify(r.motors[4]).power = 0.0
         verify(r.motors[6]).power = 0.0
-        verify(r.servo).position = 0.78
+        verify(r.servo, never()).setPosition(anyDouble())
         verify(r.hub).bulkCachingMode = LynxModule.BulkCachingMode.AUTO
     }
 
@@ -166,12 +355,13 @@ class TeleOpHardwareTest {
         val noVision = SnapVisionFrame()
         `when`(camera.read()).thenReturn(noVision)
         val r = TeleOpTestRig(camera).apply { start() }
+        r.pose = Pose(0.0, -1.0 / 0.0254, 0.0)
         r.frame()
         clearInvocations(r.telemetry)
         val pose = RobotPose(0.0, -1.0, 0.0)
         val packet = SnapScriptPacket(Vec3(0.0, -1.0, .4), pose, 0.0, 0.0, 10.0, false)
         val capture = SnapScriptBridge.monotonicMillis()
-        `when`(camera.read()).thenReturn(SnapVisionFrame(packet, capture, uncertaintyMillis = 0.0))
+        `when`(camera.read()).thenReturn(SnapVisionFrame(packet, capture, uncertaintyMillis = 0.0, receivedMillis = capture))
         r.op.gamepad1.dpad_right = true
         r.op.gamepad1.left_stick_y = -.4f
         r.op.gamepad1.left_stick_x = .2f

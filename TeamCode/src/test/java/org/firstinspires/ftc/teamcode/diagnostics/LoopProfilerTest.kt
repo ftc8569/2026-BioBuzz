@@ -20,6 +20,26 @@ class LoopProfilerTest {
         assertTrue(profiler.snapshotIfDue()!!.isEmpty())
     }
 
+    @Test fun `reports nearest-rank percentiles from a bounded independent window`() {
+        var now = 0L
+        val profiler = LoopProfiler { now }
+        repeat(10) { profiler.record(LoopStage.LOOP_WORK, 1_000_000_000L) }
+        repeat(1024) { profiler.record(LoopStage.LOOP_WORK, (it + 1L) * 1_000_000L) }
+        now += 1_000_000_000
+        val sample = profiler.snapshotIfDue()!!.single()
+        assertEquals(1034L, sample.calls)
+        assertEquals(1024, sample.percentileCalls)
+        assertEquals(973.0, sample.p95Ms, 0.0)
+        assertEquals(1014.0, sample.p99Ms, 0.0)
+        assertEquals(1024.0, sample.maxMs, 0.0)
+
+        profiler.record(LoopStage.LOOP_WORK, 1_000_000)
+        now += 1_000_000_000
+        val next = profiler.snapshotIfDue()!!.single()
+        assertEquals(1.0, next.p95Ms, 0.0)
+        assertEquals(1.0, next.p99Ms, 0.0)
+    }
+
     @Test fun `exceptions preserve return behavior and still record elapsed time`() {
         var now = 0L
         val profiler = LoopProfiler { now }
@@ -39,10 +59,12 @@ class LoopProfilerTest {
         var now = 0L
         val profiler = LoopProfiler { now }
         profiler.beginLoop()
+        assertEquals(0.0, profiler.latestIntervalMs, 0.0)
         now += 5_000_000
         profiler.endLoop()
         now += 15_000_000
         profiler.beginLoop()
+        assertEquals(20.0, profiler.latestIntervalMs, 0.0)
         now += 7_000_000
         profiler.endLoop()
         now = 1_000_000_000
@@ -50,6 +72,7 @@ class LoopProfilerTest {
         assertEquals(20.0, samples.getValue(LoopStage.LOOP_INTERVAL).averageMs, 0.0)
         assertEquals(6.0, samples.getValue(LoopStage.LOOP_WORK).averageMs, 0.0)
         profiler.reset()
+        assertEquals(0.0, profiler.latestIntervalMs, 0.0)
         assertNull(profiler.snapshotIfDue())
     }
 

@@ -7,8 +7,13 @@ import org.firstinspires.ftc.robotcore.external.hardware.camera.WebcamName
 import org.firstinspires.ftc.teamcode.hardware.attemptCleanup
 import org.firstinspires.ftc.vision.VisionPortal
 
+/** Sideswipe uses cam. Older configurations named the same device globalShutter. */
+internal fun HardwareMap.ballCamera(): WebcamName? =
+    tryGet(WebcamName::class.java, AutoDogChaseTeleOp.CAMERA_NAME)
+        ?: tryGet(WebcamName::class.java, "globalShutter")
+
 /**
- * The ball camera of the auto dog: the `globalShutter` webcam, the detector that runs on its
+ * The ball camera of the auto dog: the `cam` webcam, the detector that runs on its
  * frames, and the lock on its exposure and white balance. A camera that fails to open leaves
  * [portal] null and the reason in [error]; nothing else throws for it.
  */
@@ -25,7 +30,7 @@ class AutoDogCamera(hardwareMap: HardwareMap) {
         val failure = attemptCleanup(null) {
             val tune = AutoDogTuning
             built = VisionPortal.Builder()
-                .setCamera(hardwareMap.get(WebcamName::class.java, AutoDogChaseTeleOp.CAMERA_NAME))
+                .setCamera(checkNotNull(hardwareMap.ballCamera()) { "Configure cam or globalShutter" })
                 .setCameraResolution(Size(tune.camWidthPx, tune.camHeightPx))
                 // MJPEG: uncompressed YUY2 cannot carry 1280x720 at a useful frame rate over USB 2.
                 .setStreamFormat(VisionPortal.StreamFormat.MJPEG)
@@ -36,7 +41,7 @@ class AutoDogCamera(hardwareMap: HardwareMap) {
         if (failure != null) {
             error = failure.message ?: failure.javaClass.simpleName
             // The log must not turn a missing camera into a failed OpMode either.
-            attemptCleanup(null) { Log.e("AutoDog", "camera '${AutoDogChaseTeleOp.CAMERA_NAME}' failed to open", failure) }
+            attemptCleanup(null) { Log.e("AutoDog", "Ball camera failed to open", failure) }
         }
         portal = built
     }
@@ -48,7 +53,7 @@ class AutoDogCamera(hardwareMap: HardwareMap) {
     /** For telemetry: the camera's state and frame rate, or why it is not there. */
     val status: String
         get() = if (portal == null) {
-            "'${AutoDogChaseTeleOp.CAMERA_NAME}' NOT OPENED: $error"
+            "Ball camera NOT OPENED: $error"
         } else {
             "%s %.0f fps".format(portal.cameraState, portal.fps)
         }

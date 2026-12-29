@@ -27,6 +27,7 @@ import org.firstinspires.ftc.teamcode.subsystems.ShooterSubsystem
 import org.firstinspires.ftc.teamcode.teleop.BioBuzzTeleOp
 import org.firstinspires.ftc.teamcode.teleop.vision.TeleOpAutoDog
 import org.firstinspires.ftc.teamcode.vision.SnapScriptBridge
+import org.firstinspires.ftc.teamcode.vision.HiveVisionTuning
 import org.mockito.MockedStatic
 import org.mockito.Mockito.CALLS_REAL_METHODS
 import org.mockito.Mockito.mock
@@ -122,7 +123,7 @@ class SimAuto(
         `when`(camera.status).thenReturn("simulated")
     }.use { pedroOnSimulatedTime { world.nanos }.use { block() } }
 
-    /** The pose the OpMode gives the Pinpoint in INIT is where its driver sets the robot down. */
+    /** The route records its starting pose in INIT and applies it once Pinpoint is ready at START. */
     private fun startPose(): SimPose {
         world = SimWorld(params, SimPose(0.0, 0.0, 0.0))
         ballCamera = SimBallCamera(world)
@@ -130,7 +131,8 @@ class SimAuto(
         probe.hardwareMap = SimHardware(world).map
         probe.telemetry = telemetry.telemetry
         withCamera { probe.init() }
-        val start = world.odometry
+        val pose = field(GuardedAuto::class.java, "startingPose", probe) as Pose?
+        val start = pose?.let { SimPose(it.x(), it.y(), it.heading()) } ?: world.odometry
         probe.stop()
         telemetry["Auto error"]?.let { throw AssertionError("${type.simpleName} failed in INIT: $it") }
         return start
@@ -146,7 +148,11 @@ class SimAuto(
         auto.hardwareMap = hardware.map
         auto.telemetry = telemetry.telemetry
         withCamera {
+            auto.gamepad2 = Gamepad().apply { x = true; y = true }
             auto.init()
+            auto.init_loop() // Centered turret and closed blocker on the simulated robot.
+            auto.gamepad2.x = false
+            auto.gamepad2.y = false
             auto.start()
             var path: Path? = null
             var voltageAt = 0.0
@@ -170,6 +176,12 @@ class SimAuto(
                 aim = aim(auto)
                 val phase = field(GuardedAuto::class.java, "phase", auto) as String
                 trace.record(phase.removePrefix("LOOP "), shooter?.targetRpm ?: 0.0, aim)
+                // GuardedAuto also clears its command on failure. A safe stop is not a completed route.
+                val failure = telemetry["Auto error"]
+                if (failure != null) {
+                    world.event("error", failure)
+                    break
+                }
                 if (finishedAt == null && field(GuardedAuto::class.java, "routine", auto) == null) {
                     finishedAt = world.t
                     world.event("end", "Routine finished")
@@ -193,18 +205,26 @@ class SimAuto(
     val motorsOff get() = world.motors.values.all { it.power == 0.0 }
 }
 
-/** Tells the TeleOp's auto dog, as a driver does in Panels, where the robot stands when START is pressed. */
+/** Tells both TeleOp vision pipelines, as a driver does in Panels, where the robot stands when START is pressed. */
 fun <T> withTeleOpStart(start: SimPose, block: () -> T): T {
     val saved = Triple(AutoDogTuning.startXInches, AutoDogTuning.startYInches, AutoDogTuning.startHeadingDeg)
+    val hive = Triple(HiveVisionTuning.odometryStartXInches, HiveVisionTuning.odometryStartYInches,
+        HiveVisionTuning.odometryStartHeadingDegrees)
     AutoDogTuning.startXInches = start.x - SimWorld.FIELD / 2
     AutoDogTuning.startYInches = start.y - SimWorld.FIELD / 2
     AutoDogTuning.startHeadingDeg = Math.toDegrees(start.h)
+    HiveVisionTuning.odometryStartXInches = AutoDogTuning.startXInches
+    HiveVisionTuning.odometryStartYInches = AutoDogTuning.startYInches
+    HiveVisionTuning.odometryStartHeadingDegrees = AutoDogTuning.startHeadingDeg
     try {
         return block()
     } finally {
         AutoDogTuning.startXInches = saved.first
         AutoDogTuning.startYInches = saved.second
         AutoDogTuning.startHeadingDeg = saved.third
+        HiveVisionTuning.odometryStartXInches = hive.first
+        HiveVisionTuning.odometryStartYInches = hive.second
+        HiveVisionTuning.odometryStartHeadingDegrees = hive.third
     }
 }
 
@@ -212,9 +232,13 @@ fun <T> withTeleOpStart(start: SimPose, block: () -> T): T {
  * Runs the match TeleOp loop by loop: read, NextFTC command pass, commit. As in TeleOpTestRig, the
  * OpMode's own runOpMode is not used (it needs the Robot Controller app), and Panels gets nothing.
  */
-class SimTeleOp(val world: SimWorld, hiveCamera: Boolean = false, ballCamera: Boolean = false) : AutoCloseable {
+class SimTeleOp(
+    val world: SimWorld, hiveCamera: Boolean = false, ballCamera: Boolean = false,
+    automaticMode: Boolean = false
+) : AutoCloseable {
     val telemetry = SimTelemetry()
-    private val hardware = SimHardware(world)
+    // The original chassis-aim scenarios exercise push detection without beam sensors.
+    private val hardware = SimHardware(world, SimRobotConfig(beams = automaticMode))
     private val nanoTime = { world.nanos }
     private val op = BioBuzzTeleOp(LoopProfiler(nanoTime), TelemetryRefresh(nanoTime), false, nanoTime)
     val g1 = Gamepad()
@@ -239,7 +263,10 @@ class SimTeleOp(val world: SimWorld, hiveCamera: Boolean = false, ballCamera: Bo
         op.telemetry = telemetry.telemetry
         op.gamepad1 = g1
         op.gamepad2 = g2
-        op.configureRobot({ Constants.createPinpointLocalizer(hardware.map) }, { hive?.camera }, { dog })
+        op.configureRobot({ Constants.createPinpointLocalizer(hardware.map) }, { hive?.camera }, { dog }, automaticMode)
+        g2.y = true
+        op.onWaitForStart()
+        g2.y = false
         shooter = field(BioBuzzTeleOp::class.java, "shooter", op) as ShooterSubsystem
         op.onStartButtonPressed()
     }

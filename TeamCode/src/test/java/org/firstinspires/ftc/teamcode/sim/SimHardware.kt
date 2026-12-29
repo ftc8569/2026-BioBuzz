@@ -7,7 +7,9 @@ import com.qualcomm.robotcore.hardware.DcMotorController
 import com.qualcomm.robotcore.hardware.DcMotorEx
 import com.qualcomm.robotcore.hardware.DcMotorSimple
 import com.qualcomm.robotcore.hardware.HardwareMap
-import com.qualcomm.robotcore.hardware.Servo
+import com.qualcomm.robotcore.hardware.CRServo
+import com.qualcomm.robotcore.hardware.DigitalChannel
+import com.qualcomm.robotcore.hardware.ServoImplEx
 import com.qualcomm.robotcore.hardware.VoltageSensor
 import com.qualcomm.robotcore.hardware.configuration.typecontainers.MotorConfigurationType
 import org.firstinspires.ftc.robotcore.external.Func
@@ -32,13 +34,13 @@ internal inline fun <reified T> device(crossinline answer: (InvocationOnMock) ->
 internal object Unlisted
 
 /**
- * What the Robot Controller's configuration holds beyond the BioBuzz.xml in the repository, or leaves out.
+ * Optional and missing hardware on the simulated robot.
  * [missing] names devices that the configuration does not have: asking for one fails as it does on the robot.
- * [ballCamera] adds the webcam "globalShutter".
+ * [ballCamera] adds the webcam "cam". [beams] reads the hopper as filled from slot one.
  */
-data class SimRobotConfig(val missing: Set<String> = emptySet(), val ballCamera: Boolean = false)
+data class SimRobotConfig(val missing: Set<String> = emptySet(), val ballCamera: Boolean = false, val beams: Boolean = true)
 
-/** The robot configuration of TeamCode/robot-configs/BioBuzz.xml, connected to a [SimWorld]. */
+/** Sideswipe wiring connected to a [SimWorld]. The turret stays centered. */
 class SimHardware(private val world: SimWorld, private val config: SimRobotConfig = SimRobotConfig()) {
     /** The largest power ever written to each motor, so that a motor that moved and came back to 0 shows. */
     val peakPower = world.motors.keys.associateWith { 0.0 }.toMutableMap()
@@ -64,7 +66,7 @@ class SimHardware(private val world: SimWorld, private val config: SimRobotConfi
     }
 
     private fun motor(m: SimMotor): DcMotorEx = device {
-        val shooter = m.name.startsWith("shooter")
+        val shooter = m.name == "driveFL" || m.name == "shooter2"
         when (it.method.name) {
             "setPower" -> {
                 m.power = it.getArgument(0)
@@ -91,7 +93,14 @@ class SimHardware(private val world: SimWorld, private val config: SimRobotConfi
     }
 
     private val motors = world.motors.mapValues { motor(it.value) }
-    private val blocker: Servo = device {
+    private val turretLeft: CRServo = device { Unlisted }
+    private val turretRight: CRServo = device { Unlisted }
+    private val beams = (1..4).associate { slot ->
+        "pollen$slot" to device<DigitalChannel> {
+            if (it.method.name == "getState") world.hopper < slot else Unlisted
+        }
+    }
+    private val blocker: ServoImplEx = device {
         when (it.method.name) {
             "setPosition" -> { blockerWrites++; world.blockerCommand = it.getArgument(0); null }
             "getPosition" -> world.blockerCommand ?: 0.0
@@ -122,6 +131,7 @@ class SimHardware(private val world: SimWorld, private val config: SimRobotConfi
     private val pinpoint: GoBildaPinpointDriver = device {
         fun inches(v: Double) = it.getArgument<DistanceUnit>(0).fromInches(v)
         when (it.method.name) {
+            "getDeviceStatus" -> GoBildaPinpointDriver.DeviceStatus.READY
             "update" -> { readPinpoint(); null }
             "resetPosAndIMU" -> { world.setOdometry(SimPose(0.0, 0.0, 0.0)); null }
             "setPosition" -> {
@@ -147,8 +157,10 @@ class SimHardware(private val world: SimWorld, private val config: SimRobotConfi
         val found: Any? = motors[name] ?: when (name) {
             "blocker" -> blocker
             "pinpoint" -> pinpoint
-            "globalShutter" -> if (config.ballCamera) webcam else null
-            else -> null
+            "cam" -> if (config.ballCamera) webcam else null
+            "turretLeft" -> turretLeft
+            "turretRight" -> turretRight
+            else -> if (config.beams) beams[name] else null
         }
         return found?.takeIf(type::isInstance)
     }

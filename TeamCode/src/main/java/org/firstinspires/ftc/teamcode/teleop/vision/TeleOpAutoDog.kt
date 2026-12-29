@@ -2,7 +2,7 @@ package org.firstinspires.ftc.teamcode.teleop.vision
 
 import com.pedropathing.math.Pose
 import com.qualcomm.robotcore.hardware.HardwareMap
-import org.firstinspires.ftc.robotcore.external.hardware.camera.WebcamName
+import org.firstinspires.ftc.teamcode.autodog.ballCamera
 import org.firstinspires.ftc.teamcode.autodog.Aim
 import org.firstinspires.ftc.teamcode.autodog.AutoDogCamera
 import org.firstinspires.ftc.teamcode.autodog.AutoDogChaseTeleOp
@@ -122,7 +122,7 @@ internal class TeleOpAutoDog(
     companion object {
         /** Open the ball camera if it is in the robot configuration; null leaves TeleOp unchanged. */
         fun open(hardwareMap: HardwareMap, clock: () -> Double = { System.nanoTime() / 1e9 }): TeleOpAutoDog? {
-            hardwareMap.tryGet(WebcamName::class.java, AutoDogChaseTeleOp.CAMERA_NAME) ?: return null
+            hardwareMap.ballCamera() ?: return null
             // AutoDogCamera logs why a camera did not open; the TeleOp then runs without it.
             val camera = AutoDogCamera(hardwareMap)
             return if (camera.isOpen) TeleOpAutoDog(camera.processor, camera, clock) else null

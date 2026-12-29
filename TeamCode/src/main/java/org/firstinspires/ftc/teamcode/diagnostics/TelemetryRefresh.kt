@@ -22,7 +22,7 @@ class TelemetryRefresh @JvmOverloads constructor(
     companion object {
         /** 20 Hz for tuning, when Panels graphs and the field plot need detail. */
         const val DETAILED_PERIOD_NANOS = 50_000_000L
-        /** 10 Hz for matches: drivers only read a few rows. */
-        const val MATCH_PERIOD_NANOS = 100_000_000L
+        /** 5 Hz for match status on the Driver Station. */
+        const val MATCH_PERIOD_NANOS = 200_000_000L
     }
 }

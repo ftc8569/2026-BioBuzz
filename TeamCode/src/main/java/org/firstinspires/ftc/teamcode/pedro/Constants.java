@@ -31,6 +31,11 @@ public class Constants {
                 new Foresight(foresightConfig));
     }
 
+    public static Follower create(HardwareMap h, Runnable checkPinpointSample) {
+        return create(new PinpointHeadingLocalizer(new PinpointLocalizer(h, localizerConfig), checkPinpointSample),
+                new Mecanum(h, drivetrainConfig));
+    }
+
     /** TeleOp supplies snapshot-only localization and its shared buffered motor owner. */
     public static Follower create(com.pedropathing.localization.Localizer localizer,
                                   com.pedropathing.drivetrain.Drivetrain drivetrain) {

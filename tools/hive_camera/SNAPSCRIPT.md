@@ -16,22 +16,24 @@ output, select pipeline 8 in the Limelight dashboard.
 
 ## Setup and status
 
-The script was uploaded and successfully exercised on the directly attached
-camera in **pipeline 9**, separate from native AprilTag pipeline 0. Pipeline 0 was
-restored after validation. No robot deployment or execution occurred.
+TeleOp defaults to **pipeline 8**. The first proof of concept ran in pipeline 9,
+and the native desktop reader uses AprilTag pipeline 0. The saved pipeline 8
+configuration and standalone source from the camera are documented under
+[camera-config/current](camera-config/current/README.md).
 
-1. Select pipeline 9 in the camera dashboard to run the installed script.
+1. Select pipeline 8 in the camera dashboard for the installed match script.
 2. For another camera, create a Python SnapScript pipeline and paste/upload
    `hive_snapscript.py`. Match `CAMERA_MATRIX`, `DISTORTION`, and `CALIBRATION_SIZE`
    to that camera's selected calibration from `/hwreport`. The embedded values
-   came from this camera's default 1280x960 calibration, not a universal LL3A lens.
+   came from this camera's default 1280x960 calibration.
 3. Keep the image passed into Python unmodified, use the full sensor aspect ratio,
    and avoid cropped/rescaled images whose origin differs from that calibration.
    The dashboard Stream Orientation setting is applied after processing and may
    be flipped for viewing without changing the physical mount rotation. Resolution
    scaling with the same field of view is supported. `TAG_SIZE_M = 0.08255`.
-4. The default assumes optical +Z points vertically upward; image +X points
-   right, image +Y down. Field +X points toward blue, +Y away from audience, +Z up.
+4. The pipeline 8 script is calibrated for 40 degrees from vertical and 180 degrees
+   of physical roll. Image +X points right and +Y down. Field +X points toward blue,
+   +Y away from the audience, +Z up.
    Field yaw of the image is estimated, as are camera X/Y/Z and both visible
    hive angles. Height is not fixed. Solver errors reject the frame.
 5. Run the **display-only** host monitor:
@@ -45,13 +47,31 @@ python3 tools/hive_camera/snapscript_monitor.py --frames 30 --json
 The monitor sends clock probes and acknowledges replies via `/update-pythoninputs`.
 It doesn't change pipelines. Don't run it alongside a Hub sending Python inputs;
 there must be one owner of the input channel. The original `localize.py` reader
-continues to serve native AprilTag pipeline 0; use the new monitor for pipeline 9.
+continues to serve native AprilTag pipeline 0. Use the monitor for pipeline 8.
 
-Detector input is half resolution (`DETECTOR_SCALE = .5`); PnP uses full-resolution
-corner coordinates. Local tests include projected corners, both hives, native
+The November 2026 camera snapshot uses `DETECTOR_SCALE = 1.0`. The repository's
+development script uses `DETECTOR_SCALE = .5`; PnP uses full-resolution coordinates. Local tests include projected corners, both hives, native
 pose fixtures, gyro interpolation, and clock behavior. Live on-camera output was
 observed with both hives, around 15 FPS in the tested scene. Performance is scene
 and resolution dependent. Physical field calibration remains experimental.
+
+## Restore the saved match pipeline
+
+1. On disk, verify the snapshot with
+   `(cd tools/hive_camera/camera-config/current && shasum -a 256 -c SHA256SUMS)`.
+2. In the Limelight dashboard, back up the destination pipeline and its Python
+   source. Import `camera-config/current/pipeline-8.vpr` into slot 8 and paste
+   the complete `camera-config/current/snapscript.py` into that slot's Python
+   editor. Save the pipeline and the Python source.
+3. Check that slot 8 reports Python SnapScript, 1280x960 at 40 FPS, exposure
+   12.24 ms and gain 20.2. The live dashboard capture differed at 24.54 ms and
+   gain 19.9. Those values are preserved in `pipeline-8.dashboard.json` for a
+   deliberate restore of the dashboard-held exposure and gain.
+4. For standalone camera verification, select slot 8 in the camera dashboard
+   and run the host monitor above with the HIVE tags in view. Verify that it
+   reports a pose and identifies the visible hive. This restores the camera
+   snapshot. Field alignment and shot calibration are configured separately
+   on the Hub as described in [the TeleOp vision guide](../../docs/hive-vision.md).
 
 ## Eight-value output protocol
 

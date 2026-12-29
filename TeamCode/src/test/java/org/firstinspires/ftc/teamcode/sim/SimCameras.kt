@@ -27,7 +27,7 @@ import kotlin.math.hypot
 private const val INCH = 0.0254
 
 /**
- * The globalShutter webcam: draws the balls through the tracker's camera model and runs the real
+ * The cam webcam: draws the balls through the tracker's camera model and runs the real
  * detector on the picture. The floor is plain grey, so this says nothing about color thresholds
  * under real light.
  */

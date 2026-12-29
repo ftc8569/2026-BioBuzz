@@ -5,6 +5,8 @@ import org.firstinspires.ftc.teamcode.autodog.Aim
 import org.firstinspires.ftc.teamcode.autodog.AutoDogTuning
 import org.firstinspires.ftc.teamcode.autodog.DrivePower
 import org.firstinspires.ftc.teamcode.teleop.vision.TeleOpAutoDog
+import com.qualcomm.hardware.gobilda.GoBildaPinpointDriver
+import com.qualcomm.robotcore.hardware.DigitalChannel
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -85,5 +87,60 @@ class AutoDogTeleOpTest {
         r.frame()
         r.motors.take(4).forEach { verify(it, never()).power = doubleThat { p -> p != 0.0 } }
         verify(r.telemetry, never()).addData(eq("Auto dog (hold G2 A)"), anyString(), any(), any())
+    }
+
+    @Test fun `Sideswipe chases with fresh pose and yields to shots and sticks in the same frame`() {
+        val camera = dog(DrivePower(0.3, 0.0, 0.0), ball)
+        val r = TeleOpTestRig(autoDog = camera, useMatchDefault = true).apply { start() }
+        r.op.gamepad2.a = true
+        r.frame()
+        r.frame()
+        verify(r.physical, times(2)).update()
+        verify(camera, times(2)).chasePower()
+        verify(r.motors[6]).power = eq(AutoDogTuning.intakePower, 1e-9)
+        r.op.gamepad1.right_bumper = true
+        r.frame()
+        assertEquals(0.0, lastPower(r.motors[0]), 1e-9)
+        assertEquals(0.0, lastPower(r.motors[6]), 1e-9)
+        r.op.gamepad1.right_bumper = false
+        r.op.gamepad1.left_stick_y = -.75f
+        r.frame()
+        assertEquals(.675, lastPower(r.motors[0]), 1e-9)
+        verify(camera, times(2)).chasePower()
+        r.op.onStop()
+        verify(camera).close()
+    }
+
+    @Test fun `a lost Pinpoint stops an active chase on that frame`() {
+        val camera = dog(DrivePower(0.3, 0.0, 0.0), ball)
+        val r = TeleOpTestRig(autoDog = camera, useMatchDefault = true).apply { start() }
+        r.op.gamepad2.a = true
+        r.frame()
+        val pinpoint = r.hardware.get(GoBildaPinpointDriver::class.java, "pinpoint")
+        `when`(pinpoint.deviceStatus).thenReturn(GoBildaPinpointDriver.DeviceStatus.CALIBRATING)
+        r.displayNanos += 200_000_000
+        r.frame()
+        verify(camera, times(1)).chasePower()
+        verify(r.telemetry).addData("Auto dog (hold G2 A)", "%s: %s", "STOPPED (Pinpoint unavailable)", "test target")
+        assertEquals(0.0, lastPower(r.motors[0]), 1e-9)
+        assertEquals(0.0, lastPower(r.motors[6]), 1e-9)
+    }
+
+    @Test fun `full Sideswipe beams stop chase drive and intake together`() {
+        var now = 0L
+        val camera = dog(DrivePower(0.3, 0.0, 0.0), ball)
+        val r = TeleOpTestRig(autoDog = camera, nanoTime = { now }, useMatchDefault = true)
+        for (i in 1..3) {
+            val beam = mock(DigitalChannel::class.java)
+            `when`(r.hardware.tryGet(DigitalChannel::class.java, "pollen$i")).thenReturn(beam)
+            `when`(beam.state).thenReturn(false)
+        }
+        r.start()
+        r.op.gamepad2.a = true
+        r.frame()
+        now += 60_000_000
+        r.frame()
+        assertEquals(0.0, lastPower(r.motors[0]), 1e-9)
+        assertEquals(0.0, lastPower(r.motors[6]), 1e-9)
     }
 }

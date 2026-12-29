@@ -178,7 +178,7 @@ class AutoDogChaseTeleOp : LinearOpMode() {
     companion object {
         private const val TAG = "AutoDog"
         /** The webcam's name in the Robot Controller hardware configuration. */
-        const val CAMERA_NAME = "globalShutter"
+        const val CAMERA_NAME = "cam"
     }
 }
 

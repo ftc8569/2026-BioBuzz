@@ -4,7 +4,7 @@ import android.util.Log
 import com.pedropathing.math.Pose
 import com.qualcomm.robotcore.hardware.HardwareMap
 import org.firstinspires.ftc.robotcore.external.hardware.camera.WebcamName
-import org.firstinspires.ftc.teamcode.autodog.AutoDogChaseTeleOp
+import org.firstinspires.ftc.teamcode.autodog.ballCamera
 import org.firstinspires.ftc.teamcode.autodog.AutoDogTuning
 import org.firstinspires.ftc.teamcode.autodog.BallVisionProcessor
 import org.firstinspires.ftc.teamcode.autodog.FieldFrame
@@ -238,13 +238,22 @@ class TeleOpAutoDogTest {
         assertNull(TeleOpAutoDog.open(mock(HardwareMap::class.java)))
     }
 
+    @Test fun `cam takes priority with the legacy name as a fallback`() {
+        val map = mock(HardwareMap::class.java)
+        val cam = mock(WebcamName::class.java)
+        val legacy = mock(WebcamName::class.java)
+        `when`(map.tryGet(WebcamName::class.java, "globalShutter")).thenReturn(legacy)
+        assertEquals(legacy, map.ballCamera())
+        `when`(map.tryGet(WebcamName::class.java, "cam")).thenReturn(cam)
+        assertEquals(cam, map.ballCamera())
+    }
+
     /** [TeleOpAutoDog.open] with a webcam in the configuration that throws [failure] when it is opened. */
     private fun openFailingWith(failure: Throwable): TeleOpAutoDog? {
         nu.pattern.OpenCV.loadLocally()
         val webcam = mock(WebcamName::class.java)
         val hardwareMap = mock(HardwareMap::class.java)
-        `when`(hardwareMap.tryGet(WebcamName::class.java, AutoDogChaseTeleOp.CAMERA_NAME)).thenReturn(webcam)
-        `when`(hardwareMap.get(WebcamName::class.java, AutoDogChaseTeleOp.CAMERA_NAME)).thenReturn(webcam)
+        `when`(hardwareMap.tryGet(WebcamName::class.java, "cam")).thenReturn(webcam)
         return mockStatic(Log::class.java).use {
             mockConstruction(VisionPortal.Builder::class.java) { builder, _ ->
                 `when`(builder.setCamera(webcam)).thenThrow(failure)

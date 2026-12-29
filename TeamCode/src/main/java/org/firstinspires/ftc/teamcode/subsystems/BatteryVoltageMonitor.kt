@@ -9,8 +9,11 @@ import java.util.concurrent.TimeUnit
 
 /** Hardware reads stay on one worker; control loops only read the volatile snapshot. */
 internal class BatteryVoltageMonitor(private val sensors: List<VoltageSensor>) : AutoCloseable {
-    @Volatile var voltage = 12.0
+    internal data class Sample(val volts: Double, val valid: Boolean)
+
+    @Volatile var sample = Sample(12.0, false)
         private set
+    val voltage: Double get() = sample.volts
     @Volatile internal var profiler: LoopProfiler? = null
     private var executor: ScheduledExecutorService? = null
     private var closed = false
@@ -41,7 +44,7 @@ internal class BatteryVoltageMonitor(private val sensors: List<VoltageSensor>) :
             }
             if (sample.isFinite() && sample > 0.0) minimum = minOf(minimum, sample)
         }
-        voltage = if (minimum.isFinite()) minimum else 12.0
+        sample = if (minimum.isFinite()) Sample(minimum, true) else Sample(12.0, false)
     }
 
     @Synchronized override fun close() {

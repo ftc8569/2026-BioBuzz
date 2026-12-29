@@ -181,4 +181,4 @@ marks data stale when no new frame arrives for 250 ms.
 See [SNAPSCRIPT.md](SNAPSCRIPT.md) for the standalone `hive_snapscript.py`,
 future Hub gyro inputs, clock synchronization, capture-time estimates and the
 `snapscript_monitor.py` display-only client. The SnapScript is installed in camera
-pipeline 9; the native pipeline 0 remains available for the original desktop solver.
+pipeline 8; the native pipeline 0 remains available for the original desktop solver.

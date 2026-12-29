@@ -8,6 +8,7 @@ import com.qualcomm.robotcore.eventloop.opmode.Autonomous
 import com.qualcomm.robotcore.hardware.DcMotorEx
 import com.qualcomm.robotcore.hardware.HardwareMap
 import com.qualcomm.robotcore.hardware.Servo
+import com.qualcomm.robotcore.hardware.ServoImplEx
 import com.qualcomm.robotcore.hardware.configuration.typecontainers.MotorConfigurationType
 import org.firstinspires.ftc.robotcore.external.Telemetry
 import org.firstinspires.ftc.teamcode.autodog.AutoDogTuning
@@ -51,14 +52,15 @@ class AutoDogTestAutoTest {
         val hub = mock(LynxModule::class.java)
         `when`(map.getAll(LynxModule::class.java)).thenReturn(listOf(hub))
         `when`(hub.bulkCachingMode).thenReturn(LynxModule.BulkCachingMode.OFF)
-        val motors = listOf("shooter1", "shooter2", "intake1", "intake2").associateWith { mock(DcMotorEx::class.java) }
+        val motors = listOf("driveFL", "shooter1", "shooter2", "intake1", "intake2").associateWith { mock(DcMotorEx::class.java) }
         val profile = mock(MotorConfigurationType::class.java)
         `when`(profile.ticksPerRev).thenReturn(28.0)
         for ((name, motor) in motors) {
             `when`(map.get(DcMotorEx::class.java, name)).thenReturn(motor)
             `when`(motor.motorType).thenReturn(profile)
         }
-        `when`(map.get(Servo::class.java, "blocker")).thenReturn(mock(Servo::class.java))
+        `when`(map.get(Servo::class.java, "blocker")).thenReturn(mock(ServoImplEx::class.java))
+        stubAutoPinpoint(map)
         // The robot stays at its starting pose: the mocked follower does not move it.
         val start = Pose(coordinate(58.4934), coordinate(6.6), 0.0)
         `when`(follower.pose()).thenReturn(start)
@@ -72,7 +74,7 @@ class AutoDogTestAutoTest {
         auto.telemetry = mock(Telemetry::class.java)
 
         mockStatic(Constants::class.java).use { constants ->
-            constants.`when`<Follower> { Constants.create(map) }.thenReturn(follower)
+            stubAutoFollower(constants, map, follower)
             auto.init()
         }
         // An auto that failed in INIT says so on the telemetry and does nothing after: show why here.

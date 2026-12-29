@@ -2,9 +2,11 @@ package org.firstinspires.ftc.teamcode.subsystems
 
 import com.qualcomm.robotcore.hardware.DcMotor
 import com.qualcomm.robotcore.hardware.DcMotorEx
+import com.qualcomm.robotcore.hardware.DcMotorSimple
 import com.qualcomm.robotcore.hardware.HardwareMap
 import com.qualcomm.robotcore.hardware.VoltageSensor
 import com.qualcomm.robotcore.hardware.Servo
+import com.qualcomm.robotcore.hardware.ServoImplEx
 import com.qualcomm.robotcore.hardware.configuration.annotations.MotorType
 import com.qualcomm.robotcore.hardware.configuration.typecontainers.MotorConfigurationType
 import org.firstinspires.ftc.teamcode.hardware.BioBuzzShooterMotor
@@ -32,7 +34,7 @@ class ShooterSubsystemTest {
     private class Rig(val cpr1: Double = 28.0, val cpr2: Double = 28.0, val startBlocker: Boolean = true) {
         val motor1 = mock(DcMotorEx::class.java)
         val motor2 = mock(DcMotorEx::class.java)
-        val blocker = mock(Servo::class.java)
+        val blocker = mock(ServoImplEx::class.java)
         var speed1 = 0.0
         var speed2 = 0.0
         var power1 = 0.0
@@ -51,6 +53,7 @@ class ShooterSubsystemTest {
             `when`(otherSensor.voltage).thenAnswer { voltageReads++; otherVoltage }
             `when`(map.getAll(VoltageSensor::class.java)).thenReturn(listOf(sensor, otherSensor))
             `when`(map.get(DcMotorEx::class.java, "shooter1")).thenReturn(motor1)
+            `when`(map.get(DcMotorEx::class.java, "driveFL")).thenReturn(motor1)
             `when`(map.get(DcMotorEx::class.java, "shooter2")).thenReturn(motor2)
             `when`(map.get(Servo::class.java, "blocker")).thenReturn(blocker)
             for ((motor, cpr) in listOf(motor1 to cpr1, motor2 to cpr2)) {
@@ -63,7 +66,10 @@ class ShooterSubsystemTest {
             doAnswer { power1 = it.getArgument(0); null }.`when`(motor1).setPower(anyDouble())
             doAnswer { power2 = it.getArgument(0); null }.`when`(motor2).setPower(anyDouble())
             shooter = ShooterSubsystem(map) { now }
-            if (startBlocker) shooter.startBlockerControl()
+            if (startBlocker) {
+                shooter.confirmBlockerClosed()
+                shooter.startBlockerControl()
+            }
         }
 
         fun rpm(first: Double, second: Double = first) {
@@ -79,6 +85,12 @@ class ShooterSubsystemTest {
             shooter.batteryVoltage.pollOnce()
             shooter.updateShot(power, mode)
         }
+    }
+
+    @Test fun `paired shooter motors use opposite software directions`() {
+        val rig = Rig()
+        verify(rig.motor1).direction = DcMotorSimple.Direction.FORWARD
+        verify(rig.motor2).direction = DcMotorSimple.Direction.REVERSE
     }
 
     @Test fun `constructor and immediate stop leave blocker untouched before Start`() {
@@ -97,6 +109,49 @@ class ShooterSubsystemTest {
         rig.shooter.commitOutputs(force = true)
         rig.shooter.forceStop()
         verify(rig.blocker, never()).setPosition(anyDouble())
+    }
+
+    @Test fun `blocker permission closes the gate even when flywheel readiness is latched`() {
+        val rig = Rig()
+        rig.shooter.enablePhasedIo()
+        rig.rpm(2880.0)
+        rig.shooter.beginFrame()
+        assertTrue(rig.shooter.updateShot(0.64, ControlMode.VELOCITY_LQR))
+        rig.shooter.permitBlocker(false)
+        rig.shooter.commitOutputs()
+        assertTrue(rig.shooter.feedReady)
+        assertFalse(rig.shooter.blockerOpen)
+        verify(rig.blocker, never()).setPosition(0.65)
+        rig.shooter.permitBlocker(true)
+        rig.shooter.commitOutputs()
+        verify(rig.blocker).setPosition(0.65)
+        rig.shooter.permitBlocker(false)
+        rig.now += 150_000_000
+        rig.shooter.commitOutputs()
+        assertFalse(rig.shooter.blockerOpen)
+        verify(rig.blocker, atLeast(2)).setPosition(0.78)
+    }
+
+    @Test fun `diagnostic uses the exact RPM and frozen model with the frame battery sample`() {
+        val rig = Rig()
+        val shooter = rig.shooter
+        shooter.enablePhasedIo()
+        val rpm = 3240.013
+        rig.rpm(rpm)
+        val model = readFlywheelLqrConfig()
+        shooter.diagnosticModel = model
+        rig.voltage = 10.0
+        shooter.batteryVoltage.pollOnce()
+        shooter.beginFrame(includeDiagnostics = false)
+
+        ShooterLqrTuning.kV *= 2.0
+        rig.voltage = Double.NaN
+        shooter.batteryVoltage.pollOnce()
+        assertTrue(shooter.updateDiagnosticShot(rpm))
+        assertEquals(rpm, shooter.targetRpm, 0.0)
+        assertEquals(model.kV * rpm, shooter.lqrRequestedVolts, 1e-9)
+        assertEquals(model.kV * rpm / 10.0, shooter.flywheelPower1, 1e-9)
+        assertEquals(BatteryVoltageMonitor.Sample(10.0, true), shooter.frameBatterySample)
     }
 
     @Test fun `phased feedback reads only the encoder required by LQR`() {
@@ -152,7 +207,7 @@ class ShooterSubsystemTest {
             rig.rpm(rpm, 0.0)
             rig.step(10)
             val dt = if (index == 0) 0.020 else 0.010
-            val expected = (oracle.calculate(rpm, 2880.0, dt, ShooterLqrTuning.snapshot())!!/12.0).coerceIn(0.0,1.0)
+            val expected = (oracle.calculate(rpm, 2880.0, dt, readFlywheelLqrConfig())!!/12.0).coerceIn(0.0,1.0)
             assertEquals(expected, rig.power1, 1e-9)
             assertEquals(expected, rig.power2, 1e-9)
             assertEquals(rpm, rig.shooter.measuredRpm1, 1e-9)
@@ -301,13 +356,13 @@ class ShooterSubsystemTest {
     }
 
     @Test fun `unchanged Panels settings reuse their model while live edits replace it`() {
-        val initial = ShooterLqrTuning.snapshot()
-        assertSame(initial, ShooterLqrTuning.snapshot(initial))
+        val initial = readFlywheelLqrConfig()
+        assertSame(initial, readFlywheelLqrConfig(initial))
         ShooterLqrTuning.kV = Double.NaN
-        val edited = ShooterLqrTuning.snapshot(initial)
+        val edited = readFlywheelLqrConfig(initial)
         assertTrue(edited.kV.isNaN())
         assertNotSame(initial, edited)
-        assertSame(edited, ShooterLqrTuning.snapshot(edited))
+        assertSame(edited, readFlywheelLqrConfig(edited))
     }
 
     @Test fun `invalid LQR model stops output and closes latched feeding`() {
@@ -489,11 +544,11 @@ class ShooterSubsystemTest {
         rig.step(20)
         rig.step(66)
         val oracle = FlywheelLqr()
-        oracle.calculate(2800.0, 2880.0, 0.066, ShooterLqrTuning.snapshot())
+        oracle.calculate(2800.0, 2880.0, 0.066, readFlywheelLqrConfig())
         assertEquals(oracle.feedbackGain, rig.shooter.lqrFeedbackGain, 1e-12)
         rig.shooter.setFlywheelPower(0.0)
         rig.step(5000)
-        oracle.calculate(2800.0, 2880.0, 0.020, ShooterLqrTuning.snapshot())
+        oracle.calculate(2800.0, 2880.0, 0.020, readFlywheelLqrConfig())
         assertEquals(oracle.feedbackGain, rig.shooter.lqrFeedbackGain, 1e-12)
     }
 

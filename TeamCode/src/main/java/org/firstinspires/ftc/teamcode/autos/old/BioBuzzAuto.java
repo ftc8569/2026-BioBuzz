@@ -9,17 +9,16 @@ import com.qualcomm.robotcore.eventloop.opmode.Autonomous;
 import dev.nextftc.core.commands.Command;
 import dev.nextftc.core.commands.groups.SequentialGroup;
 
-import org.firstinspires.ftc.teamcode.subsystems.ShooterSubsystem;
 import org.firstinspires.ftc.teamcode.commands.FollowPathCommand;
 import org.firstinspires.ftc.teamcode.commands.ShootCommand;
 import org.firstinspires.ftc.teamcode.autos.GuardedAuto;
+import org.firstinspires.ftc.teamcode.autos.AutoShotTuning;
 
 import java.util.function.LongSupplier;
 
 /** Shoot while stationary, follow pedro paths/basicred.pp, then stop. */
 @Autonomous(name = "BasicRed Auto")
 public class BioBuzzAuto extends GuardedAuto {
-    private static final double SHOOTER_PRESET = ShooterSubsystem.DEFAULT_SHOOTER_PRESET;
     private final LongSupplier nanoTime;
     private ShootCommand shot;
     private Path path;
@@ -55,7 +54,7 @@ public class BioBuzzAuto extends GuardedAuto {
     protected Command afterShot(Path path) {
         return new FollowPathCommand(follower, path,
                 () -> !follower.isBusy(), null, 0.0,
-                () -> setPhase("LOOP begin parking path"));
+                () -> setPhase("LOOP begin parking path"), nanoTime);
     }
 
     protected Pose startingPose() {
@@ -72,9 +71,9 @@ public class BioBuzzAuto extends GuardedAuto {
     protected void startAuto() {
         setPhase("START blocker");
         shooter.startBlockerControl();
-        shot = new ShootCommand(follower, shooter, intake, SHOOTER_PRESET, nanoTime::getAsLong,
-                () -> telemetry.addData("Auto shot", "Spin-up timed out. Continuing to park."),
-                ShootCommand.Profile.PRELOAD);
+        shot = autoShot(nanoTime,
+                () -> telemetry.addData("Auto shot", "Aim or spin-up timed out. Continuing to park."),
+                ShootCommand.Profile.PRELOAD, aimDegrees(), startingPose());
         setPhase("START Pedro / Pinpoint");
         startRoutine(new SequentialGroup(shot, afterShot(path)));
         telemetry.addData("Auto stage", this::routineStage);
@@ -87,6 +86,10 @@ public class BioBuzzAuto extends GuardedAuto {
         telemetry.addData("x", () -> follower.pose().x());
         telemetry.addData("y", () -> follower.pose().y());
         telemetry.addData("heading (deg)", () -> Math.toDegrees(follower.pose().heading()));
+    }
+
+    protected double aimDegrees() {
+        return AutoShotTuning.basicRedDegrees;
     }
 
     @Override

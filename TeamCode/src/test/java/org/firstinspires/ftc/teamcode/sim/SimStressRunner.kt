@@ -1,5 +1,7 @@
 package org.firstinspires.ftc.teamcode.sim
 
+import org.firstinspires.ftc.teamcode.autos.CenteredAutoShots
+import org.junit.ClassRule
 import org.junit.BeforeClass
 import org.junit.Test
 import java.io.File
@@ -15,6 +17,7 @@ import java.util.concurrent.atomic.AtomicInteger
  */
 class SimStressRunner {
     companion object {
+        @ClassRule @JvmField val centeredTurret = CenteredAutoShots()
         @BeforeClass @JvmStatic fun loadOpenCv() = nu.pattern.OpenCV.loadLocally()
     }
 

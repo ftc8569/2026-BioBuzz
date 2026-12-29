@@ -8,6 +8,9 @@ import com.qualcomm.hardware.lynx.LynxModule
 import com.qualcomm.robotcore.hardware.HardwareMap
 import org.firstinspires.ftc.robotcore.external.Func
 import org.firstinspires.ftc.robotcore.external.Telemetry
+import org.firstinspires.ftc.teamcode.autos.AutoTurretFixture
+import org.firstinspires.ftc.teamcode.autos.stubAutoFollower
+import org.firstinspires.ftc.teamcode.autos.stubAutoPinpoint
 import org.firstinspires.ftc.teamcode.subsystems.IntakeSubsystem
 import org.firstinspires.ftc.teamcode.subsystems.ShooterSubsystem
 import org.firstinspires.ftc.teamcode.pedro.Constants
@@ -33,6 +36,7 @@ class BioBuzzRed1_5Test {
         var intakePower = 0.0
         var startPose: Pose? = null
         init {
+            stubAutoPinpoint(map)
             `when`(map.getAll(LynxModule::class.java)).thenReturn(listOf(hub))
             `when`(hub.bulkCachingMode).thenReturn(LynxModule.BulkCachingMode.OFF)
             Follower::class.java.getField("holdEnd").apply { isAccessible = true }
@@ -46,6 +50,12 @@ class BioBuzzRed1_5Test {
             auto.telemetry = mock(Telemetry::class.java)
         }
         fun tick() = auto.loop()
+        fun reachEndpoint() {
+            val path = paths.last()
+            val end = path.endPose()
+            startPose = Pose(end.x(), end.y(), path.heading(1.0))
+            following = false
+        }
         fun finishShot() {
             val pathsBeforeShot = paths.size
             shotReady = true
@@ -75,6 +85,7 @@ class BioBuzzRed1_5Test {
         mockConstruction(ShooterSubsystem::class.java) { shooter, _ ->
             `when`(shooter.feedReady).thenAnswer { rig.shotReady }
             `when`(shooter.blockerOpen).thenAnswer { rig.shotReady }
+            `when`(shooter.blockerOpenIssued).thenAnswer { rig.shotReady }
         }.use {
             mockConstruction(IntakeSubsystem::class.java) { intake, _ ->
                 doAnswer { rig.intakePower = it.getArgument(0); null }
@@ -82,18 +93,23 @@ class BioBuzzRed1_5Test {
                 doAnswer { rig.intakePower = 0.0; null }.`when`(intake).forceStop()
             }.use {
                 mockStatic(Constants::class.java).use { factory ->
-                    factory.`when`<Follower> { Constants.create(rig.map) }.thenReturn(rig.follower)
-                    try { rig.auto.init(); test(rig) }
-                    finally { rig.auto.stop() }
+                    stubAutoFollower(factory, rig.map, rig.follower)
+                    AutoTurretFixture(rig.map, rig.auto).use { turret ->
+                        try {
+                            rig.auto.init()
+                            turret.reference()
+                            test(rig)
+                        } finally { rig.auto.stop() }
+                    }
                 }
             }
         }
     }
 
     @Test fun `shoot then collect on path one drive path two shoot then drive path three`() = withAuto { rig ->
+        rig.auto.start()
         assertEquals(58.4934, rig.startPose!!.x(), 1e-9)
         assertEquals(9.0389, rig.startPose!!.y(), 1e-9)
-        rig.auto.start()
         repeat(3) { rig.tick() }
         assertTrue(rig.paths.isEmpty())
         rig.finishShot()
@@ -102,10 +118,10 @@ class BioBuzzRed1_5Test {
         `when`(rig.follower.atParametricEnd()).thenReturn(true)
         repeat(3) { rig.tick() }
         assertEquals(1, rig.paths.size)
-        rig.following = false
+        rig.reachEndpoint()
         rig.until { rig.paths.size == 2 }
         assertEquals(0.0, rig.intakePower, 0.0)
-        rig.following = false
+        rig.reachEndpoint()
         repeat(4) { rig.tick() }
         assertEquals(2, rig.paths.size)
         assertEquals(0.0, rig.intakePower, 0.0)
@@ -132,7 +148,7 @@ class BioBuzzRed1_5Test {
         // Reverse tangent faces opposite the initial curve derivative.
         assertAngle(Math.toDegrees(atan2(119.3084 - 132.804, 57.986 - 58.1696)) + 180,
             three.heading(0.0))
-        rig.following = false
+        rig.reachEndpoint()
         repeat(4) { rig.tick() }
         assertEquals(3, rig.paths.size)
         assertEquals(0.0, rig.intakePower, 0.0)
@@ -151,9 +167,35 @@ class BioBuzzRed1_5Test {
         verify(rig.follower, atLeastOnce()).stop()
     }
 
+    @Test fun `early Pedro completion aborts collection without advancing to the next path`() = withAuto { rig ->
+        rig.auto.start()
+        rig.finishShot()
+        rig.following = false
+        rig.tick()
+        assertEquals(1, rig.paths.size)
+        assertEquals(0.0, rig.intakePower, 0.0)
+        verify(rig.follower, atLeastOnce()).stop()
+        verify(rig.hub).bulkCachingMode = LynxModule.BulkCachingMode.OFF
+    }
+
+    @Test fun `stalled collection stops intake and drive at the path deadline`() = withAuto { rig ->
+        rig.auto.start()
+        rig.finishShot()
+        rig.now += 7_999_000_000L
+        rig.tick()
+        assertEquals(1.0, rig.intakePower, 0.0)
+        rig.now += 1_000_000L
+        rig.tick()
+        assertEquals(1, rig.paths.size)
+        assertEquals(0.0, rig.intakePower, 0.0)
+        verify(rig.follower, atLeastOnce()).stop()
+        verify(rig.hub).bulkCachingMode = LynxModule.BulkCachingMode.OFF
+    }
+
     @Test fun `each control frame clears the hub cache and stop restores its mode`() = withAuto { rig ->
         rig.auto.start()
         verify(rig.hub).bulkCachingMode = LynxModule.BulkCachingMode.MANUAL
+        clearInvocations(rig.hub, rig.follower)
 
         repeat(3) { rig.tick() }
         val calls = inOrder(rig.hub, rig.follower)
@@ -167,7 +209,7 @@ class BioBuzzRed1_5Test {
         verify(rig.hub).bulkCachingMode = LynxModule.BulkCachingMode.OFF
     }
 
-    @Test fun `telemetry reads the latest pose when transmitted instead of every frame`() = withAuto { rig ->
+    @Test fun `telemetry reads the latest pose when transmitted`() = withAuto { rig ->
         rig.auto.start()
         val x = ArgumentCaptor.forClass(Func::class.java)
         verify(rig.auto.telemetry).addData(eq("X (in)"), x.capture())
@@ -175,7 +217,6 @@ class BioBuzzRed1_5Test {
 
         repeat(3) { rig.tick() }
         verify(rig.follower, times(3)).update()
-        verify(rig.follower, never()).pose()
         verifyNoInteractions(rig.auto.telemetry)
 
         rig.startPose = Pose(12.0, 34.0, 0.0)
@@ -186,16 +227,17 @@ class BioBuzzRed1_5Test {
         var redStart: Pose? = null
         var redPaths: List<Path> = emptyList()
         withAuto { rig ->
-            redStart = rig.startPose
             advanceToThirdPath(rig)
+            redStart = rig.paths.first().get(0.0)
             redPaths = rig.paths.toList()
         }
         withAuto(blue = true) { rig ->
-            assertEquals(83.0066, rig.startPose!!.x(), 1e-9)
-            assertEquals(132.4611, rig.startPose!!.y(), 1e-9)
-            assertAngle(90.0, rig.startPose!!.heading())
-            assertEquals(141.5 - redStart!!.x(), rig.startPose!!.x(), 1e-9)
             advanceToThirdPath(rig)
+            val blueStart = rig.paths.first().get(0.0)
+            assertEquals(83.0066, blueStart.x(), 1e-9)
+            assertEquals(132.4611, blueStart.y(), 1e-9)
+            assertAngle(90.0, rig.paths.first().heading(0.0))
+            assertEquals(141.5 - redStart!!.x(), blueStart.x(), 1e-9)
             for ((red, blue) in redPaths.zip(rig.paths)) {
                 for (t in listOf(0.0, 0.25, 0.5, 0.75, 1.0)) {
                     assertEquals(141.5 - red.get(t).x(), blue.get(t).x(), 1e-9)
@@ -212,10 +254,10 @@ class BioBuzzRed1_5Test {
         assertTrue(rig.paths.isEmpty())
         rig.finishShot()
         assertEquals(1.0, rig.intakePower, 0.0)
-        rig.following = false
+        rig.reachEndpoint()
         rig.until { rig.paths.size == 2 }
         assertEquals(0.0, rig.intakePower, 0.0)
-        rig.following = false
+        rig.reachEndpoint()
         repeat(4) { rig.tick() }
         assertEquals(2, rig.paths.size)
         rig.finishShot()

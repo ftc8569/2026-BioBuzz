@@ -8,20 +8,25 @@ See [the LQR model and tuning guide](../docs/control/shooter-lqr.md).
 
 ## Controls
 
-- Hold gamepad 1 right bumper: LQR shooting.
-- Hold gamepad 1 Y: manual power, taking priority over right bumper.
-- Release both: stop the shooter and automatic transfer.
-- Left bumper: reverse at a normalized power of -0.8, taking priority over shooting.
-- Either D-pad up/down: adjust the preset by 0.005.
+- Hold G1 right bumper to request an LQR shot. Automatic match mode also checks aim and feed interlocks.
+- Hold G1 A to cancel shooting and intake in automatic match mode.
+- Tap D-pad up or down on either gamepad to adjust the preset by 0.005 (22.5 RPM in LQR mode).
+- With automatic match mode disabled, hold G1 Y for manual power or G1 left bumper to reverse the flywheels. Either gamepad's B button requests blocker opening in manual power mode.
 
 ## RPM and transfer
 
 Default preset: 0.72. Target: `0.72 * 4500 = 3240 RPM`.
-The confirmed goBILDA 1:1 gearbox uses 28 encoder counts per output revolution:
+The primary flywheel encoder plugs into the `driveFL` encoder jack. Its
+goBILDA 1:1 gearbox uses 28 encoder counts per output revolution:
 `actual RPM = abs(encoder ticks/second) * 60 / 28`.
-The active configuration selects `BioBuzzShooter1To1` for both shooters.
+Sideswipe uses the fixed 28-count conversion for primary feedback, independent
+of the motor profile on the drive port. Confirm the closed blocker with G2 Y
+during INIT before requesting a shot.
 
-While LQR shooting, forward transfer and the blocker latch on once **flywheel 1
+Automatic match mode requires live RPM, turret alignment, pollen and a valid
+shot solution for the feed pulse. See the [bring-up guide](../README.md#match-teleop-bring-up).
+
+In chassis-aim mode, LQR transfer and the blocker latch on once **flywheel 1
 RPM** enters **99% to 101% of target** (3207.6 through 3272.4 RPM at the default
 3240 RPM target). They remain enabled through later speed drops. The latch
 resets on release, reverse, mode/preset changes, or invalid LQR parameters or feedback. Current
@@ -39,8 +44,7 @@ Open Panels > **Configurables** > **ShooterLqrTuning**. See the
 Live edits
 apply on the next velocity update. All fields must be finite and strictly positive;
 invalid parameters or flywheel-1 feedback stop output and close feeding.
-The cost tolerances do not change the 1% readiness band. There is no integral term,
-so an inaccurate steady-speed model can leave RPM error.
+The cost tolerances do not change the 1% readiness band. Automatic mode sets a separate voltage trim gain to reduce persistent RPM error.
 
 Manual and reverse controls preserve voltage-normalized power. There is no
 zero-speed motor timeout: zero RPM continues to request drive toward the target.

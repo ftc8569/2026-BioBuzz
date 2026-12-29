@@ -21,6 +21,8 @@ import org.firstinspires.ftc.teamcode.subsystems.ShooterLqrTuning
 import org.junit.AfterClass
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.firstinspires.ftc.teamcode.autos.CenteredAutoShots
+import org.junit.ClassRule
 import org.junit.BeforeClass
 import org.junit.Test
 import java.io.File
@@ -34,6 +36,7 @@ import kotlin.math.hypot
  */
 class SimulationTest {
     companion object {
+        @ClassRule @JvmField val centeredTurret = CenteredAutoShots()
         private val traces = mutableListOf<SimTrace>()
 
         @BeforeClass @JvmStatic fun loadOpenCv() = nu.pattern.OpenCV.loadLocally()
@@ -122,19 +125,25 @@ class SimulationTest {
     @Test fun `older basic blue`() = auto(BasicBlueAuto::class.java, "Old: basic blue", "Shoots, then drives straight to the parking spot.", "blue", preload, SimPose(132.96, 41.50, Math.PI / 2),
         wallSpeed = 20.0, obstacleContacts = 1, leftWall = false, inHive = 3) // Measured: 52 in/s into the HIVE frame at (102, 99).
 
-    private val collectText = "Shoots, collects two balls on the way, shoots again, then parks."
+    private val collectText = "Shoots, collects two balls, hits a FLOWER and misses the second shot window. Parks after the timeout."
     /** At the end of path 1, in the corner. */
     private fun wallBalls(blue: Boolean) = listOf(9.0 to 9.0, 5.0 to 7.0).mapIndexed { i, (x, y) ->
         SimBall(i + 1, 'Y', if (blue) SimWorld.FIELD - x else x, if (blue) SimWorld.FIELD - y else y) }
 
-    // holdEnd is off in this routine, so each path ends while the robot is still moving. Its shots feed for
-    // one second, which is two balls at the assumed feed rate: four in two shots.
+    // Both routes stop just outside the 2 in shot window at the FLOWER. Keep the aim interlock active.
+    private fun skippedSecondShot(run: SimAuto) {
+        val reason = run.telemetry["Auto shot"]
+        run.trace.check("Picked up both balls", run.world.pickups == 2, "${run.world.pickups}")
+        run.trace.check("Skipped the second feed after the aim timeout",
+            reason == "Aim or spin-up timed out. Continuing the route.", reason ?: "no timeout")
+    }
+
     @Test fun `older collecting red`() = auto(BioBuzzRed1_5::class.java, "Old: red shoot, collect, shoot", collectText, "red",
-        4, collected, balls = wallBalls(false), parkInches = 4.0, wallSpeed = 30.0,
-        obstacleContacts = 2, leftWall = false, inHive = 2) // Measured: the HIVE frame at 0 in/s, then a FLOWER at 34 in/s at (56, 128). Shots 3 and 4 come from the far corner and are long.
+        2, collected, balls = wallBalls(false), parkInches = 4.0, wallSpeed = 30.0,
+        obstacleContacts = 2, leftWall = false, inHive = 2, extra = ::skippedSecondShot)
     @Test fun `older collecting blue`() = auto(BioBuzzAutoBlue::class.java, "Old: blue shoot, collect, shoot", collectText, "blue",
-        4, collected.blue, balls = wallBalls(true), parkInches = 4.0, wallSpeed = 30.0,
-        obstacleContacts = 2, leftWall = false, inHive = 2) // Measured: the HIVE frame at 0 in/s, then a FLOWER at 36 in/s at (85, 13).
+        2, collected.blue, balls = wallBalls(true), parkInches = 4.0, wallSpeed = 30.0,
+        obstacleContacts = 2, leftWall = false, inHive = 2, extra = ::skippedSecondShot)
 
     private val backupText = "One straight line to the loading zone, then holds that pose until Stop. No shot."
     @Test fun `backup red left`() = auto(BackupAutoRedLeft::class.java, "Backup: red left", backupText, "red", 0, backup)
@@ -301,11 +310,12 @@ class SimulationTest {
     private fun teleOp(
         id: String, title: String, description: String, start: SimPose, seconds: Double,
         balls: List<SimBall> = emptyList(), hiveCamera: Boolean = false, ballCamera: Boolean = false,
-        params: SimParams = SimParams(), contacts: Int = 0, script: SimTeleOp.(Double) -> Unit, checks: SimTeleOp.(SimTrace) -> Unit,
+        params: SimParams = SimParams(), contacts: Int = 0, automaticMode: Boolean = false,
+        script: SimTeleOp.(Double) -> Unit, checks: SimTeleOp.(SimTrace) -> Unit,
     ) {
         val world = SimWorld(params, start, balls)
         withTeleOpStart(start) {
-            SimTeleOp(world, hiveCamera, ballCamera).use { op ->
+            SimTeleOp(world, hiveCamera, ballCamera, automaticMode).use { op ->
                 val trace = SimTrace(id, title, description, "BioBuzzTeleOp", "none", world)
                 while (world.t < seconds) {
                     op.script(world.t)
@@ -375,6 +385,19 @@ class SimulationTest {
         }
     }
 
+    @Test fun `Sideswipe auto dog stops at the third occupied beam`() {
+        teleOp("sideswipe-chase", "Sideswipe: collect the third ball",
+            "The third beam fills with G2 A held. The chase must leave the next ball alone.",
+            SimPose(24.0, 20.0, Math.PI / 2), 7.0, ballCamera = true, automaticMode = true,
+            params = SimParams(preload = 2),
+            balls = listOf(SimBall(1, 'Y', 24.0, 50.0), SimBall(2, 'Y', 24.0, 100.0)),
+            script = { t -> g2.a = t > 0.5 }) { trace ->
+            trace.check("Collected only one ball", world.pickups == 1, "${world.pickups}")
+            trace.check("Stopped before the next ball", world.pose.y < 75 && world.stopped, "y = ${world.pose.y}")
+            trace.check("Drive and intake power are off", world.motors.values.all { it.power == 0.0 }, "G2 A held")
+        }
+    }
+
     /** A full robot cannot collect. It used to push the ball on to the far wall; it now stops, and works again after a shot. */
     @Test fun `teleop auto dog stops pushing a ball when the robot is full`() {
         var touchedAt: SimPose? = null
@@ -432,7 +455,7 @@ class SimulationTest {
     }
 
     @Test fun `teleop locks onto the hive while driving`() {
-        teleOp("teleop-hive", "TeleOp: HIVE heading lock", "Dpad right turns the lock on; the driver keeps strafing. Needs the Limelight, which is not in the robot configuration.",
+        teleOp("teleop-hive", "TeleOp: HIVE heading lock", "Dpad right turns the lock on; the driver keeps strafing. Uses the simulated Limelight.",
             SimPose(35.0, 30.0, Math.toRadians(20.0)), 7.0, hiveCamera = true,
             script = { t ->
                 g1.dpad_right = t in 0.5..0.6

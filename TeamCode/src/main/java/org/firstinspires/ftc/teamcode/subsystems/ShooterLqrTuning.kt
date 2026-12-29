@@ -1,7 +1,5 @@
 package org.firstinspires.ftc.teamcode.subsystems
 
-// Sloth uses the binary class names of this configurable and the types in its pinned methods.
-
 import com.bylazar.configurables.annotations.Configurable
 import dev.frozenmilk.sinister.loading.Pinned
 
@@ -24,21 +22,22 @@ class ShooterLqrTuning {
         // These choose LQR cost weights, not the feed-readiness threshold (still 1%).
         @JvmField @Volatile var rpmTolerance = DEFAULT_RPM_TOLERANCE
         @JvmField @Volatile var voltageTolerance = DEFAULT_VOLTAGE_TOLERANCE
-
-        internal fun snapshot(previous: FlywheelLqrConfig? = null): FlywheelLqrConfig {
-            val modelKV = kV
-            val modelKA = kA
-            val modelRpmTolerance = rpmTolerance
-            val modelVoltageTolerance = voltageTolerance
-            if (previous != null &&
-                previous.kV.toBits() == modelKV.toBits() &&
-                previous.kA.toBits() == modelKA.toBits() &&
-                previous.rpmTolerance.toBits() == modelRpmTolerance.toBits() &&
-                previous.voltageTolerance.toBits() == modelVoltageTolerance.toBits()
-            ) return previous
-            return FlywheelLqrConfig(modelKV, modelKA, modelRpmTolerance, modelVoltageTolerance)
-        }
     }
+}
+
+// Construct the model on the caller’s side of Sloth’s class loader boundary.
+internal fun readFlywheelLqrConfig(previous: FlywheelLqrConfig? = null): FlywheelLqrConfig {
+    val modelKV = ShooterLqrTuning.kV
+    val modelKA = ShooterLqrTuning.kA
+    val modelRpmTolerance = ShooterLqrTuning.rpmTolerance
+    val modelVoltageTolerance = ShooterLqrTuning.voltageTolerance
+    if (previous != null &&
+        previous.kV.toBits() == modelKV.toBits() &&
+        previous.kA.toBits() == modelKA.toBits() &&
+        previous.rpmTolerance.toBits() == modelRpmTolerance.toBits() &&
+        previous.voltageTolerance.toBits() == modelVoltageTolerance.toBits()
+    ) return previous
+    return FlywheelLqrConfig(modelKV, modelKA, modelRpmTolerance, modelVoltageTolerance)
 }
 
 internal data class FlywheelLqrConfig(

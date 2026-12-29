@@ -9,16 +9,16 @@ Write the results in the form at the end. Coordinates are Pedro's: inches from t
 - [ ] Measure length, width, and the wheel spacing: left to right and front to back, center to center.
 - [ ] Measure the ball camera: height, distance ahead of and left of the robot's center, downward tilt.
 - [ ] **Which side do balls leave from, front or rear?** The autos and the TeleOp's aim setting disagree.
-- [ ] Check that `globalShutter` is in the robot configuration. The checked-in `BioBuzz.xml` does not list it; without it nothing chases.
+- [ ] Check the `cam` webcam in `Sideswipe.xml` and the primary flywheel encoder on the `driveFL` jack.
 - [ ] Does the robot fit between its center and the wall it starts against? Longest that fits: preload park close and Auto Dog TEST 13.2 in, backups 15.6 in, preload park far 18.0 in. If it is longer, correct the start pose first.
 
 ## 2. Blocker (5 minutes)
 
-The diagnostics do not move the blocker until this is done.
+Sideswipe uses 0.78 closed and 0.65 open over the 500–2500 µs PWM range.
+The blocker and shooter motor diagnostics require confirmation on every INIT.
 
-- [ ] Take the horn off the servo and every ball out. Wheels off the floor. Start the match TeleOp: the servo goes to 0.78. Fit the horn so that the blocker is closed.
-- [ ] Hold Y and B: it goes to 0.65. It must be fully open and nothing may bind or buzz. The flywheels and intake run: hands clear.
-- [ ] If that is right, set `CONFIRMED_BLOCKER_POSITIONS` in `BlockerDiagnosticTeleOp.kt` to `BlockerPositions(closed = 0.78, open = 0.65)`. If not, correct `ShooterSubsystem` first.
+- [ ] Remove all balls. Verify the blocker is physically closed, then press G2 Y during INIT.
+- [ ] In Blocker Diagnostic, START commands closed. G1 B requests open and G1 A requests closed. Check for binding. Stop cancels pending commands.
 
 ## 3. Wheels off the floor (5 minutes)
 
@@ -27,7 +27,7 @@ The diagnostics do not move the blocker until this is done.
 
 ## 4. Shooter at a net (20 minutes): the most useful numbers
 
-Click gamepad 1's right stick for detailed telemetry. Film the shots from the side.
+For this chassis-aim test, set `MatchTeleOpTuning.enabled=false` before INIT and confirm the closed blocker with G2 Y. Restore automatic mode for turret testing. Click gamepad 1's right stick for detailed telemetry. Film the shots from the side.
 
 - [ ] **Feed time.** Load 4 balls and hold the right bumper. From the film: seconds from the first ball to the last, divided by 3.
 - [ ] **Speed per volt.** Hold the right bumper until the speed is steady. Write down the requested voltage and flywheel 1's RPM. `kV` = volts / RPM. Skip it if motor power reads 1.00.
@@ -43,7 +43,7 @@ Click gamepad 1's right stick for detailed telemetry. Film the shots from the si
 
 ## 6. Autos, in this order (15 minutes)
 
-Measure from the walls to the robot's center after each run. Within 1 in is good.
+For shooting autos, set the measured turret ticks per turn and route angle first. In INIT confirm physical turret center with G2 X and the closed blocker with G2 Y. Measure from the walls to the robot's center after each run. Within 1 in is good.
 
 | Auto | Red stops at x, y | Blue stops at x, y |
 | --- | --- | --- |
@@ -56,7 +56,7 @@ Measure from the walls to the robot's center after each run. Within 1 in is good
 - [ ] Set the robot down square, against something straight: 2 degrees crooked can miss the far LOADING ZONE.
 - [ ] Preload park close: watch the corner near the wall and the end of the HIVE bar.
 - [ ] Auto Dog TEST: note the time from the end of the shot to the first ball seen. It must be under 4 s (`autoNoBallS`).
-- [ ] **Do not run BasicRed, BasicBlue, BioBuzzRed1.5 or BioBuzz Auto Blue.** In the simulator they hit the HIVE frame or a FLOWER at 34 to 52 in/s. Their paths must change first.
+- [ ] **Do not run BasicRed, BasicBlue, BioBuzzRed1.5 or BioBuzz Auto Blue.** In the simulator they hit the HIVE frame or a FLOWER at 36 to 52 in/s. The collection routes also miss the second shot window. Their paths must change first.
 
 ## Form
 
@@ -73,7 +73,7 @@ Date: ____________  Battery: ______ V  Filled in by: ____________
 | Wheel spacing: (side + front) / 2 | 14 in | | `turnRadius` |
 | Speed-up time | 0.22 s | | `driveTau` |
 | Camera height, ahead, tilt | 0.28 m, 0.15 m, 28° | | `cam...` in `AutoDogTuning` |
-| Blocker closed, open | 0.78, 0.65 | | `ShooterSubsystem`, `CONFIRMED_BLOCKER_POSITIONS` |
+| Blocker closed, open | 0.78, 0.65 | | `ShooterSubsystem` |
 | Balls fired / scored, park far | 4 / 3 | | |
 | Stops at x, y: far | see step 6 | | |
 | Stops at x, y: backup | see step 6 | | |

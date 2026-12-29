@@ -1,7 +1,6 @@
 package org.firstinspires.ftc.teamcode.teleop
 
 import org.firstinspires.ftc.teamcode.diagnostics.TelemetryRefresh
-import org.firstinspires.ftc.teamcode.diagnostics.LoopTiming
 import org.firstinspires.ftc.teamcode.pedro.SnapshotLocalizer
 import org.firstinspires.ftc.teamcode.pedro.BufferedMecanum
 import org.firstinspires.ftc.teamcode.hardware.HardwareFrame
@@ -10,6 +9,7 @@ import com.bylazar.telemetry.JoinedTelemetry
 import com.bylazar.telemetry.PanelsTelemetry
 import com.pedropathing.localization.Localizer
 import com.pedropathing.math.Pose
+import com.qualcomm.hardware.gobilda.GoBildaPinpointDriver
 import com.qualcomm.hardware.limelightvision.Limelight3A
 import com.qualcomm.hardware.lynx.LynxModule
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp
@@ -24,12 +24,18 @@ import org.firstinspires.ftc.teamcode.subsystems.ShooterSubsystem
 import org.firstinspires.ftc.teamcode.diagnostics.LoopProfiler
 import org.firstinspires.ftc.teamcode.diagnostics.LoopStage
 import org.firstinspires.ftc.teamcode.hardware.HubBulkCaching
+import org.firstinspires.ftc.teamcode.hardware.FlowerDescorer
+import org.firstinspires.ftc.teamcode.hardware.BLOCKER_REFERENCE_PROMPT
+import org.firstinspires.ftc.teamcode.hardware.PollenSensors
 import org.firstinspires.ftc.teamcode.hardware.attemptCleanup
 import org.firstinspires.ftc.teamcode.pedro.Constants
+import org.firstinspires.ftc.teamcode.vision.SnapScriptBridge
 import org.firstinspires.ftc.teamcode.vision.SnapScriptVision
+import org.firstinspires.ftc.teamcode.teleop.commands.AutomaticMatchControl
 import org.firstinspires.ftc.teamcode.teleop.commands.DriverControlCommand
 import org.firstinspires.ftc.teamcode.teleop.commands.ShooterIntakeCommand
 import org.firstinspires.ftc.teamcode.teleop.controls.ControlSnapshot
+import org.firstinspires.ftc.teamcode.teleop.controls.MatchTeleOpTuning
 import org.firstinspires.ftc.teamcode.teleop.controls.ShootingDriveHold
 import org.firstinspires.ftc.teamcode.teleop.diagnostics.TeleOpDiagnostics
 import org.firstinspires.ftc.teamcode.teleop.vision.PedroHiveHeadingLock
@@ -52,17 +58,19 @@ class BioBuzzTeleOp internal constructor(
     private lateinit var shooter: ShooterSubsystem
     private lateinit var pinpoint: Localizer
     private lateinit var vision: TeleOpVision
-    // Auto Dog ball chase (hold gamepad 2 A); null when the ball camera is not configured.
-    private var autoDog: TeleOpAutoDog? = null
-    private lateinit var shootingHold: ShootingDriveHold
     private lateinit var driver: DriverControlCommand
+    private var autoDog: TeleOpAutoDog? = null
     private lateinit var mechanisms: ShooterIntakeCommand
     private lateinit var bulkInputReader: BulkInputReader
+    private lateinit var pollenSensors: PollenSensors
+    private var flowerDescorer: FlowerDescorer? = null
+    private var automaticMatch: AutomaticMatchControl? = null
+    private var pinpointDevice: GoBildaPinpointDriver? = null
+    private var lastOdometryNanos: Long? = null
     private val snapshotLocalizer = SnapshotLocalizer()
     private val bulkCaching = HubBulkCaching()
     private val hardwareFrame = HardwareFrame(::readInputs, ::writeOutputs)
     private val diagnostics = TeleOpDiagnostics()
-    private val loopTiming = LoopTiming(nanoTime)
     private var computeStartedNanos: Long? = null
     private var previousDriveEncoderPositions: IntArray? = null
     private val driveEncoderDeltas = IntArray(4)
@@ -116,15 +124,15 @@ class BioBuzzTeleOp internal constructor(
             driverStation,
             timedTelemetry(PanelsTelemetry.ftcTelemetry, LoopStage.PANELS_TELEMETRY_UPDATE)
         )
-        // Frames are selected by telemetryRefresh (every 50 or 100 ms). A shorter transmission
+        // Frames are selected by telemetryRefresh (every 50 or 200 ms). A shorter transmission
         // interval makes sure each selected frame is sent instead of dropped by timing jitter.
         fullTelemetry?.setMsTransmissionInterval(25)
-        applyLoggingMode()
         configureRobot(
             createPinpoint = { Constants.createPinpointLocalizer(hardwareMap) },
             findCamera = { hardwareMap.tryGet(Limelight3A::class.java, "limelight")?.let(::SnapScriptVision) },
             findBallCamera = { TeleOpAutoDog.open(hardwareMap) { nanoTime() / 1e9 } }
         )
+        if (automaticMatch == null) pinpointDevice = hardwareMap.get(GoBildaPinpointDriver::class.java, "pinpoint")
         shooter.startVoltagePolling()
         diagnostics.initFieldPlot()
         vision.start()
@@ -133,44 +141,62 @@ class BioBuzzTeleOp internal constructor(
     internal fun configureRobot(
         createPinpoint: () -> Localizer,
         findCamera: () -> SnapScriptVision?,
-        findBallCamera: () -> TeleOpAutoDog? = { null }
+        findBallCamera: () -> TeleOpAutoDog? = { null },
+        automaticMode: Boolean = MatchTeleOpTuning.enabled
     ) {
+        applyLoggingMode()
         drive = DriveSubsystem(hardwareMap)
         intake = IntakeSubsystem(hardwareMap)
         shooter = ShooterSubsystem(hardwareMap, nanoTime)
+        flowerDescorer = FlowerDescorer.find(hardwareMap, nanoTime)
         shooter.loopProfiler = profiler
         drive.enablePhasedIo()
         intake.enablePhasedIo()
         shooter.enablePhasedIo()
         pinpoint = createPinpoint()
-        val follower = Constants.create(snapshotLocalizer, BufferedMecanum(drive::requestWheelPowers))
-        shootingHold = ShootingDriveHold(follower)
         val hubs = hardwareMap.getAll(LynxModule::class.java)
         bulkCaching.enableManual(hubs)
-        bulkInputReader = BulkInputReader(hubs, listOf(shooter.flywheels.first()), drive.motors + shooter.flywheels)
+        val shooterEncoders = listOf(shooter.primaryEncoder, shooter.flywheels[1])
+        val diagnosticMotors = if (automaticMode) shooterEncoders else shooterEncoders + drive.motors.drop(1)
+        bulkInputReader = BulkInputReader(hubs, listOf(shooter.primaryEncoder), diagnosticMotors)
         vision = TeleOpVision(findCamera())
         autoDog = findBallCamera()
-        driver = DriverControlCommand(drive, snapshotLocalizer, shootingHold, PedroHiveHeadingLock(follower), vision, profiler, autoDog)
-        mechanisms = ShooterIntakeCommand(shooter, intake, drive, profiler, nanoTime) { driver.chasingTarget }
+        pollenSensors = PollenSensors(hardwareMap, MatchTeleOpTuning.useFourthBeam)
+        if (automaticMode) {
+            automaticMatch = AutomaticMatchControl(hardwareMap, snapshotLocalizer, vision, pollenSensors) { nanoTime() / 1_000_000 }
+            shooter.trimGain = MatchTeleOpTuning.flywheelTrimGain
+            shooter.permitBlocker(false)
+        }
+        val follower = Constants.create(snapshotLocalizer, BufferedMecanum(drive::requestWheelPowers))
+        driver = DriverControlCommand(
+            drive, snapshotLocalizer, ShootingDriveHold(follower), PedroHiveHeadingLock(follower),
+            vision, profiler, autoDog, automaticMode, pollenSensors
+        )
+        mechanisms = ShooterIntakeCommand(shooter, intake, drive, profiler, automaticMatch, nanoTime) {
+            driver.chasingTarget
+        }
         addComponents(SubsystemComponent(drive, intake, shooter))
     }
 
-    // Point the robot at the field during init: the ball camera locks its exposure from that view.
     override fun onWaitForStart() {
         autoDog?.updateCameraLock()
+        if (gamepad2.y) shooter.confirmBlockerClosed()
+        telemetry.addData("Blocker reference", if (shooter.blockerReferenced) "Closed confirmed" else BLOCKER_REFERENCE_PROMPT)
+        telemetry.update()
     }
 
     override fun onStartButtonPressed() {
         autoDog?.reset()
         shooter.startBlockerControl()
+        flowerDescorer?.start(gamepad1.back)
         vision.reset()
+        lastOdometryNanos = null
         diagnostics.clearFieldPlot()
-        loopTiming.reset()
         telemetryRefresh.reset()
         profiler.reset()
         diagnostics.resetTimings()
         profiler.measure(LoopStage.LOCATION_RESET) { pinpoint.setPose(Pose.zero()) }
-        // Intake assist uses this frame's drive request.
+        // Manual intake assist uses the scheduled driver's request from this frame.
         driver.schedule()
         mechanisms.schedule()
     }
@@ -184,31 +210,62 @@ class BioBuzzTeleOp internal constructor(
     private fun readInputs() = profiler.measure(LoopStage.READ_INPUTS) {
         g1 = ControlSnapshot.capture(gamepad1)
         g2 = ControlSnapshot.capture(gamepad2)
+        val match = automaticMatch
+        driver.sampleControls(g1, g2)
+        // Ordinary Sideswipe driving needs no sensor feedback. Chase waits for this frame's pose.
+        if (driver.directDrive) driver.commitDirectDrive()
         updateLoggingToggle(g1.right_stick_button)
         publishTelemetry = telemetryRefresh.isDue()
-        driver.sampleControls(g1, g2)
         mechanisms.sampleControls(g1, g2)
         val includeDiagnostics = publishTelemetry && detailedLogging
         val velocityControl = mechanisms.needsVelocityFeedback
         // Fetch each required hub once, before decoding any cached motor feedback.
-        profiler.measure(LoopStage.BULK_READ) { bulkInputReader.read(includeDiagnostics, velocityControl) }
+        profiler.measure(LoopStage.BULK_READ) {
+            // Beam and turret getters populate the cache on demand on their own hubs.
+            bulkCaching.clear()
+            bulkInputReader.read(includeDiagnostics, velocityControl)
+        }
         shooter.beginFrame(readFeedback = velocityControl, includeDiagnostics = includeDiagnostics)
-        if (includeDiagnostics) profiler.measure(LoopStage.DRIVE_ENCODERS) { sampleDriveEncoders() }
-        profiler.measure(LoopStage.PINPOINT) {
+        if (includeDiagnostics && match == null) {
+            profiler.measure(LoopStage.DRIVE_ENCODERS) { sampleDriveEncoders() }
+        }
+        profiler.measure(LoopStage.MATCH_INPUTS) {
+            val sampleTimeMs = nanoTime() / 1_000_000
+            pollenSensors.sample(sampleTimeMs)
+            match?.sample(sampleTimeMs)
+        }
+        val projectForAim = if (match != null) g1.right_bumper && !g1.a
+            else driver.hiveAutoAim.enabled || g1.dpad_right
+        val now = profiler.nanoTime()
+        val previous = lastOdometryNanos
+        // Keep pose history for the next shot, without an I2C transaction on each idle drive frame.
+        if (match == null || projectForAim || driver.chasing || previous == null || now - previous >= 20_000_000L) {
+            sampleOdometryAndVision(projectForAim)
+            lastOdometryNanos = profiler.nanoTime()
+        }
+    }
+
+    private fun sampleOdometryAndVision(projectForAim: Boolean) {
+        val odometryMillis = profiler.measure(LoopStage.PINPOINT) {
             pinpoint.update()
+            val acquiredAt = SnapScriptBridge.monotonicMillis()
             snapshotLocalizer.capture(pinpoint.state())
+            acquiredAt
         }
         profiler.measure(LoopStage.VISION_ESTIMATES) {
-            // Include the toggle's frame so heading lock can engage in the same loop.
-            vision.update(snapshotLocalizer.pose(), driver.hiveAutoAim.enabled || g1.dpad_right)
-            autoDog?.update(snapshotLocalizer.pose())
+            val odometryReady = automaticMatch?.samplePinpointReady() ?: pinpointDevice?.let {
+                it.deviceStatus == GoBildaPinpointDriver.DeviceStatus.READY
+            } ?: true
+            val pose = snapshotLocalizer.pose()
+            vision.update(pose, odometryMillis, projectForAim, odometryReady)
+            driver.sampleChasePose(pose, odometryReady)
         }
     }
 
     private fun sampleDriveEncoders() {
         val previous = previousDriveEncoderPositions
         val positions = previous ?: IntArray(driveEncoderDeltas.size)
-        for (i in positions.indices) {
+        for (i in 1 until positions.size) {
             val position = drive.motors[i].currentPosition
             driveEncoderDeltas[i] = if (previous == null) 0 else position - positions[i]
             positions[i] = position
@@ -217,38 +274,46 @@ class BioBuzzTeleOp internal constructor(
     }
 
     private fun writeOutputs() = profiler.measure(LoopStage.WRITE_OUTPUTS) {
-        profiler.measure(LoopStage.DRIVE_OUTPUT) { drive.commitOutputs() }
+        if (!driver.directDrive) profiler.measure(LoopStage.DRIVE_OUTPUT) { drive.commitOutputs() }
+        automaticMatch?.write()
         shooter.commitOutputs()
+        mechanisms.recordBlockerCommit()
         profiler.measure(LoopStage.INTAKE_OUTPUT) { intake.commitOutputs() }
+        automaticMatch?.recordRollerCommit(mechanisms.intakePower)
+        flowerDescorer?.update(g1.back)
     }
 
     override fun onUpdate() {
         computeStartedNanos?.let { profiler.record(LoopStage.COMPUTE, profiler.nanoTime() - it) }
         computeStartedNanos = null
         hardwareFrame.commit()
-        loopTiming.update()
         if (!publishTelemetry) return
         publishTelemetry = false
         profiler.measure(LoopStage.TELEMETRY_BUILD) {
+            telemetry.addData("Loop interval (ms)", "%.2f", profiler.latestIntervalMs)
             if (detailedLogging) {
-                profiler.measure(LoopStage.DRIVE_TELEMETRY) {
-                    diagnostics.addDriveRows(telemetry, snapshotLocalizer.pose(), driveEncoderDeltas, driver)
+                if (automaticMatch == null) {
+                    profiler.measure(LoopStage.DRIVE_TELEMETRY) {
+                        diagnostics.addDriveRows(telemetry, snapshotLocalizer.pose(), driveEncoderDeltas, driver)
+                    }
                 }
                 diagnostics.addVisionRows(telemetry, vision.frame, vision.odometryFieldPose, vision.fusedFieldPose)
                 diagnostics.addDetailedOverview(
-                    telemetry, shooter, loopTiming, driver.holdingPosition,
+                    telemetry, driver.holdingPosition,
                     mechanisms.intakePower, mechanisms.intakeAssistEnabled
                 )
-                diagnostics.addShooterRows(telemetry, shooter, mechanisms.shooterControls, mechanisms.shooterPower, g1, g2)
-            } else {
-                diagnostics.addLoopInterval(telemetry, loopTiming)
+                diagnostics.addShooterRows(telemetry, shooter, mechanisms.shooterControls)
             }
-            if (autoDog == null && (detailedLogging || gamepad2.a)) telemetry.addData("Auto dog (hold G2 A)", "OFF: no ball camera")
+            if (!shooter.blockerReferenced) telemetry.addLine("Blocker unconfirmed. Confirm in INIT.")
+            flowerDescorer?.let { telemetry.addData("Flower descorer (G1 Back)", it.status) }
+            diagnostics.addPollenSlots(telemetry, pollenSensors)
+            automaticMatch?.addTelemetry(telemetry, detailedLogging)
+            if (autoDog == null && (detailedLogging || g2.a)) telemetry.addData("Auto dog (hold G2 A)", "OFF: no ball camera")
             autoDog?.let { dog ->
-                telemetry.addData("Auto dog (hold G2 A)", "%s: %s", if (driver.chasing) "CHASING" else "ready", dog.describeTarget())
+                telemetry.addData("Auto dog (hold G2 A)", "%s: %s", driver.chaseStatus, dog.describeTarget())
                 if (detailedLogging) telemetry.addData("Auto dog camera / mode", "%s / %s", dog.cameraStatus, dog.chaseModeLabel)
             }
-            diagnostics.addTimingRows(telemetry, profiler)
+            diagnostics.addTimingRows(telemetry, profiler, detailedLogging)
         }
         profiler.measure(LoopStage.TELEMETRY_UPDATE) { telemetry.update() }
         if (detailedLogging) diagnostics.drawField(profiler, vision.odometryFieldPose, vision.frame, vision.fusedFieldPose)
@@ -260,6 +325,7 @@ class BioBuzzTeleOp internal constructor(
             // Resume deltas from a fresh baseline after diagnostic reads were skipped.
             previousDriveEncoderPositions = null
             diagnostics.clearFieldPlot()
+            diagnostics.resetTimings()
             telemetry.clearAll()
             val previous = telemetry
             applyLoggingMode()
@@ -269,7 +335,7 @@ class BioBuzzTeleOp internal constructor(
         previousLoggingButton = pressed
     }
 
-    /** Light mode: Driver Station only at 10 Hz. Detailed mode: Driver Station + Panels at 20 Hz. */
+    /** Light mode: Driver Station only at 5 Hz. Detailed mode: Driver Station + Panels at 20 Hz. */
     private fun applyLoggingMode() {
         telemetryRefresh.periodNanos =
             if (detailedLogging) TelemetryRefresh.DETAILED_PERIOD_NANOS else TelemetryRefresh.MATCH_PERIOD_NANOS
@@ -284,15 +350,18 @@ class BioBuzzTeleOp internal constructor(
 
     /** Try every safe output even if another device throws and bypass cached output equality. */
     private fun safeStop() {
+        flowerDescorer?.cancel()
+        if (::shooter.isInitialized) shooter.cancelBlockerMotion()
         val actions = listOf<() -> Unit>(
             { CommandManager.cancelAll() },
-            { if (::vision.isInitialized) vision.stop() },
-            { autoDog?.close() },
             { if (::shooter.isInitialized) shooter.stopVoltagePolling() },
-            { if (::shootingHold.isInitialized) shootingHold.stop() },
+            { if (::driver.isInitialized) driver.releaseHold() },
             { if (::drive.isInitialized) drive.forceStop() },
             { if (::intake.isInitialized) intake.forceStop() },
             { if (::shooter.isInitialized) shooter.forceStop() },
+            { automaticMatch?.stop() },
+            { if (::vision.isInitialized) vision.stop() },
+            { autoDog?.close(); autoDog = null },
             bulkCaching::restore
         )
         val failure = actions.fold<_, Throwable?>(null) { previous, action -> attemptCleanup(previous, action) }

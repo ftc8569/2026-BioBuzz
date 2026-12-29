@@ -39,7 +39,7 @@ Tests are in `TeamCode/src/test/.../autodog/`:
 
 ## Hardware configuration
 
-- A webcam named **`globalShutter`** on the Control Hub (a USB 3 port if one is free).
+- A webcam named **`cam`** on the Control Hub. The older name `globalShutter` is accepted when `cam` is absent.
 - `pinpoint`, the drive motors and `intake1` / `intake2`, as in the other OpModes.
 
 The camera runs at 1280x720 MJPEG. The built-in intrinsics (`CameraIntrinsics.GLOBAL_SHUTTER_720P`)
@@ -329,14 +329,14 @@ python autodog_run.py robot --rc 192.168.43.1 --source limelight \
 ## In the main TeleOp
 
 `BioBuzz NextFTC Kotlin TeleOp` (`teleop/BioBuzzTeleOp.kt`) runs the same chase through
-`teleop/vision/TeleOpAutoDog.kt` when the `globalShutter` webcam is in the robot configuration.
-Without that camera the TeleOp behaves exactly as before.
+`teleop/vision/TeleOpAutoDog.kt` in both Sideswipe automatic mode and chassis-aim mode.
+Without a ball camera, holding G2 A shows a status message and leaves the driver in control.
 
 - **Hold gamepad 2 A** to chase the selected ball with the intake on. With nothing to chase the robot stops.
 - **A ball that does not go in.** When the same ball stays within `autoPickupDistanceM` for `pushStopS` (2 s),
   the robot is probably full: the chase stops, with the intake off, and telemetry says so. Letting go of A,
-  a stick input or a shot starts afresh. `pushStopS = 0` turns this off. Nothing counts the balls on board.
-- Any gamepad 1 stick input, or a shot (G1 Y / right bumper), takes control back immediately.
+  a stick input or a shot starts afresh. `pushStopS = 0` turns this off. On Sideswipe the storage beams also stop the chase as soon as they report full.
+- A gamepad 1 stick input outside the deadband or a shot takes control back immediately. G1 right bumper requests a shot in both modes. G1 Y requests a manual shot in chassis-aim mode.
 - G1 A still stops the intake, and any manual or feeding intake request wins over the chase.
 - Point the robot at the field during init: the camera locks its exposure from that view.
 - The TeleOp's pose starts at zero; it is placed on the field at `AutoDogTuning.startXInches`,

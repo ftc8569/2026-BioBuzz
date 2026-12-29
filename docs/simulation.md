@@ -12,6 +12,19 @@ tools/sim/stress.sh       # 200 random runs of each auto; takes 5 to 15 minutes
 
 `drive.sh 10` stays up for 10 minutes; Ctrl+C stops it. The page takes a keyboard or real gamepads and lists the keys. `SimLivePageTest` checks its server in every test run.
 
+## Sideswipe assumptions
+
+The simulated flywheel encoder is connected to `driveFL`. The simulator confirms
+a closed blocker and a centered turret for shooting autos. It uses zero-degree
+route angles and a fixed turret encoder for those tests. It cannot verify real
+turret travel, angle calibration or moving-shot accuracy. Production route angles
+stay unset until calibrated.
+
+The INIT suite exercises the default automatic TeleOp. The Sideswipe chase replay
+uses active-low beams derived from the simulated hopper. The live drive page
+and the original driving and shooting scenarios select chassis aim with no beams,
+so they can also test manual shots and the camera-only push timeout.
+
 ## What is real and what is simulated
 
 Real: every match autonomous OpMode, the match TeleOp from INIT to STOP, their commands and subsystems, Pedro's follower and path math, the shooter controller, the ball detector and tracker, the ball camera's exposure lock, and the chase. Simulated: the motors, the blocker servo, the Pinpoint, the battery, the hub, the cameras' pictures, the balls, the FIELD, and the clock (also Pedro's).
@@ -59,7 +72,11 @@ Shooter speed per volt is also the team's own estimate, so the simulated flywhee
 
 ## How sure are the autos?
 
-`stress.sh` runs each auto 200 times. Every run changes all the guesses at once, within the ranges on the replay page: where the robot is set down (1 in, 2 degrees), battery, flywheel strength and spin-up, feed time, grip, wheel strength, loop time and stalls, camera delay and tilt, and so on. The same seed gives the same runs. Result of 28 December 2026:
+`stress.sh` runs each auto 200 times. Every run changes all the guesses at once, within the ranges on the replay page: where the robot is set down (1 in, 2 degrees), battery, flywheel strength and spin-up, feed time, grip, wheel strength, loop time and stalls, camera delay and tilt, and so on. The same seed gives the same runs for a given version.
+
+These results were recorded on 28 December 2026 before the Sideswipe merge.
+They describe the earlier controller. In the current simulator a stop caused
+by an endpoint check counts as a failure, even if the command has ended.
 
 | Auto (red) | Finished | Parked | Fired all 4 | Tipped a HIVE | No hard hit |
 | --- | --- | --- | --- | --- | --- |
@@ -98,7 +115,7 @@ Changed in the code:
 - **Autos stopped 2 to 3 in short, in the simulator.** Pedro reported a path as done before the robot had arrived. `timeoutConstraint` in `pedro/Constants` is now 1000 ms. Autos then stop within 0.3 in and take up to 1 s longer.
 - **The auto dog autos collected nothing.** The chase gave up before its turn brought a ball into view. `AutoDogTuning.autoNoBallS` is now 4 s.
 - **The auto dog drove into the HIVE frame** at 19 to 25 in/s and could stay stuck there until the end. It now ignores balls behind a bar, parks around the bars, and stops when it is blocked. See [Auto dog](autodog.md).
-- **A full robot pushed the next ball to the wall.** The TeleOp's auto dog now stops when the same ball stays in front for 2 s (`pushStopS`), after about 18 in. The robot has no sensor that counts balls, so it still starts to push.
+- **A full robot pushed the next ball to the wall.** Sideswipe stops the chase when the storage beams report full. If the beams are absent or a ball jams, TeleOp also stops when the same ball stays in front for 2 s (`pushStopS`). Release G2 A to reset the timeout.
 - **A missing ball camera was silent.** The TeleOp now says so when the driver holds gamepad 2 A.
 
 Left alone, for the team to decide:
@@ -106,9 +123,9 @@ Left alone, for the team to decide:
 - **Which way does the shooter point?** Every shooting auto starts with its rear toward its own HIVE, so the simulator shoots out of the rear. `HiveAimTuning.shooterYawLeftDegrees` is 0, which means out of the front. One of them is wrong. If the shooter fires backward, set it to 180.
 - **The basic red auto (`BioBuzzAuto`) starts facing the wrong way.** It starts at 90° but its path holds 270°, and its blue twin starts with the rear to the HIVE. In the simulator all its shots leave the FIELD.
 - **The 4th preload ball misses.** Three POLLEN and the 3 NECTAR already there tip the HIVE, so the 4th arrives when the other side is up.
-- **The old basic and collecting autos hit things.** Basic red and blue meet the HIVE frame at about 50 in/s, and the collecting ones a FLOWER at about 35 in/s. G417 forbids ramming the HIVE. Do not run them before their paths are changed.
+- **The old basic and collecting autos hit things.** Basic red and blue meet the HIVE frame at about 50 in/s. In the Sideswipe replay, `BioBuzzRed1.5` and `BioBuzz Auto Blue` fire two balls, collect two and hit a FLOWER at 36–37 in/s. They stop outside the two-inch firing window, skip the second feed after seven seconds and park. The replay checks that the interlock holds. The stress test still counts fewer than four shots as a miss. Keep these routes off the robot until their paths are corrected.
 - **Close-park autos start at y = 6.6 in facing the wall.** That fits only a robot up to 13.2 in long. An 18 in robot also grazes the end of a HIVE bar.
-- **The shooter may refuse to fire.** The blocker opens only within 1% of the target speed, and the controller cannot remove a steady error. With flywheels that give 8% fewer RPM per volt than `kV` says, every auto waits 7 s, keeps its balls and parks. With `kA` set from the real spin-up time, the same flywheels shoot. TeleOp's right bumper has the same gate; Y does not.
+- **The shooter may refuse to fire.** The blocker opens only within 1% of the target speed, and the controller cannot remove a steady error. With flywheels that give 8% fewer RPM per volt than `kV` says, every auto waits 7 s, keeps its balls and parks. With `kA` set from the real spin-up time, the same flywheels shoot. In chassis-aim mode, the right bumper uses the RPM gate and G1 Y uses the manual timer. Automatic mode also requires a valid turret solution and detected pollen.
 - **Being set down 2 degrees crooked** moves the far parking spot about 3 in, sometimes out of the LOADING ZONE.
 
 Do not raise `kA` without measuring: a value too large for the real flywheel can make the controller overreact.

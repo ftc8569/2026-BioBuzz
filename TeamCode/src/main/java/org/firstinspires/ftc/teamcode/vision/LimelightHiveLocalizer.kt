@@ -67,12 +67,14 @@ class LimelightHiveLocalizer(private val camera: Limelight3A) {
             val pose = detection.cameraPoseTargetSpace ?: return@mapNotNull null
             val p = pose.position.toUnit(DistanceUnit.METER)
             val o = pose.orientation
-  val values = listOf(p.x, p.y, p.z, o.getYaw(AngleUnit.RADIANS),
-   o.getPitch(AngleUnit.RADIANS), o.getRoll(AngleUnit.RADIANS))
-  if (!values.all(Double::isFinite)) return@mapNotNull null
-  // SDK 12 substitutes an all-zero pose when the pipeline omits c6c_ts.
-  // A tag cannot physically coincide with the camera, so discard it.
-  if (Vec3(p.x, p.y, p.z).norm() < 0.05) return@mapNotNull null
+            val values = listOf(
+                p.x, p.y, p.z, o.getYaw(AngleUnit.RADIANS),
+                o.getPitch(AngleUnit.RADIANS), o.getRoll(AngleUnit.RADIANS)
+            )
+            if (!values.all(Double::isFinite)) return@mapNotNull null
+            // SDK 12 substitutes an all-zero pose when the pipeline omits c6c_ts.
+            // A tag cannot physically coincide with the camera, so discard it.
+            if (Vec3(p.x, p.y, p.z).norm() < 0.05) return@mapNotNull null
             val tagToCamera = Transform3(Vec3(p.x, p.y, p.z),
                 Mat3.yawPitchRoll(values[3], values[4], values[5]))
             TagObservation(detection.fiducialId, robotToCamera * tagToCamera.inverse())

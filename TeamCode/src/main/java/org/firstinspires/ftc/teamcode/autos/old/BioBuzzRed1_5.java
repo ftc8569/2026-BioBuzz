@@ -9,10 +9,10 @@ import com.qualcomm.robotcore.eventloop.opmode.Autonomous;
 import dev.nextftc.core.commands.groups.SequentialGroup;
 import dev.nextftc.core.commands.utility.NullCommand;
 
-import org.firstinspires.ftc.teamcode.subsystems.ShooterSubsystem;
 import org.firstinspires.ftc.teamcode.commands.FollowPathCommand;
 import org.firstinspires.ftc.teamcode.commands.ShootCommand;
 import org.firstinspires.ftc.teamcode.autos.GuardedAuto;
+import org.firstinspires.ftc.teamcode.autos.AutoShotTuning;
 
 import java.util.function.LongSupplier;
 
@@ -22,6 +22,8 @@ public class BioBuzzRed1_5 extends GuardedAuto {
     private Path path1;
     private Path path2;
     private Path path3;
+    private Pose firstShotPose;
+    private Pose secondShotPose;
     private final PoseFactory poses = PoseFactory.degrees();
     private static final double FIELD_SIZE_IN = 141.5;
     private final boolean blue;
@@ -58,6 +60,8 @@ public class BioBuzzRed1_5 extends GuardedAuto {
         Pose path2Control3 = pose(63.3781, 115.8686, 0.0);
         Pose path3End = pose(12.3128, 115.8693, 4.3906);
         Pose path3Control1 = pose(57.986, 119.3084, 0.0);
+        firstShotPose = startPose;
+        secondShotPose = path2End;
 
         initializeShooter(nanoTime);
         initializeIntake();
@@ -80,11 +84,13 @@ public class BioBuzzRed1_5 extends GuardedAuto {
         setPhase("START collection routine");
         // Let Pedro update once after each shot releases pose hold, then start the next path.
         startRoutine(new SequentialGroup(
-                shoot(),
+                shoot(blue ? AutoShotTuning.blueCollectionFirstDegrees : AutoShotTuning.redCollectionFirstDegrees,
+                        firstShotPose),
                 new NullCommand(),
                 followPath(path1, 1.0),
                 followPath(path2, 0.0),
-                shoot(),
+                shoot(blue ? AutoShotTuning.blueCollectionSecondDegrees : AutoShotTuning.redCollectionSecondDegrees,
+                        secondShotPose),
                 new NullCommand(),
                 followPath(path3, 0.0)));
         // Iterative OpMode evaluates these retained values when telemetry transmits.
@@ -94,22 +100,21 @@ public class BioBuzzRed1_5 extends GuardedAuto {
         telemetry.addData("Heading (deg)", () -> Math.toDegrees(follower.pose().heading()));
     }
 
-    private ShootCommand shoot() {
-        return new ShootCommand(follower, shooter, intake, ShooterSubsystem.DEFAULT_SHOOTER_PRESET,
-                nanoTime::getAsLong,
-                () -> telemetry.addData("Auto shot", "Spin-up timed out. Continuing the route."));
+    private ShootCommand shoot(double targetDegrees, Pose shotPose) {
+        return autoShot(nanoTime, () -> telemetry.addData("Auto shot", "Aim or spin-up timed out. Continuing the route."),
+                ShootCommand.Profile.COLLECTION, targetDegrees, shotPose);
     }
 
     private FollowPathCommand followPath(Path path, double intakePower) {
-        return new FollowPathCommand(follower, path, () -> !follower.following(), intake, intakePower);
+        return new FollowPathCommand(follower, path, () -> !follower.following(), intake, intakePower,
+                () -> setPhase("LOOP begin collection route path"), nanoTime, true);
     }
 
     @Override
     protected void updateAuto() {
-        setPhase("LOOP collection routine");
-        boolean finished = updateRoutine();
         setPhase("LOOP Pedro / Pinpoint");
         follower.update();
-        if (finished) stop();
+        setPhase("LOOP collection routine");
+        if (updateRoutine()) stop();
     }
 }

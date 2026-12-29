@@ -2,59 +2,50 @@ package org.firstinspires.ftc.teamcode.teleop.diagnostics
 
 import com.qualcomm.robotcore.eventloop.opmode.OpMode
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp
-import com.qualcomm.robotcore.hardware.Servo
+import org.firstinspires.ftc.teamcode.hardware.PositionalServo
+import org.firstinspires.ftc.teamcode.hardware.BLOCKER_REFERENCE_PROMPT
+import org.firstinspires.ftc.teamcode.hardware.positionalServo
+import org.firstinspires.ftc.teamcode.subsystems.ShooterSubsystem
 
-internal class BlockerPositions(val closed: Double, val open: Double)
+internal const val DIAGNOSTIC_BLOCKER_CLOSED = ShooterSubsystem.BLOCKER_CLOSED
 
-/**
- * The servo positions the diagnostics may command. null: none, the diagnostics never move the blocker.
- *
- * They used 0.24 closed and 0.45 open, while the match code (ShooterSubsystem) has used 0.78 and 0.65
- * since October. A wrong pair can push the servo against a hard stop. Confirm the pair on the robot with
- * docs/robot-checklist.md step 2, then set for example BlockerPositions(closed = 0.78, open = 0.65).
- */
-internal val CONFIRMED_BLOCKER_POSITIONS: BlockerPositions? = null
-internal const val BLOCKER_UNCONFIRMED =
-    "NOT MOVED: positions not confirmed (docs/robot-checklist.md, step 2)"
-
-/**
- * Tests the blocker servo without running the shooter or intake. Remove game pieces first.
- * Does nothing but say why until [CONFIRMED_BLOCKER_POSITIONS] is set.
- */
+/** Tests the blocker servo without running the shooter or intake. Remove game pieces first. */
 @TeleOp(name = "Blocker Diagnostic", group = "Test")
-class BlockerDiagnosticTeleOp internal constructor(private val positions: BlockerPositions?) : OpMode() {
-    constructor() : this(CONFIRMED_BLOCKER_POSITIONS)
-
-    private lateinit var blocker: Servo
+class BlockerDiagnosticTeleOp : OpMode() {
+    private lateinit var blocker: PositionalServo
     private var started = false
+    private var target = DIAGNOSTIC_BLOCKER_CLOSED
 
     override fun init() {
-        blocker = hardwareMap.get(Servo::class.java, "blocker")
+        blocker = hardwareMap.positionalServo("blocker")
         started = false
+        target = DIAGNOSTIC_BLOCKER_CLOSED
+    }
+
+    override fun init_loop() {
+        if (gamepad2.y) blocker.confirmPosition(DIAGNOSTIC_BLOCKER_CLOSED)
+        telemetry.addData("Blocker reference", if (blocker.referenced) "Closed confirmed" else BLOCKER_REFERENCE_PROMPT)
+        telemetry.update()
     }
 
     override fun start() {
         started = true
-        positions?.let { blocker.position = it.closed }
+        blocker.update(DIAGNOSTIC_BLOCKER_CLOSED)
     }
 
     override fun loop() {
         if (!started) return
-        if (positions == null) {
-            telemetry.addData("Blocker", BLOCKER_UNCONFIRMED)
-            telemetry.update()
-            return
-        }
         when {
-            gamepad1.a -> blocker.position = positions.closed
-            gamepad1.b -> blocker.position = positions.open
+            gamepad1.a -> target = DIAGNOSTIC_BLOCKER_CLOSED
+            gamepad1.b -> target = ShooterSubsystem.BLOCKER_OPEN
         }
-        telemetry.addData("A: close / B: open", "%.2f", blocker.position)
+        blocker.update(target)
+        telemetry.addData("A: close / B: open", blocker.lastIssued ?: BLOCKER_REFERENCE_PROMPT)
         telemetry.update()
     }
 
     override fun stop() {
-        if (started) positions?.let { blocker.position = it.closed }
+        if (::blocker.isInitialized) blocker.cancel()
         started = false
     }
 }

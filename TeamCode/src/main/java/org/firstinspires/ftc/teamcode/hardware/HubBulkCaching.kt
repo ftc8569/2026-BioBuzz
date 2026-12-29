@@ -6,11 +6,18 @@ import com.qualcomm.hardware.lynx.LynxModule
 internal class HubBulkCaching {
     private val originalModes = linkedMapOf<LynxModule, LynxModule.BulkCachingMode>()
 
-    fun enableManual(hubs: List<LynxModule>) {
+    fun enableManual(hubs: List<LynxModule>) = setMode(hubs, LynxModule.BulkCachingMode.MANUAL)
+
+    fun disable(hubs: List<LynxModule>) {
+        setMode(hubs, LynxModule.BulkCachingMode.OFF)
+        clear()
+    }
+
+    private fun setMode(hubs: List<LynxModule>, requested: LynxModule.BulkCachingMode) {
         val modes = hubs.associateWith { it.bulkCachingMode }
         for ((hub, mode) in modes) {
             originalModes.putIfAbsent(hub, mode)
-            hub.bulkCachingMode = LynxModule.BulkCachingMode.MANUAL
+            hub.bulkCachingMode = requested
         }
     }
 

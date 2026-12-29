@@ -60,7 +60,7 @@ abstract class AutoDogTestAuto(private val blue: Boolean, private val nanoTime: 
             DriveToPoseCommand(
                 drive, path.endPose(),
                 pathTo = { from, to -> pathAroundFrame(from, to, AutoDogTuning.frameClearanceM / FieldFrame.INCH, PedroFrame.FIELD_INCHES) },
-                beforeStart = { phase = "LOOP begin parking path" }))
+                beforeStart = { phase = "LOOP begin parking path" }, nanoTime = nanoTime))
     }
 
     override fun updateAuto() {

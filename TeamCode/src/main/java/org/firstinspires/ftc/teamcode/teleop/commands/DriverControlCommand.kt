@@ -1,6 +1,7 @@
 package org.firstinspires.ftc.teamcode.teleop.commands
 
 import org.firstinspires.ftc.teamcode.pedro.SnapshotLocalizer
+import org.firstinspires.ftc.teamcode.hardware.PollenSensors
 import com.pedropathing.math.Pose
 import dev.nextftc.core.commands.Command
 import org.firstinspires.ftc.teamcode.teleop.controls.ControlSnapshot
@@ -30,11 +31,14 @@ internal class DriverControlCommand(
     private val hiveHeadingLock: PedroHiveHeadingLock,
     private val vision: TeleOpVision,
     private val profiler: LoopProfiler,
-    private val autoDog: TeleOpAutoDog? = null
+    private val autoDog: TeleOpAutoDog?,
+    private val automaticMode: Boolean,
+    private val pollen: PollenSensors
 ) : Command() {
     private var controls = ControlSnapshot()
     private var aimPressed = false
-    private var chaseHeld = false
+    private var chasePoseValid = false
+    private var shooting = false
     private var previousSavePressed = false
     private var previousAimPressed = false
     private var savedHiveLocation: Pose? = null
@@ -54,7 +58,9 @@ internal class DriverControlCommand(
     var chasing = false
         private set
     /** True while Auto Dog drives onto a ball, so the intake should run. */
-    val chasingTarget: Boolean get() = chasing && autoDog?.aim != null && !autoDog.gaveUp
+    var chasingTarget = false
+        private set
+    val directDrive: Boolean get() = automaticMode && !chasing
 
     init {
         named("Driver control")
@@ -64,18 +70,59 @@ internal class DriverControlCommand(
     fun sampleControls(g1: ControlSnapshot, g2: ControlSnapshot) {
         controls = g1
         aimPressed = g2.y
-        chaseHeld = g2.a
+        shooting = if (automaticMode) g1.right_bumper else (g1.right_bumper || g1.y) && !g1.left_bumper
+        chasing = autoDog != null && g2.a && !shooting &&
+            abs(g1.left_stick_y) <= MANUAL_DRIVE_DEADBAND && abs(g1.left_stick_x) <= MANUAL_DRIVE_DEADBAND &&
+            abs(g1.right_stick_x) <= MANUAL_TURN_DEADBAND
+        chasingTarget = false
+        chasePoseValid = false
+        if (!chasing) autoDog?.released()
+    }
+
+    fun sampleChasePose(pose: Pose, odometryReady: Boolean) {
+        chasePoseValid = odometryReady && pose.x().isFinite() && pose.y().isFinite() && pose.heading().isFinite()
+        if (chasePoseValid) autoDog?.update(pose)
+    }
+
+    val chaseStatus: String
+        get() = when {
+            !chasing -> "ready"
+            !chasePoseValid -> "STOPPED (Pinpoint unavailable)"
+            pollen.full -> "STOPPED (storage full)"
+            !chasingTarget -> "STOPPED"
+            else -> "CHASING"
+        }
+
+    fun commitDirectDrive() = profiler.measure(LoopStage.DRIVE_TOTAL) {
+        drive.drive(-controls.left_stick_y.toDouble(), controls.left_stick_x.toDouble(), controls.right_stick_x.toDouble())
+        profiler.measure(LoopStage.DRIVE_OUTPUT) { drive.commitOutputs() }
     }
 
     override val isDone: Boolean get() = false
 
     override fun start() {
-        chasing = false
+        // NextFTC calls start after sampleControls on the first frame.
         manualHiveTakeover = false
         hiveAutoAim.cancel()
     }
 
-    override fun update() = profiler.measure(LoopStage.DRIVE_TOTAL) {
+    override fun update() {
+        if (directDrive) return
+        profiler.measure(LoopStage.DRIVE_TOTAL) {
+            if (chasing) {
+                rotatingToSavedHive = false
+                if (shootingHold.active) shootingHold.stop()
+                val power = if (chasePoseValid && !pollen.full) autoDog?.chasePower() else null
+                chasingTarget = power != null && autoDog?.aim != null && !autoDog.gaveUp
+                drive.driveChase(power ?: DrivePower.STOP)
+                headingError = null
+            } else {
+                updateChassisAim()
+            }
+        }
+    }
+
+    private fun updateChassisAim() {
         val pose = localizer.pose()
         val forward = -controls.left_stick_y.toDouble()
         val strafe = controls.left_stick_x.toDouble()
@@ -114,19 +161,7 @@ internal class DriverControlCommand(
             error = hiveAimRequest.error
         }
 
-        val shooting = (controls.right_bumper || controls.y) && !controls.left_bumper
         if (!shooting) manualHiveTakeover = false
-        val driverInput = abs(forward) > MANUAL_DRIVE_DEADBAND || abs(strafe) > MANUAL_DRIVE_DEADBAND || turningManually
-        chasing = autoDog != null && chaseHeld && !shooting && !driverInput
-        if (chasing) {
-            // Auto Dog drives; with no target the robot stops, so releasing G2 A is the dead-man switch.
-            rotatingToSavedHive = false
-            if (shootingHold.active) shootingHold.stop()
-            drive.driveChase(checkNotNull(autoDog).chasePower() ?: DrivePower.STOP)
-            headingError = null
-            return@measure
-        }
-        autoDog?.released()
         val stationaryShooting = shooting && !hiveAutoAim.enabled && !manualHiveTakeover
         if (shooting && !shootingHold.active) rotatingToSavedHive = false
         val holding = (stationaryShooting || shootingHold.active) && profiler.measure(LoopStage.DRIVE_HOLD) {
@@ -155,9 +190,11 @@ internal class DriverControlCommand(
     override fun stop(interrupted: Boolean) {
         chasing = false
         hiveAutoAim.cancel()
-        shootingHold.stop()
+        releaseHold()
         drive.stop()
     }
+
+    fun releaseHold() = shootingHold.stop()
 
     private fun wrapAngle(angle: Double): Double {
         var wrapped = angle

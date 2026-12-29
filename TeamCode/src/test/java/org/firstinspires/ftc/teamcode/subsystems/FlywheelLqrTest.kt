@@ -49,6 +49,30 @@ class FlywheelLqrTest {
         }
     }
 
+    @Test fun `voltage trim corrects an underestimated steady state load`() {
+        val controller = FlywheelLqr()
+        val trim = FlywheelVoltageTrim()
+        val actualKv = config.kV * 1.08
+        val dt = 0.02
+        val target = 3000.0
+        var rpm = 0.0
+        repeat(600) {
+            val base = controller.calculate(rpm, target, dt, config)!!
+            val volts = trim.apply(base, target - rpm, dt, 12.0, 0.008).coerceIn(0.0, 12.0)
+            val a = exp(-actualKv / config.kA * dt)
+            rpm = a * rpm + (1 - a) / actualKv * volts
+        }
+        assertEquals(target, rpm, 2.0)
+    }
+
+    @Test fun `voltage trim does not wind up while saturated`() {
+        val trim = FlywheelVoltageTrim()
+        repeat(150) {
+            assertEquals(14.0, trim.apply(14.0, 100.0, 0.02, 12.0, 0.008), 0.0)
+        }
+        assertEquals(8.0, trim.apply(8.0, 0.0, 0.02, 12.0, 0.008), 0.0)
+    }
+
     @Test fun `live tuning changes feedback and invalid models or samples produce no valid command`() {
         val controller = FlywheelLqr()
         val first = controller.calculate(2900.0, 3000.0, 0.02, config)!!
