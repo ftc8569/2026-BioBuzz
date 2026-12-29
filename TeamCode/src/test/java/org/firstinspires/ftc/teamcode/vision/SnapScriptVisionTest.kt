@@ -31,6 +31,59 @@ class SnapScriptVisionTest {
         verify(camera).stop()
     }
 
+    @Test fun shutdownReturnsPromptlyWhenTheCameraHangs() {
+        val camera = mock(Limelight3A::class.java)
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val finished = CountDownLatch(1)
+        `when`(camera.updatePythonInputs(any(DoubleArray::class.java))).thenAnswer {
+            entered.countDown()
+            release.await(10, TimeUnit.SECONDS)
+            finished.countDown()
+            false
+        }
+        val vision = SnapScriptVision(camera)
+        vision.start()
+        val stopping = kotlin.concurrent.thread { vision.stop() }
+        try {
+            assertTrue(entered.await(2, TimeUnit.SECONDS))
+            stopping.join(800)
+            assertFalse(stopping.isAlive)
+            verify(camera).stop()
+        } finally {
+            release.countDown()
+        }
+        // The late write must not stop the camera again under the next session.
+        assertTrue(finished.await(2, TimeUnit.SECONDS))
+        verify(camera, after(50).times(1)).stop()
+        assertEquals("Stopped", vision.read().status)
+    }
+
+    @Test fun shutdownReturnsPromptlyWhenARoutineCameraWriteIsHanging() {
+        val camera = mock(Limelight3A::class.java)
+        val result = mock(com.qualcomm.hardware.limelightvision.LLResult::class.java)
+        `when`(result.pipelineIndex).thenReturn(HiveVisionTuning.pipeline)
+        `when`(result.pythonOutput).thenReturn(DoubleArray(32))
+        `when`(camera.latestResult).thenReturn(result)
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        `when`(camera.updatePythonInputs(any(DoubleArray::class.java))).thenAnswer {
+            entered.countDown()
+            release.await(10, TimeUnit.SECONDS)
+        }
+        val vision = SnapScriptVision(camera)
+        vision.start()
+        try {
+            assertTrue(entered.await(2, TimeUnit.SECONDS))
+            val stopping = kotlin.concurrent.thread { vision.stop() }
+            stopping.join(800)
+            assertFalse(stopping.isAlive)
+            verify(camera).stop()
+        } finally {
+            release.countDown()
+        }
+    }
+
     @Test fun paddedOutputDecodesCameraToRobotAndHiveVisibility() {
         val raw = DoubleArray(32)
         doubleArrayOf(5.0, 1.0, 2.0, .4, 90.0, 0.0, -50.0, 1000.0).copyInto(raw)

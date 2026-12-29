@@ -127,6 +127,16 @@ class AutomaticMatchControlTest {
         }
     }
 
+    @Test fun failedHubReadStopsFeedAndRequalifiesOnFreshFeedback() = withFirstPulse {
+        control.holdFeedback(160)
+        assertEquals(0.0, control.update(ControlSnapshot(right_bumper = true), ControlSnapshot(), true,
+            3240.0, true, 0.2, blockerClosed = true), 0.0)
+        assertFalse(control.feed)
+        assertEquals(0.0, update(170), 0.0)
+        assertEquals(1.0, update(270), 0.0)
+        assertTrue(control.feed)
+    }
+
     @Test fun movingFeedRequiresTheCalibratedPresetAndDropsOnVisionLoss() = withFirstPulse {
         assertEquals(0.0, update(205), 0.0)
         assertFalse(control.feed)

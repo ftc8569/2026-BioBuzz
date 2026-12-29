@@ -49,6 +49,7 @@ internal class AutomaticMatchControl(
     var pinpointReady = false
         private set
     private var turretPower = 0.0
+    private var feedbackValid = true
     private var targetDegrees: Double? = null
     private var shot: MovingShot? = null
     private var motionStatus = ""
@@ -62,7 +63,14 @@ internal class AutomaticMatchControl(
 
     fun sample(nowMs: Long, frame: HubFrame? = null) {
         this.nowMs = nowMs
+        feedbackValid = true
         turret?.sample(frame)
+    }
+
+    /** Stop the turret and feed until the hubs answer, without decoding a failed packet. */
+    fun holdFeedback(nowMs: Long) {
+        this.nowMs = nowMs
+        feedbackValid = false
     }
 
     fun samplePinpointReady(streamReady: Boolean? = null): Boolean {
@@ -75,14 +83,16 @@ internal class AutomaticMatchControl(
         atSpeed: Boolean, blockerSeconds: Double, blockerClosed: Boolean
     ): Double {
         if (alliance.sample(g1.dpad_left)) red = !red
-        val reference = center.sample(g2.x) && !g1.right_bumper
+        // Leave a press pending until fresh ticks can define the center.
+        val reference = feedbackValid && center.sample(g2.x) && !g1.right_bumper
         if (reference && turret != null) control.center(turret.ticks)
 
         val release = Tuning.releaseSeconds
         val remainingRelease = pulse.remaining(nowMs, release)
         motionStatus = ""
         shot = if (shooting) solveShot(blockerSeconds + remainingRelease) else null
-        targetDegrees = shot?.turretDegrees
+        // No target also restarts the turret stall timer, so a dropout cannot latch a fault.
+        targetDegrees = if (feedbackValid) shot?.turretDegrees else null
         val signsValid = TurretHardware.validSigns(leftSign, rightSign)
         turretPower = if (turret != null && signsValid) control.track(turret.ticks, targetDegrees, calibration) else 0.0
 
@@ -99,6 +109,7 @@ internal class AutomaticMatchControl(
             detected = pollen.occupied > 0, closed = blockerClosed, release = release
         )
         status = when {
+            !feedbackValid -> "Hub read failed; turret and feed held"
             turret == null || !signsValid -> "Configure both CR turret servos and motor directions"
             control.angle(turret.ticks, calibration) == null -> "Calibrate and center turret (G2 X)"
             control.faulted -> "Turret encoder motion fault; recenter after checking feedback"

@@ -48,6 +48,11 @@ timings measure access to snapshots, not bus latency. Keep quiet and detailed
 runs separate, and compare identical driver inputs and camera availability.
 A 0.3 ms interval is an unverified target.
 
+The standard TeleOp tolerates short hub dropouts instead. It never decodes a
+fake packet. Until a good read, it holds the last sensor values, keeps driving,
+and stops the turret and automatic feed. It ends the OpMode after at least three
+consecutive failures spanning 500 ms.
+
 ### Isolating communication failures
 
 The [previous runs](performance/control-hub.md) recorded two different links

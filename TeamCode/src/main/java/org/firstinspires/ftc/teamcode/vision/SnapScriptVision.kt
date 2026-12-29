@@ -4,9 +4,11 @@ import com.qualcomm.hardware.limelightvision.Limelight3A
 import com.qualcomm.hardware.limelightvision.LLResult
 import com.bylazar.configurables.annotations.Configurable
 import dev.frozenmilk.sinister.loading.Pinned
+import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 
 @Configurable @Pinned
 class HiveVisionTuning {
@@ -97,7 +99,10 @@ internal class SnapScriptReader(private val send: (DoubleArray) -> Boolean) {
     }
 }
 
-/** Serialize camera operations so shutdown cannot outlive this session. */
+/**
+ * The worker owns every SnapScript write. A camera write can block for 15 seconds, so no lock is
+ * held across one, and Stop waits only briefly. The SDK restarts the app if Stop takes about 1 s.
+ */
 class SnapScriptVision(private val camera: Limelight3A) {
     private val worker = Executors.newSingleThreadScheduledExecutor { r ->
         Thread(r, "HIVE vision").apply { isDaemon = true }
@@ -129,7 +134,7 @@ class SnapScriptVision(private val camera: Limelight3A) {
 
     fun read() = latest.at(SnapScriptBridge.monotonicMillis())
 
-    @Synchronized private fun poll() {
+    private fun poll() {
         if (!running) return
         val frame = try {
             val now = SnapScriptBridge.monotonicMillis()
@@ -148,19 +153,36 @@ class SnapScriptVision(private val camera: Limelight3A) {
         } catch (e: Exception) {
             SnapVisionFrame(status = "Limelight: ${e.message ?: e.javaClass.simpleName}")
         }
-        latest = frame
+        // A write that returns after Stop must not replace the stopped state.
+        synchronized(this) { if (running) latest = frame }
     }
 
     @Synchronized fun stop() {
         if (!running) return
         running = false
         task?.cancel(false)
-        worker.shutdown()
         latest = SnapVisionFrame(status = "Stopped")
-        try {
+        val clearing = worker.submit {
             camera.updatePythonInputs(DoubleArray(13).apply { this[0] = 1.0 })
+        }
+        worker.shutdown()
+        try {
+            clearing.get(STOP_WAIT_MILLIS, TimeUnit.MILLISECONDS)
+        } catch (_: TimeoutException) {
+            // Drop a queued write. One already in flight ends by itself and never touches the
+            // camera's lifecycle, so it cannot stop the next OpMode's session.
+            clearing.cancel(false)
+        } catch (_: InterruptedException) {
+            clearing.cancel(false)
+            Thread.currentThread().interrupt()
+        } catch (failure: ExecutionException) {
+            throw failure.cause ?: failure
         } finally {
             camera.stop()
         }
+    }
+
+    private companion object {
+        const val STOP_WAIT_MILLIS = 250L
     }
 }
