@@ -40,11 +40,13 @@ kotlin {
 }
 
 repositories {
+    maven { url = 'https://maven.anygeneric.dev/'; content { includeGroup 'dev.anygeneric' } }
     maven { url = 'https://repo.dairy.foundation/releases' }
     maven { url = 'https://mymaven.bylazar.com/releases' }
 }
 
 dependencies {
+    implementation 'dev.anygeneric:blazeftc:0.1.68t'
     implementation project(':FtcRobotController')
     // NextFTC stays on 1.0.0: on 1.1.0, 8 TeleOp lifecycle/scheduler tests fail (BioBuzzTeleOp's
     // init block relies on 1.0.0 component ordering). Port and re-test before upgrading.

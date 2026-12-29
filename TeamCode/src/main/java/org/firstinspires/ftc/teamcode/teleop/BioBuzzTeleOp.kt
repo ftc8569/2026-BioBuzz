@@ -3,6 +3,7 @@ package org.firstinspires.ftc.teamcode.teleop
 import org.firstinspires.ftc.teamcode.diagnostics.TelemetryRefresh
 import org.firstinspires.ftc.teamcode.pedro.SnapshotLocalizer
 import org.firstinspires.ftc.teamcode.pedro.BufferedMecanum
+import org.firstinspires.ftc.teamcode.hardware.BlazePinpoint
 import org.firstinspires.ftc.teamcode.hardware.HardwareFrame
 import org.firstinspires.ftc.teamcode.hardware.BulkInputReader
 import com.bylazar.telemetry.JoinedTelemetry
@@ -44,7 +45,7 @@ import org.firstinspires.ftc.teamcode.teleop.vision.TeleOpVision
 import org.firstinspires.ftc.teamcode.teleop.vision.TeleOpAutoDog
 
 @TeleOp(name = "BioBuzz NextFTC Kotlin TeleOp")
-class BioBuzzTeleOp @JvmOverloads internal constructor(
+open class BioBuzzTeleOp @JvmOverloads internal constructor(
     private val profiler: LoopProfiler,
     private val telemetryRefresh: TelemetryRefresh,
     detailedLoggingAtStart: Boolean,
@@ -56,6 +57,9 @@ class BioBuzzTeleOp @JvmOverloads internal constructor(
     // Matches start in light logging; press gamepad1 right stick to turn detailed logging on.
     constructor() : this(LoopProfiler(), TelemetryRefresh(), detailedLoggingAtStart = false)
 
+    internal open fun createBlaze(): BlazePinpoint? = null
+    private var blaze: BlazePinpoint? = null
+    private var blazeReady = false
     private lateinit var drive: DriveSubsystem
     private lateinit var intake: IntakeSubsystem
     private lateinit var shooter: ShooterSubsystem
@@ -116,8 +120,13 @@ class BioBuzzTeleOp @JvmOverloads internal constructor(
             failure = t
             throw t
         } finally {
-            val stopFailure = attemptCleanup(failure, ::safeStop)
-            if (failure == null && stopFailure != null) throw stopFailure
+            var stopFailure = failure
+            try {
+                stopFailure = attemptCleanup(failure, ::safeStop)
+            } finally {
+                blaze?.let { stopFailure = attemptCleanup(stopFailure, it::close) }
+            }
+            if (failure == null) stopFailure?.let { throw it }
         }
     }
 
@@ -149,6 +158,12 @@ class BioBuzzTeleOp @JvmOverloads internal constructor(
         automaticMode: Boolean = MatchTeleOpTuning.enabled
     ) {
         applyLoggingMode()
+        createBlaze()?.let {
+            // Blaze switches hubs to MANUAL. Save the original modes first.
+            bulkCaching.enableManual(hardwareMap.getAll(LynxModule::class.java))
+            blaze = it
+            it.initialize(hardwareMap)
+        }
         drive = DriveSubsystem(hardwareMap)
         intake = IntakeSubsystem(hardwareMap)
         shooter = ShooterSubsystem(hardwareMap, nanoTime)
@@ -200,6 +215,7 @@ class BioBuzzTeleOp @JvmOverloads internal constructor(
         profiler.reset()
         diagnostics.resetTimings()
         profiler.measure(LoopStage.LOCATION_RESET) { pinpoint.setPose(Pose.zero()) }
+        blaze?.start(hardwareMap)
         // Manual intake assist uses the scheduled driver's request from this frame.
         driver.schedule()
         mechanisms.schedule()
@@ -242,7 +258,7 @@ class BioBuzzTeleOp @JvmOverloads internal constructor(
             else driver.hiveAutoAim.enabled || g1.dpad_right
         val now = profiler.nanoTime()
         // Keep pose history for the next shot, without an I2C transaction on each idle drive frame.
-        if (match == null || projectForAim || driver.chasing || !sampledOdometry || now - lastOdometryNanos !in 0L until 20_000_000L) {
+        if (blaze != null || match == null || projectForAim || driver.chasing || !sampledOdometry || now - lastOdometryNanos !in 0L until 20_000_000L) {
             sampleOdometryAndVision(projectForAim)
             lastOdometryNanos = profiler.nanoTime()
             sampledOdometry = true
@@ -251,13 +267,22 @@ class BioBuzzTeleOp @JvmOverloads internal constructor(
 
     private fun sampleOdometryAndVision(projectForAim: Boolean) {
         val odometryMillis = profiler.measure(LoopStage.PINPOINT) {
-            pinpoint.update()
-            val acquiredAt = visionMillis()
-            snapshotLocalizer.capture(pinpoint.state())
-            acquiredAt
+            val stream = blaze
+            if (stream == null) {
+                pinpoint.update()
+                val acquiredAt = visionMillis()
+                snapshotLocalizer.capture(pinpoint.state())
+                acquiredAt
+            } else {
+                val sample = stream.fresh()
+                blazeReady = sample != null
+                if (sample != null) snapshotLocalizer.capture(sample.state)
+                sample?.millis ?: visionMillis()
+            }
         }
         profiler.measure(LoopStage.VISION_ESTIMATES) {
-            val odometryReady = automaticMatch?.samplePinpointReady() ?: pinpointDevice?.let {
+            val streamReady = if (blaze != null) blazeReady else null
+            val odometryReady = automaticMatch?.samplePinpointReady(streamReady) ?: streamReady ?: pinpointDevice?.let {
                 it.deviceStatus == GoBildaPinpointDriver.DeviceStatus.READY
             } ?: true
             val pose = snapshotLocalizer.pose()
@@ -307,6 +332,7 @@ class BioBuzzTeleOp @JvmOverloads internal constructor(
                 )
                 diagnostics.addShooterRows(telemetry, shooter, mechanisms.shooterControls)
             }
+            if (blaze != null) telemetry.addData("Blaze Pinpoint", if (blazeReady) "READY" else "Unavailable or stale")
             if (!shooter.blockerReferenced) telemetry.addLine("Blocker unconfirmed. Confirm in INIT.")
             flowerDescorer?.let { telemetry.addData("Flower descorer (G1 Back)", it.status) }
             diagnostics.addPollenSlots(telemetry, pollenSensors)
@@ -371,4 +397,9 @@ class BioBuzzTeleOp @JvmOverloads internal constructor(
     }
 
     override fun onStop() = safeStop()
+}
+
+@TeleOp(name = "BioBuzz Blaze TeleOp", group = "Experimental")
+class BlazeTeleOp : BioBuzzTeleOp() {
+    override fun createBlaze() = BlazePinpoint { SnapScriptBridge.monotonicMillis() }
 }

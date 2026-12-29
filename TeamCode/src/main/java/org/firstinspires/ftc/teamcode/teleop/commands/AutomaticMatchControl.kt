@@ -60,8 +60,8 @@ internal class AutomaticMatchControl(
         turret?.sample()
     }
 
-    fun samplePinpointReady(): Boolean {
-        pinpointReady = pinpoint.deviceStatus == GoBildaPinpointDriver.DeviceStatus.READY
+    fun samplePinpointReady(streamReady: Boolean? = null): Boolean {
+        pinpointReady = streamReady ?: (pinpoint.deviceStatus == GoBildaPinpointDriver.DeviceStatus.READY)
         return pinpointReady
     }
 
