@@ -88,3 +88,13 @@ By 14:11:55.186 the first detailed report counted 46,346 control frames,
 This implies roughly 0.51 ms per control frame across that mixed interval,
 including the stall and fallback. No detailed pre-stall timing window was
 recorded. Frames could reuse recent sensor packets across multiple iterations.
+
+### Synchronous baseline on the SDK-only APK
+
+On December 29, 2026, build `8cea7d5` ran **BioBuzz NextFTC Kotlin TeleOp**
+with the original shooter preset. The [sdk-sync-8cea7d5 windows](control-hub.csv)
+span 14:45:35.151 through 14:47:09.558. The 91 detailed windows covered
+8,313 loops with an 11.49 ms mean, 31.19 ms median window p95 and 60.02 ms
+maximum. The webcam failed to open. The log showed no Pinpoint timeout,
+hub disconnect or uncaught exception through Stop. This run did not exercise
+the asynchronous reader or the subsequent 1,850 RPM default.
