@@ -2,6 +2,8 @@
 
 Measured on December 29, 2026 on an Apple M1 Pro, macOS 26.6.2 arm64. The integrated Sideswipe controller at `ce4336d` is the baseline. The final desktop and JVM measurements use `fe8712e`. The Android controller now uses Kotlin throughout TeamCode. Converting the remaining 23 Java source files and consolidating shared logic kept all 25 named OpModes. The [Blood implementation](../../blood/README.md) runs locally as an independent desktop executable.
 
+A separate Control Hub test observed a 5.8% shorter mean loop interval in the final Kotlin run with detailed telemetry enabled. [Control Hub comparison](control-hub.md)
+
 ## Results
 
 These are per-frame **CPU workload timings on a development Mac**. A frame here is one iteration of the named calculation. SDK transactions, motors, real camera exposure and decoding, telemetry transmission, network latency and Android scheduling are outside the measurement. The workloads run at different rates and some are alternatives. Adding the rows would give a misleading estimate of loop time. See [loop profiling](../loop-profiling.md) for the separate interval and work metrics.
