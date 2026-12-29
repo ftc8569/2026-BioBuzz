@@ -53,7 +53,7 @@ come from the chessboard calibration in BioBuzzAutoDog, about 117 degrees wide.
 | Hold A + B | Same, but spin slowly while there is no target |
 | Sticks, A released | Normal manual drive |
 
-The robot also stops if no camera frame has arrived for 250 ms (`maxTargetAgeS`).
+A target expires 250 ms after image capture by default (`maxTargetAgeS`). Processing an old frame cannot extend its lifetime. Laptop targets need both a recent capture timestamp and a recent local packet receipt. Future timestamps and nonfinite predictions are ignored.
 The speed caps start low (forward 0.35, turn 0.40).
 
 ## Running it

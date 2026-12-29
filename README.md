@@ -28,6 +28,8 @@ Silicon, rerun lint with the following JVM workaround.
 
 The camera tests use the packages in [tools/hive_camera/requirements.txt](tools/hive_camera/requirements.txt). These checks run on the development computer. The unit tests include a simulation of every autonomous routine and the match TeleOp. `tools/sim/replay.sh` shows those runs in a browser and `tools/sim/drive.sh` lets you drive the simulated robot. See [Simulation](docs/simulation.md) for what it models and what it cannot tell you. See [AGENTS.md](AGENTS.md) for the robot access restrictions.
 
+The [desktop performance report](docs/performance/README.md) compares the integrated controller, the [Blood desktop port](blood/README.md), and the Kotlin rewrite with identical replay inputs. Run `python3 tools/bench/report.py` to check the saved traces and print the tables.
+
 ## Code map
 
 | Path | Responsibility |
