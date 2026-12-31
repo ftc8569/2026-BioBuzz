@@ -45,6 +45,9 @@ abstract class GuardedAuto : OpMode() {
     /** Closes what a subclass opened besides the follower, intake and shooter. Runs after the motors are stopped. */
     protected open fun releaseAuto() {}
 
+    /** Runs over and over between INIT and START, for checks and telemetry. Must not move anything. */
+    protected open fun updateInit() {}
+
     protected val routineRunning: Boolean get() = routine != null
 
     // Each iterative auto owns a single root. Keep callbacks inside the guarded OpMode phases.
@@ -150,6 +153,7 @@ abstract class GuardedAuto : OpMode() {
             shooter?.let {
                 it.sampleBlockerReference(gamepad2?.y == true)
                 telemetry.addData("Blocker reference", if (it.blockerReferenced) "Closed confirmed" else BLOCKER_REFERENCE_PROMPT)
+                updateInit()
                 telemetry.update()
             }
         }

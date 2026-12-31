@@ -106,11 +106,13 @@ internal class FlywheelControl {
     }
 
     var useTeleOpSpeedTolerance = false
+    /** RPM added to the window, for an auto that would otherwise keep its balls. */
+    var extraSpeedTolerance = 0.0
 
     private fun qualify(rpm: Double, target: Double) {
         // Unloaded 800 RPM trials reported samples from 771 to 857 RPM at speed.
         val tolerance = if (useTeleOpSpeedTolerance) minOf(60.0, target * 0.075) else target * 0.01
-        atSpeed = target > 0.0 && abs(target - rpm) <= tolerance
+        atSpeed = target > 0.0 && abs(target - rpm) <= tolerance + extraSpeedTolerance
         // A ball can slow the flywheel. Keep feeding until release, reset or invalid feedback.
         feedReady = rpm.isFinite() && (feedReady || atSpeed)
         feedReadiness = if (feedReady) "Feeding latched: target speed reached" else "Waiting for flywheel 1 RPM"

@@ -185,7 +185,7 @@ open class BioBuzzTeleOp @JvmOverloads internal constructor(
         bulkCaching.enableManual(hubs)
         val shooterEncoders = listOf(shooter.primaryEncoder, shooter.flywheels[1])
         val diagnosticMotors = if (automaticMode) shooterEncoders else shooterEncoders + drive.motors.drop(1)
-        vision = TeleOpVision(findCamera(), visionMillis)
+        vision = TeleOpVision(findCamera(), clockMillis = visionMillis)
         autoDog = findBallCamera()
         pollenSensors = PollenSensors(hardwareMap, MatchTeleOpTuning.useFourthBeam)
         if (automaticMode) {

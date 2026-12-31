@@ -44,6 +44,7 @@ The [desktop performance report](docs/performance/README.md) compares the integr
 | [Diagnostics](TeamCode/src/main/java/org/firstinspires/ftc/teamcode/diagnostics) | Loop timing and telemetry cadence |
 | [TeleOp diagnostics](TeamCode/src/main/java/org/firstinspires/ftc/teamcode/teleop/diagnostics) | Diagnostic OpModes and match telemetry formatting |
 | [Autonomous](TeamCode/src/main/java/org/firstinspires/ftc/teamcode/autos) | Preload close/far, auto dog test, and timed-move routines, with shared guarded lifecycle |
+| [Backup tip autos](docs/simulation.md#backup-tip-autos) | Two set routes for two TIPS without the auto dog, red and blue |
 | [Older autonomous routes](TeamCode/src/main/java/org/firstinspires/ftc/teamcode/autos/old) | Basic red/blue, collection, and backup routes |
 | [Pedro](TeamCode/src/main/java/org/firstinspires/ftc/teamcode/pedro) | Pinpoint localization, path following, and tuning |
 | [Vision](TeamCode/src/main/java/org/firstinspires/ftc/teamcode/vision) | Limelight SnapScript input, clock synchronization, and pose estimation |

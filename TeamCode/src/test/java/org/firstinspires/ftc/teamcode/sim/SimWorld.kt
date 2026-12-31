@@ -52,6 +52,8 @@ data class SimParams(
     val batteryOpenVolts: Double = 13.0,
     val batteryOhms: Double = 0.03,      // GUESS
     val shooterRpmPerVolt: Double = 1 / 0.00240, // The team's estimated kV. Not characterized.
+    /** V before the flywheels turn at all. 3.55 on the rebuilt shooter (docs/control/data/flywheel-2026-12-30). */
+    val shooterStaticVolts: Double = 0.0,
     val shooterTau: Double = 0.60,       // GUESS: the real flywheel's inertia is not measured
     val shotDropFraction: Double = 0.10, // GUESS: speed a ball takes from the wheels
     /** GUESS: in, the height the ball leaves the shooter at. */
@@ -66,6 +68,9 @@ data class SimParams(
      * HIVE. The TeleOp's own aim setting (HiveAimTuning.shooterYawLeftDegrees) is 0, which contradicts this.
      */
     val shooterYawDeg: Double = 180.0,
+    /** The turret's servos turn the shooter. Off for the OpModes that are simulated with a centered turret. */
+    val turretTurns: Boolean = false,
+    val turretDegreesPerSecond: Double = 412.0, // GUESS: MatchTeleOpTuning's 1000 ms for the full stroke
     /**
      * GUESS, calibrated: ball speed in in/s per flywheel RPM, so that the team's preset RPM from red's far
      * parking start goes through the middle of the mouth (see [SimField.calibratedSpeedPerRpm]). It assumes the
@@ -200,6 +205,14 @@ class SimWorld(val params: SimParams, start: SimPose, balls: List<SimBall> = emp
     private var shooterTicks = 0.0
     private val tickHistory = ArrayDeque<Double>()
     var blockerCommand: Double? = null
+    /** Last positions written to the flower descorer's servos. */
+    val flowerServos = mutableMapOf<String, Double>()
+    /** Last position written to the hood. The simulated shot does not depend on it. */
+    var hoodCommand: Double? = null
+    /** Servo command of the turret pair, null without PWM. Center 0.5; a larger one turns clockwise (docs/hive-vision.md). */
+    var turretCommand: Double? = null
+    /** Degrees counterclockwise from the robot's front. */
+    var turretDegrees = 0.0; private set
     /** 0 closed to 1 open. The servo stays where it is until it is commanded. */
     var blocker = 0.0; private set
     private var feeding = 0.0
@@ -302,6 +315,7 @@ class SimWorld(val params: SimParams, start: SimPose, balls: List<SimBall> = emp
         stepBattery()
         stepDrive()
         stepShooter()
+        if (params.turretTurns) stepTurret()
         stepIntake()
         pushBalls()
         if (flying.isNotEmpty()) land()
@@ -473,7 +487,7 @@ class SimWorld(val params: SimParams, start: SimPose, balls: List<SimBall> = emp
 
     private fun stepShooter() {
         val u = (shooter1.work + shooter2.work) / 2
-        val free = u * volts * params.shooterRpmPerVolt
+        val free = max(0.0, abs(u) * volts - params.shooterStaticVolts) * sign(u) * params.shooterRpmPerVolt
         // Both flywheels float at zero power, so they coast down about four times slower.
         rpm += (free - rpm) / (if (u == 0.0) 4 * params.shooterTau else params.shooterTau) * STEP
         shooterTicks += rpm / 60 * TICKS_PER_REV * STEP
@@ -483,6 +497,11 @@ class SimWorld(val params: SimParams, start: SimPose, balls: List<SimBall> = emp
             val target = ((BLOCKER_CLOSED - it) / (BLOCKER_CLOSED - BLOCKER_OPEN)).coerceIn(0.0, 1.0)
             blocker += (target - blocker).coerceIn(-STEP / params.servoSeconds, STEP / params.servoSeconds)
         }
+    }
+
+    private fun stepTurret() {
+        val target = (0.5 - (turretCommand ?: return)) * 412.07
+        turretDegrees += (target - turretDegrees).coerceIn(-STEP * params.turretDegreesPerSecond, STEP * params.turretDegreesPerSecond)
     }
 
     private fun stepIntake() {
@@ -521,7 +540,7 @@ class SimWorld(val params: SimParams, start: SimPose, balls: List<SimBall> = emp
     internal fun launch(rpm: Double) {
         val speed = params.shotSpeedPerRpm * rpm
         val up = Math.toRadians(params.launchAngleDeg)
-        val aim = ph + Math.toRadians(params.shooterYawDeg)
+        val aim = ph + Math.toRadians(params.shooterYawDeg + turretDegrees)
         val horizontal = speed * cos(up)
         val c = cos(ph); val s = sin(ph)
         val fx = horizontal * cos(aim) + c * vx - s * vy

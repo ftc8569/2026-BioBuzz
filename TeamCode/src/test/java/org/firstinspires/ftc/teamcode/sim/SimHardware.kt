@@ -39,7 +39,7 @@ internal object Unlisted
  */
 data class SimRobotConfig(val missing: Set<String> = emptySet(), val ballCamera: Boolean = false, val beams: Boolean = true)
 
-/** Sideswipe wiring connected to a [SimWorld]. The turret stays centered. */
+/** Sideswipe wiring connected to a [SimWorld]. The turret turns with [SimParams.turretTurns]. */
 class SimHardware(private val world: SimWorld, private val config: SimRobotConfig = SimRobotConfig()) {
     /** The largest power ever written to each motor, so that a motor that moved and came back to 0 shows. */
     val peakPower = world.motors.keys.associateWith { 0.0 }.toMutableMap()
@@ -94,8 +94,31 @@ class SimHardware(private val world: SimWorld, private val config: SimRobotConfi
     }
 
     private val motors = world.motors.mapValues { motor(it.value) }
-    private val turretLeft: ServoImplEx = device { Unlisted }
-    private val turretRight: ServoImplEx = device { Unlisted }
+    private fun turretServo(name: String): ServoImplEx = device {
+        when (it.method.name) {
+            "setPosition" -> {
+                val position = it.getArgument<Double>(0)
+                turretServos[name] = position
+                // Both servos drive one ring: they must agree.
+                if (turretServos.size == 2 && turretServos.values.distinct().size == 1) world.turretCommand = position
+                null
+            }
+            "setPwmDisable" -> { turretServos.remove(name); world.turretCommand = null; null }
+            else -> Unlisted
+        }
+    }
+    private val turretServos = mutableMapOf<String, Double>()
+    private val turretLeft = turretServo("turretLeft")
+    private val turretRight = turretServo("turretRight")
+    /** Last position written to the hood, null while it has no PWM. */
+    var hoodCommand: Double? = null; private set
+    private val hood: ServoImplEx = device {
+        when (it.method.name) {
+            "setPosition" -> { hoodCommand = it.getArgument(0); world.hoodCommand = hoodCommand; null }
+            "setPwmDisable" -> { hoodCommand = null; null }
+            else -> Unlisted
+        }
+    }
     private val beams = (1..4).associate { slot ->
         "pollen$slot" to device<DigitalChannel> {
             if (it.method.name == "getState") world.hopper < slot else Unlisted
@@ -108,6 +131,15 @@ class SimHardware(private val world: SimWorld, private val config: SimRobotConfi
             else -> Unlisted
         }
     }
+
+    private fun flowerServo(name: String): ServoImplEx = device {
+        when (it.method.name) {
+            "setPosition" -> { world.flowerServos[name] = it.getArgument(0); null }
+            "getPosition" -> world.flowerServos[name] ?: 0.0
+            else -> Unlisted
+        }
+    }
+    private val flowerServos = listOf("flowerLeft", "flowerRight").associateWith(::flowerServo)
 
     /**
      * BatteryVoltageMonitor polls from its own thread on the wall clock. It gets the value of the
@@ -161,6 +193,8 @@ class SimHardware(private val world: SimWorld, private val config: SimRobotConfi
             "cam" -> if (config.ballCamera) webcam else null
             "turretLeft" -> turretLeft
             "turretRight" -> turretRight
+            "hood" -> hood
+            "flowerLeft", "flowerRight" -> flowerServos[name]
             else -> if (config.beams) beams[name] else null
         }
         return found?.takeIf(type::isInstance)

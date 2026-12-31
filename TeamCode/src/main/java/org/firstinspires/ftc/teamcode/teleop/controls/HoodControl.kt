@@ -18,6 +18,12 @@ internal class HoodControl private constructor(private val servo: Servo) {
         if (!preview) commit()
     }
 
+    /** For autos: a set position, clamped to the mechanical limits. */
+    fun hold(position: Double) {
+        hundredths = Math.round(position * 100).toInt().coerceIn(VERTICAL, HORIZONTAL)
+        commit()
+    }
+
     fun update(pad: ControlSnapshot, apply: Boolean = false, release: Boolean = false) {
         val delta = step(pad)
         val pressed = jog.sample(delta != 0)

@@ -1,6 +1,7 @@
 package org.firstinspires.ftc.teamcode.commands
 
 import com.pedropathing.follower.Follower
+import com.pedropathing.math.Pose
 import dev.nextftc.core.commands.Command
 import org.firstinspires.ftc.teamcode.subsystems.IntakeSubsystem
 import org.firstinspires.ftc.teamcode.subsystems.ShooterSubsystem
@@ -19,7 +20,15 @@ class ShootCommand @JvmOverloads constructor(
     private val onTimeout: Runnable = Runnable {},
     private val profile: Profile = Profile.COLLECTION,
     private val aimReady: BooleanSupplier = BooleanSupplier { false },
-    private val stopAim: Runnable = Runnable {}
+    private val stopAim: Runnable = Runnable {},
+    /** The longest feed, asked when the shot starts. */
+    private val transferNanos: () -> Long = { profile.transferNanos },
+    /** Ends the feed early, for instance when the storage beams see no more balls. Asked only while feeding. */
+    private val feedDone: BooleanSupplier = BooleanSupplier { false },
+    /** Where to hold while shooting. null: wherever the robot is when the shot starts. */
+    private val holdAt: Pose? = null,
+    /** From the open command to the first feed. TeleOp waits 700 ms for the blocker's full stroke. */
+    private val blockerOpenNanos: Long = 200_000_000L
 ) : Command() {
     enum class Profile(val transferNanos: Long, val holdPose: Boolean) {
         COLLECTION(1_000_000_000L, true),
@@ -38,14 +47,14 @@ class ShootCommand @JvmOverloads constructor(
 
     override fun start() {
         result = Result.RUNNING
-        shotTiming = AutoShotTiming(profile.transferNanos, nanoTime())
-        blockerDelay = BlockerFeedDelay(nanoTime = nanoTime)
+        shotTiming = AutoShotTiming(transferNanos(), nanoTime())
+        blockerDelay = BlockerFeedDelay(openTravelNanos = blockerOpenNanos, nanoTime = nanoTime)
         if (profile.holdPose) stopAll()
         shooter.permitBlocker(false)
         shooter.startBlockerControl()
         if (profile.holdPose) {
             shooter.setControlMode(ControlMode.VELOCITY_LQR)
-            follower.hold(follower.pose())
+            follower.hold(holdAt ?: follower.pose())
         } else {
             follower.stop()
         }
@@ -61,6 +70,7 @@ class ShootCommand @JvmOverloads constructor(
         val feedPower = if (profile == Profile.COLLECTION) 1.0 else power
         val transferPower = blockerDelay.apply(if (open && shooter.feedReady) feedPower else 0.0, open)
         result = shotTiming.update(nanoTime(), transferPower)
+        if (result == Result.RUNNING && transferPower > 0.0 && feedDone.asBoolean) result = Result.COMPLETE
         if (isDone) {
             stopAll()
             if (result == Result.TIMED_OUT) onTimeout.run()

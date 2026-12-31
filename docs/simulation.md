@@ -45,6 +45,25 @@ To repeat just this check without replacing the historical all-route data, run t
 SIM_STRESS_ONLY=BioBuzzRed1_5 SIM_STRESS_JSON="$PWD/TeamCode/build/sim/collection-stress.json" tools/sim/stress.sh 200 1228
 ```
 
+## Backup tip autos
+
+Four OpModes in the group **Backup**, for a match day without the auto dog. Nothing here has run on a robot.
+
+| OpMode | Route |
+| --- | --- |
+| Backup A RED / BLUE | Launch 4, garden, launch, rear FLOWER, launch, (alliance-wall FLOWER, launch), park |
+| Backup B RED / BLUE | Launch 4, alliance-wall FLOWER, launch, rear FLOWER, launch, (garden, launch), park |
+
+The step in brackets runs only if there is time. From START to the end `HiveTracker` keeps the turret on the raised CELL: by the robot's pose, corrected by the Limelight by up to `cameraCorrectionDegrees`. No turret angles have to be measured.
+
+Before the first run:
+
+1. Place the robot with its **back** flat on the audience wall (blue: the far wall) and the intake toward the HIVE. The other shooting autos start the other way round.
+2. Turret facing the intake at servo center, flower descorer bar up, blocker closed and confirmed with G2 Y. INIT telemetry says what is missing.
+3. Check the values in `TipAutoTuning`: `shooterRpm` 2500, `hoodPosition` 0.60, `feedS`, `startY`.
+
+`TipAutoSimTest` runs them with assumptions of its own: 2500 RPM scores from both spots, balls leave to the front, and a FLOWER gives one ball every 0.3 s with the bar down.
+
 ## What is real and what is simulated
 
 Real: every match autonomous OpMode, the match TeleOp from INIT to STOP, their commands and subsystems, Pedro's follower and path math, the shooter controller, the ball detector and tracker, the ball camera's exposure lock, and the chase. Simulated: the motors, the blocker servo, the Pinpoint, the battery, the hub, the cameras' pictures, the balls, the FIELD, and the clock (also Pedro's).

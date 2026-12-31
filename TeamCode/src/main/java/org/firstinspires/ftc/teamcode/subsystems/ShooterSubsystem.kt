@@ -74,6 +74,12 @@ class ShooterSubsystem(
         startBlockerControl()
     }
 
+    /** The rebuilt flywheels' reading wanders by more than the autos' 1% window at a steady speed. */
+    internal fun useTeleOpSpeedTolerance(extraRpm: Double = 0.0) {
+        control.useTeleOpSpeedTolerance = true
+        control.extraSpeedTolerance = extraRpm
+    }
+
     /** Leave the servo untouched during INIT; close it when the OpMode starts. */
     fun startBlockerControl() {
         if (blockerControlStarted) return

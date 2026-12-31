@@ -18,10 +18,8 @@ internal class FlowerDescorer private constructor(
 
     fun start(button: Boolean) {
         // The operator starts TeleOp with both flowers physically retracted.
-        requested = Pose.RETRACTED
-        left.confirmPosition(requested.left)
-        right.confirmPosition(requested.right)
         previousButton = button
+        startRetracted()
         update(button)
     }
 
@@ -30,6 +28,22 @@ internal class FlowerDescorer private constructor(
             requested = if (requested == Pose.DEPLOYED) Pose.RETRACTED else Pose.DEPLOYED
         }
         previousButton = button
+        move()
+    }
+
+    /** For an auto, which has no button: the bar is physically retracted when it starts. */
+    fun startRetracted() {
+        requested = Pose.RETRACTED
+        left.confirmPosition(requested.left)
+        right.confirmPosition(requested.right)
+    }
+
+    fun request(deployed: Boolean) {
+        requested = if (deployed) Pose.DEPLOYED else Pose.RETRACTED
+    }
+
+    /** One step toward the requested position. Call every loop. */
+    fun move() {
         left.update(requested.left)
         right.update(requested.right)
     }

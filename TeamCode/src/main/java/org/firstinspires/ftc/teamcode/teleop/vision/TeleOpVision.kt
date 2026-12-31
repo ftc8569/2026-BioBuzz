@@ -13,6 +13,8 @@ import kotlin.math.sin
 /** Sample SnapScript once per control frame and project it against the driver's odometry. */
 internal class TeleOpVision(
     private val camera: SnapScriptVision?,
+    /** The HIVE behind [redBearing]. TeleOp follows red. The backup autos follow their own alliance's. */
+    private val color: HiveColor = HiveColor.RED,
     private val clockMillis: () -> Double = { SnapScriptBridge.monotonicMillis() }
 ) {
     private val fusion = VisionOdometryFusion(autoAlign = HiveVisionTuning.odometryStartXInches == 0.0 &&
@@ -31,9 +33,12 @@ internal class TeleOpVision(
                              val x: Double, val y: Double)
     private var previousSight: Sight? = null
     private var tracked: Sight? = null
+    /** Which raised CELL [redBearing] points at, or null without a confirmed one. */
+    val trackedAudienceSide: Boolean? get() = tracked?.audience
+    private fun angleOf(packet: SnapScriptPacket?) = if (color == HiveColor.RED) packet?.redAngle else packet?.blueAngle
     var redUsingMemory = false
         private set
-    private val redCenter = HiveFieldModel.cellCenters(true, 0.0).let { (a, b) -> (a + b) * .5 }
+    private val redCenter = HiveFieldModel.cellCenters(color == HiveColor.RED, 0.0).let { (a, b) -> (a + b) * .5 }
     val redCenterBearing: Double?
         get() {
             if (!pinpointReady || !fusion.alignedToCamera || turretYaw == null) return null
@@ -135,13 +140,13 @@ internal class TeleOpVision(
             sampleMillis, odometry, timed.takeUnless { localizationPaused || belowFloor }, HiveVisionTuning.fusionGain,
             projectForAim, now, correctHeading = yaw == 0.0 || !fusion.alignedToCamera
         )
-        val upper = if (fresh) packet?.redAngle?.let { HiveAutoAim.upperLip(HiveColor.RED, it) } else null
+        val upper = if (fresh) angleOf(packet)?.let { HiveAutoAim.upperLip(color, it) } else null
         val timingUnknown = timed == null || timed.uncertaintyMillis > HiveVisionTuning.maxClockUncertaintyMs
         val capture = if (timingUnknown) {
             // Without sync, drain buffered frames and use receipt-time odometry.
             if (sample.receivedMillis >= resumeCaptureMillis + 250.0) fusion.odometryAt(sample.receivedMillis) else null
         } else if (timed.timingError(now) == null) fusion.odometryAt(timed.captureMillis) else null
-        if (odometry == null || yaw == null || (fresh && packet?.redAngle != null && upper == null)) {
+        if (odometry == null || yaw == null || (fresh && angleOf(packet) != null && upper == null)) {
             clearRedAim()
         } else {
             if (upper != null && packet != null) {

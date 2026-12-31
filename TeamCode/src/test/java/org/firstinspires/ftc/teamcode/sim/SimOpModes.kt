@@ -75,7 +75,7 @@ private fun pedroOnSimulatedTime(nanos: () -> Long): MockedStatic<Constants> = m
 
 /** Runs a real autonomous OpMode, with the real Pedro follower, on simulated hardware. */
 class SimAuto(
-    private val type: Class<out GuardedAuto>,
+    val type: Class<out GuardedAuto>,
     private val params: SimParams = SimParams(),
     private val balls: List<SimBall> = emptyList(),
     /** Where the robot really stands, relative to where the OpMode believes it starts (robot frame). */
