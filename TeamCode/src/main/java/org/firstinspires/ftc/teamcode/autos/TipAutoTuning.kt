@@ -16,8 +16,8 @@ class TipAutoTuning {
         @JvmField @Volatile var shooterRpm = 2500.0
         /** Hood servo, 0.40 (steep) to 0.82 (flat). TeleOp starts at 0.60 too. */
         @JvmField @Volatile var hoodPosition = 0.60
-        /** The most the camera may correct the aim that comes from the pose. 0: camera off. */
-        @JvmField @Volatile var cameraCorrectionDegrees = 6.0
+        /** The most the camera may correct the aim that comes from the pose. 0: camera off. Untested; try 6 once pose aim scores. */
+        @JvmField @Volatile var cameraCorrectionDegrees = 0.0
         /** The blocker's full stroke, as TeleOp waits for it. */
         @JvmField @Volatile var blockerOpenMillis = 700L
         /** The longest feed for 4 POLLEN. It ends sooner when the storage beams see the robot empty. */

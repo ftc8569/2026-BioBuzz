@@ -54,7 +54,7 @@ Four OpModes in the group **Backup**, for a match day without the auto dog. Noth
 | Backup A RED / BLUE | Launch 4, garden, launch, rear FLOWER, launch, (alliance-wall FLOWER, launch), park |
 | Backup B RED / BLUE | Launch 4, alliance-wall FLOWER, launch, rear FLOWER, launch, (garden, launch), park |
 
-The step in brackets runs only if there is time. From START to the end `HiveTracker` keeps the turret on the raised CELL: by the robot's pose, corrected by the Limelight by up to `cameraCorrectionDegrees`. No turret angles have to be measured.
+The step in brackets runs only if there is time. From START to the end `HiveTracker` keeps the turret on the raised CELL: by the robot's pose, optionally corrected by the Limelight by up to `cameraCorrectionDegrees` (0, off, by default). No turret angles have to be measured.
 
 Before the first run:
 
