@@ -64,7 +64,7 @@ internal class FlywheelTrialCapture(
             temporary.bufferedWriter().use { writer ->
                 writer.write("""{"schema_version":1,"trial_id":"$id","source":"diagnostic","end":"${end.name}","stopped_seconds":${elapsedSeconds(stoppedNanos)},"settings":{""")
                 writer.write(""""target_rpm":${settings.targetRpm},"duration_seconds":${settings.durationSeconds},"trim_gain":${settings.trimGain},"controller":{""")
-                writer.write(""""kV":${model.kV},"kA":${model.kA},"rpm_tolerance":${model.rpmTolerance},"voltage_tolerance":${model.voltageTolerance}}},""")
+                writer.write(""""kV":${model.kV},"kA":${model.kA},"rpm_tolerance":${model.rpmTolerance},"voltage_tolerance":${model.voltageTolerance},"static_volts":${model.staticVolts}}},""")
                 writer.write(""""columns":["time_seconds","rpm","duty","battery_volts","battery_valid","requested_volts","trim_volts","control_dt_seconds"],"frames":[""")
                 for (index in 0 until size) {
                     if (index > 0) writer.write(",")

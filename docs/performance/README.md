@@ -44,7 +44,12 @@ The raw-tag solver is an alternate localization path. The regular match path con
 
 ## Checks and interpretation
 
-The control and match replays explicitly start at the original 3,240 RPM in both languages. Live match controls start at 1,850 RPM. Keep replay inputs fixed when tuning match presets so the recorded motor outputs remain comparable.
+The control and match replays explicitly start at the original 3,240 RPM in both languages. Live match controls start at 1,642.5 RPM. Keep replay inputs fixed when tuning match presets so the recorded motor outputs remain comparable.
+
+In the chassis replay, B is held on frames 56–60 with zero measured RPM.
+The blocker stays at 0.0 while the trigger runs the intake. On frame 148
+the encoder reaches 1,512 ticks/s (3,240 RPM) and the blocker moves to 0.92.
+Feeding starts 28 × 25 ms frames later. Frame numbers start at zero.
 
 The JVM runners use the [production TeamCode algorithms](../../TeamCode/src/main/java/org/firstinspires/ftc/teamcode) and [fixed inputs](../../TeamCode/src/test/java/org/firstinspires/ftc/teamcode/bench). Blood independently implements those inputs and computations. Prefix checks compare the cumulative numeric result after each of 1,288 frame prefixes, with absolute tolerance 1e-8 and relative tolerance 1e-10. A checksum does not cover every intermediate value. Both final implementations passed. The largest absolute difference across all prefixes was 4.55e-13. The runner separately checks [recorded actuator values](actuators.json) from 220 control frames and one Stop frame in each of the two match modes. All 442 rows compare four drive motors, two flywheels, two intake motors and the blocker. Both implementations matched every recorded port. Camera tracking and turret motion have separate tests.
 
@@ -81,15 +86,17 @@ SIM_STRESS_THREADS=1 SIM_STRESS_ONLY=BioBuzzRed1_5 \
 
 ## Reproduce
 
-From the repository root with the Android SDK, JDK 17 and Blood installed, run the following local commands. The saved comparison can be printed with Python alone.
+The saved comparison covers the former continuous-rotation turret. Its
+`mech` trace includes motor power and encoder feedback. Current controllers
+emit servo position and timed readiness, so use a fresh JVM trace to verify
+Blood. The saved comparison can still be printed with Python alone.
 
 ```sh
 python3 tools/bench/report.py
 export JAVA_HOME=$(/usr/libexec/java_home -v 17)
 mkdir -p TeamCode/build/bench
-python3 tools/bench/run.py blood TeamCode/build/bench/native.json --reference docs/performance/baseline.json
-python3 tools/bench/run.py jvm TeamCode/build/bench/final.json --reference docs/performance/baseline.json
-python3 tools/bench/report.py --blood TeamCode/build/bench/native.json --kotlin TeamCode/build/bench/final.json
+python3 tools/bench/run.py jvm TeamCode/build/bench/final.json
+python3 tools/bench/run.py blood TeamCode/build/bench/native.json --reference TeamCode/build/bench/final.json
 ```
 
 To measure the original controller, use a separate worktree at `6e257e2`. That commit adds the benchmark and actuator fixtures to the unchanged `ce4336d` production sources. Configure the same SDK path there, then run the original JVM harness with the same JDK. Keep the reference files separate from new output.

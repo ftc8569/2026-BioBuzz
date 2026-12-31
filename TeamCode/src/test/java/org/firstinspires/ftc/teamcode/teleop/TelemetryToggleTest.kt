@@ -21,6 +21,11 @@ class TelemetryToggleTest {
         verify(r.telemetry, times(4)).addData(eq("Loop interval (ms)"), eq("%.2f"), anyDouble())
         verify(r.telemetry, times(4)).addData("Pollen slots (1=flywheel -> 4=intake)", "[?] [?] [?] [?]")
         verify(r.telemetry, times(4)).addData("Beam legend", "[X] occupied | [ ] empty | [?] unknown")
+        verify(r.telemetry, times(4)).addData("Red HIVE", "Not visible | Last: unknown")
+        verify(r.telemetry, times(4)).addData("Blue HIVE", "Not visible | Last: unknown")
+        verify(r.telemetry, times(4)).addData(eq("Field (in, deg)"), eq("%s | %.1f / %.1f / %.1f"),
+            eq("Pinpoint only"), anyDouble(), anyDouble(), anyDouble())
+        verify(r.telemetry, times(4)).addData("Blocker", "Closed")
         verify(r.telemetry, times(4)).update()
         verifyNoMoreInteractions(r.telemetry)
     }

@@ -53,74 +53,49 @@ pub fn MechPollen.full(p: MechPollen) -> bool {
 
 @derive(Copy)
 pub struct MechCalibration {
-    pub ticks_per_turn: f64
-    pub encoder_sign: i64
-    pub min_degrees: f64
-    pub max_degrees: f64
+    pub min_degrees: f64 = -208.35
+    pub max_degrees: f64 = 208.35
+    pub full_travel_ms: i64 = 1000
 }
 
 pub fn MechCalibration.valid(c: MechCalibration) -> bool {
-    mech_positive(c.ticks_per_turn) && (c.encoder_sign == 1 || c.encoder_sign == -1) &&
-        c.min_degrees >= -180.0 && c.min_degrees <= -5.0 &&
-        c.max_degrees >= 5.0 && c.max_degrees <= 180.0
+    c.min_degrees >= -208.35 && c.min_degrees <= 0.0 && c.max_degrees >= 0.0 &&
+        c.max_degrees <= 208.35 && c.min_degrees < c.max_degrees && c.full_travel_ms >= 1 && c.full_travel_ms <= 60000
+}
+
+pub fn MechCalibration.position(c: MechCalibration, degrees: f64) -> Option<f64> {
+    if !c.valid() || !finite(degrees) || degrees < c.min_degrees || degrees > c.max_degrees { return .None }
+    .Some(0.5 + degrees / 416.7)
 }
 
 @derive(Copy)
 pub struct MechTurret {
-    pub center_ticks: Option<i32> = .None
-    pub ready: bool = false
-    pub faulted: bool = false
-    pub motion_ms: i64 = 0
-    pub motion_angle: f64 = 0.0
-    pub direction: i64 = 0
+    pub last: Option<f64> = .None
+    pub settled_at: i64 = 0
 }
 
-pub fn MechTurret.center(mut t: MechTurret, ticks: i32) {
-    t = MechTurret { center_ticks: .Some(ticks) }
+pub fn MechTurret.bearing(t: MechTurret, degrees: f64, c: MechCalibration) -> f64 {
+    let alternate = if degrees < 0.0 { degrees + 360.0 } else { degrees - 360.0 }
+    let prior = ((t.last ?? 0.5) - 0.5) * 416.7
+    if c.position(alternate).is_some() &&
+       (c.position(degrees).is_none() || abs64(alternate - prior) < abs64(degrees - prior)) { alternate } else { degrees }
 }
 
-pub fn MechTurret.angle(t: MechTurret, ticks: i32, c: MechCalibration) -> Option<f64> {
-    let .Some(center) = t.center_ticks else { return .None }
-    if !c.valid() { return .None }
-    let angle = ((ticks.to_i64() - center.to_i64()) * c.encoder_sign).to_f64() * 360.0 / c.ticks_per_turn
-    if finite(angle) { .Some(angle) } else { .None }
+pub fn MechTurret.target(t: MechTurret, degrees: f64, c: MechCalibration) -> Option<f64> {
+    let .Some(value) = c.position(degrees) else { return .None }
+    if t.last is .Some(last) && value != 0.0 && value != 1.0 && abs64(value - last) * 416.7 <= 2.0 { return t.last }
+    .Some(value)
 }
 
-pub fn MechTurret.jog(t: MechTurret, ticks: i32, direction: i64, c: MechCalibration) -> f64 {
-    let .Some(angle) = t.angle(ticks, c) else { return 0.0 }
-    if t.faulted { return 0.0 }
-    if direction < 0 && angle > c.min_degrees { return -0.12 }
-    if direction > 0 && angle < c.max_degrees { return 0.12 }
-    0.0
+pub fn MechTurret.ready(t: MechTurret, target: Option<f64>, now: i64) -> bool {
+    target.is_some() && target == t.last && now >= t.settled_at
 }
 
-pub fn MechTurret.track(mut t: MechTurret, ticks: i32, target: Option<f64>, c: MechCalibration, now_ms: i64) -> f64 {
-    t.ready = false
-    let .Some(angle) = t.angle(ticks, c) else { return 0.0 }
-    let .Some(goal) = target else {
-        t.direction = 0
-        return 0.0
-    }
-    if t.faulted || !finite(goal) || goal < c.min_degrees || goal > c.max_degrees ||
-        angle < c.min_degrees || angle > c.max_degrees {
-        t.direction = 0
-        return 0.0
-    }
-
-    let error = goal - angle
-    t.ready = abs64(error) <= 2.0
-    if t.ready {
-        t.direction = 0
-        return 0.0
-    }
-    let sign: i64 = if error > 0.0 { 1 } else { -1 }
-    if sign != t.direction || (angle - t.motion_angle) * sign.to_f64() >= 0.75 {
-        t.direction = sign
-        t.motion_ms = now_ms
-        t.motion_angle = angle
-    } else if now_ms - t.motion_ms >= 400 {
-        t.faulted = true
-        return 0.0
-    }
-    sign.to_f64() * (abs64(error) * 0.015).clamp(0.08, 0.25)
+pub fn MechTurret.committed(mut t: MechTurret, position: f64, now: i64, c: MechCalibration) {
+    if t.last == .Some(position) { return }
+    let distance = if t.last is .Some(last) { abs64(position - last) } else { position.max(1.0 - position) }
+    let pending = if t.last.is_some() && t.settled_at > now { t.settled_at - now } else { 0 }
+    let duration = pending + (distance * c.full_travel_ms.to_f64()).ceil().to_i64()
+    t.last = .Some(position)
+    t.settled_at = now + std.num.min(c.full_travel_ms, duration)
 }

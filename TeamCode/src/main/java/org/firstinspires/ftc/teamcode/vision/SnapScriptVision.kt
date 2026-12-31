@@ -52,7 +52,10 @@ data class SnapVisionFrame(
 }
 
 /** All protocol state belongs to the camera worker. A null return retains the prior snapshot. */
-internal class SnapScriptReader(private val send: (DoubleArray) -> Boolean) {
+internal class SnapScriptReader(
+    private val pipeline: Int = HiveVisionTuning.pipeline,
+    private val send: (DoubleArray) -> Boolean
+) {
     private val clock = SnapScriptBridge()
     private val inputs = SnapInputScheduler(clock)
     private var lastEntry = Double.NaN
@@ -81,16 +84,25 @@ internal class SnapScriptReader(private val send: (DoubleArray) -> Boolean) {
     }
 
     private fun decode(out: DoubleArray, latency: Double, now: Double): SnapVisionFrame {
-        val mount = HiveCameraMount.robotToCamera()
-        val packet = SnapScriptPacket.decode(
-            out, mount.p.x, mount.p.y, mount.r.yaw(), HiveVisionTuning.limelightHeadingDirection,
-            Math.toRadians(HiveVisionTuning.limelightHeadingOffsetDegrees)
-        )
+        // Pipeline 8's upright solver exports the field yaw of image +X (right).
+        // A retained 180° legacy mount would reverse both bearing and lens offset.
+        val packet = if (pipeline == 8) {
+            SnapScriptPacket.decode(
+                out, HiveCameraMount.PIVOT_FORWARD_METERS + HiveCameraMount.LENS_RADIUS_METERS,
+                0.0, -Math.PI / 2, nativeHeadingDirection = 1.0
+            )
+        } else {
+            val mount = HiveCameraMount.robotToCamera()
+            SnapScriptPacket.decode(
+                out, mount.p.x, mount.p.y, mount.r.yaw(), HiveVisionTuning.limelightHeadingDirection,
+                Math.toRadians(HiveVisionTuning.limelightHeadingOffsetDegrees)
+            )
+        }
         val stamp = clock.captureTime(out, latency, now, 2.0)
         val status = when {
             packet == null -> "No valid HIVE fit"
             stamp.isEmpty() -> "Tracking; clock synchronizing"
-            !HiveCameraMount.configured -> "Tracking; camera XY offsets nominal"
+            pipeline != 8 && !HiveCameraMount.configured -> "Tracking; camera XY offsets nominal"
             else -> "Tracking"
         }
         return SnapVisionFrame(packet, stamp.getOrNull(0), stamp.getOrNull(1), now, status)
@@ -102,7 +114,7 @@ class SnapScriptVision(private val camera: Limelight3A) {
     private val worker = Executors.newSingleThreadScheduledExecutor { r ->
         Thread(r, "HIVE vision").apply { isDaemon = true }
     }
-    private val reader = SnapScriptReader { camera.updatePythonInputs(it) }
+    private lateinit var reader: SnapScriptReader
     private var task: ScheduledFuture<*>? = null
     @Volatile private var latest = SnapVisionFrame()
     @Volatile private var gyro: FieldGyroSample? = null
@@ -115,6 +127,7 @@ class SnapScriptVision(private val camera: Limelight3A) {
     @Synchronized fun start() {
         if (running) return
         selectedPipeline = HiveVisionTuning.pipeline
+        reader = SnapScriptReader(selectedPipeline) { camera.updatePythonInputs(it) }
         camera.pipelineSwitch(selectedPipeline)
         camera.setPollRateHz(100)
         camera.start()

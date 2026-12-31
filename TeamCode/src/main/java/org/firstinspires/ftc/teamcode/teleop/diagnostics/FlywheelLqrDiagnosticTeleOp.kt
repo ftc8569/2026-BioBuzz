@@ -1,6 +1,6 @@
 package org.firstinspires.ftc.teamcode.teleop.diagnostics
 
-import org.firstinspires.ftc.teamcode.subsystems.readFlywheelLqrConfig
+import org.firstinspires.ftc.teamcode.subsystems.flywheelConfigForTarget
 import com.bylazar.configurables.annotations.Configurable
 import org.firstinspires.ftc.teamcode.hardware.BLOCKER_REFERENCE_PROMPT
 import com.bylazar.telemetry.JoinedTelemetry
@@ -33,7 +33,7 @@ private fun readFlywheelTrialSettings(): FlywheelTrialSettings? {
     val target = FlywheelTrialTuning.targetRpm
     val duration = FlywheelTrialTuning.durationSeconds
     val trim = MatchTeleOpTuning.flywheelTrimGain
-    val model = readFlywheelLqrConfig()
+    val model = flywheelConfigForTarget(target)
     if (!target.isFinite() || target !in 100.0..ShooterSubsystem.MAX_MOTOR_RPM ||
         !duration.isFinite() || duration !in 0.1..10.0 || !trim.isFinite() || trim < 0.0 ||
         !model.valid

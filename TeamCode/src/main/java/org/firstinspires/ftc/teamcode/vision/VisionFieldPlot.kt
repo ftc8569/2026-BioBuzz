@@ -119,6 +119,15 @@ class VisionFieldPlot(private val field: FieldManager, private val maxSamples: I
         field.setStyle("transparent", color, .6)
         field.moveCursor(x, y)
         field.circle(radius)
-        field.line(x + 8 * cos(pose.headingRadians), y + 8 * sin(pose.headingRadians))
+        val c = cos(pose.headingRadians)
+        val s = sin(pose.headingRadians)
+        if (color == FUSED) {
+            // A longer arrow distinguishes intake-forward from overlaid sensor rays.
+            field.line(x + 12 * c, y + 12 * s)
+            for (side in listOf(-2.0, 2.0)) {
+                field.moveCursor(x + 12 * c, y + 12 * s)
+                field.line(x + 9 * c - side * s, y + 9 * s + side * c)
+            }
+        } else field.line(x + 8 * c, y + 8 * s)
     }
 }

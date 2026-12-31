@@ -26,32 +26,23 @@ class AutoShotTuning {
     }
 }
 
-internal class AutoTurret(private val hardware: TurretHardware, clockMillis: () -> Long) {
-    private val control = TurretControl(clockMillis)
-    private var referencePressed = false
-
-    fun reference(pressed: Boolean, clearCache: () -> Unit) {
-        if (pressed && !referencePressed) {
-            clearCache()
-            hardware.sample()
-            control.center(hardware.ticks)
-        }
-        referencePressed = pressed
-    }
+internal class AutoTurret(private val hardware: TurretHardware, private val clockMillis: () -> Long) {
+    private val calibration = readTurretCalibration()
+    private val control = TurretControl(calibration)
+    private val leftSign = MatchTeleOpTuning.turretLeftSign
+    private val rightSign = MatchTeleOpTuning.turretRightSign
 
     fun aim(targetDegrees: Double, expectedPose: Pose, actualPose: Pose): Boolean {
-        val calibration = readTurretCalibration()
-        val leftSign = MatchTeleOpTuning.turretLeftSign
-        val rightSign = MatchTeleOpTuning.turretRightSign
-        if (!calibration.valid || !calibration.reachable(targetDegrees) || !TurretHardware.validSigns(leftSign, rightSign)) {
-            hardware.write(0.0, leftSign, rightSign)
-            return false
-        }
-        hardware.sample()
-        val target = targetDegrees.takeIf { isNearPose(actualPose, expectedPose, 2.0, 3.0) }
-        hardware.write(control.track(hardware.ticks, target, calibration), leftSign, rightSign)
-        return control.ready
+        if (!TurretHardware.validSigns(leftSign, rightSign) || !isNearPose(actualPose, expectedPose, 2.0, 3.0)) return false
+        val position = calibration.position(targetDegrees) ?: return false
+        hardware.write(position, leftSign, rightSign)
+        val now = clockMillis()
+        control.committed(position, now)
+        return control.ready(position, now)
     }
 
-    fun stop() = hardware.stop()
+    fun stop() {
+        control.reset()
+        hardware.stop()
+    }
 }

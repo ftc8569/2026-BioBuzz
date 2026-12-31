@@ -1,9 +1,9 @@
 package org.firstinspires.ftc.teamcode.hardware
 
-import com.qualcomm.robotcore.hardware.CRServo
-import com.qualcomm.robotcore.hardware.DcMotorEx
 import com.qualcomm.robotcore.hardware.DigitalChannel
 import com.qualcomm.robotcore.hardware.HardwareMap
+import com.qualcomm.robotcore.hardware.PwmControl
+import com.qualcomm.robotcore.hardware.Servo
 
 internal class PollenSensors(hardwareMap: HardwareMap, private val fourthEnabled: Boolean = true) {
     private val inputs = Array(4) { index ->
@@ -40,47 +40,53 @@ internal class PollenSensors(hardwareMap: HardwareMap, private val fourthEnabled
 }
 
 internal class TurretHardware private constructor(
-    left: CRServo,
-    right: CRServo,
-    private val encoder: DcMotorEx
+    private val left: Servo,
+    private val right: Servo
 ) {
-    private val controller = encoder.controller
-    private val port = encoder.portNumber
-    private val outputs = MotorOutputs(listOf(left, right))
-    var ticks = 0
-        private set
+    private var enabled = false
+    private var lastLeft = Double.NaN
+    private var lastRight = Double.NaN
 
-    // Read raw channel ticks so reversing the paired intake motor cannot invert turret feedback.
-    private var bulkPort: BulkPorts.Port? = null
-    fun bind(lookup: BulkPorts) { bulkPort = lookup.motor(encoder) }
-    fun sample(frame: HubFrame? = null) {
-        ticks = if (frame == null) controller.getMotorCurrentPosition(port) else frame.ticks(checkNotNull(bulkPort))
-    }
-
-    fun write(power: Double, leftSign: Int, rightSign: Int) {
-        val command = if (power.isFinite() && validSigns(leftSign, rightSign)) power.coerceIn(-0.25, 0.25) else 0.0
-        outputs.request(0, command * leftSign)
-        outputs.request(1, command * rightSign)
-        outputs.commit()
+    // Null releases PWM. Both 0.0 and 1.0 are real positions, even on shutdown.
+    fun write(position: Double?, leftSign: Int, rightSign: Int) {
+        if (position == null || position !in 0.0..1.0 || !validSigns(leftSign, rightSign)) {
+            if (enabled) stop()
+            return
+        }
+        val a = if (leftSign == 1) position else 1.0 - position
+        val b = if (rightSign == 1) position else 1.0 - position
+        enabled = true
+        if (a != lastLeft) {
+            left.position = a
+            lastLeft = a
+        }
+        if (b != lastRight) {
+            right.position = b
+            lastRight = b
+        }
     }
 
     fun stop() {
-        outputs.requestAll(0.0)
-        try {
-            outputs.commit(force = true)
-        } finally {
-            outputs.forget()
+        lastLeft = Double.NaN
+        lastRight = Double.NaN
+        outputWrites(true, 2) { i ->
+            val servo = if (i == 0) left else right
+            (servo as PwmControl).setPwmDisable()
         }
+        enabled = false
     }
 
     companion object {
         fun validSigns(left: Int, right: Int) = (left == 1 || left == -1) && (right == 1 || right == -1)
 
         fun find(map: HardwareMap): TurretHardware? {
-            val left = map.tryGet(CRServo::class.java, "turretLeft") ?: return null
-            val right = map.tryGet(CRServo::class.java, "turretRight") ?: return null
-            val encoder = map.tryGet(DcMotorEx::class.java, "intake1") ?: return null
-            return TurretHardware(left, right, encoder)
+            val left = map.tryGet(Servo::class.java, "turretLeft") ?: return null
+            val right = map.tryGet(Servo::class.java, "turretRight") ?: return null
+            if (left !is PwmControl || right !is PwmControl) return null
+            val range = PwmControl.PwmRange(500.0, 2500.0)
+            left.pwmRange = range
+            right.pwmRange = range
+            return TurretHardware(left, right)
         }
     }
 }

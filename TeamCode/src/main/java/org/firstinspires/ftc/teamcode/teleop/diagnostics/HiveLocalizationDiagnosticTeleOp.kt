@@ -26,7 +26,7 @@ class HiveLocalizationDiagnosticTeleOp : LinearOpMode() {
         try {
             telemetry = JoinedTelemetry(telemetry, PanelsTelemetry.ftcTelemetry)
             vision.start()
-            telemetry.addLine("Set starting field pose in Panels, then Start. Move the robot by hand.")
+            telemetry.addLine("Center the turret before Start. Move the robot by hand.")
             telemetry.update()
             waitForStart()
             if (isStopRequested) return
@@ -51,6 +51,7 @@ class HiveLocalizationDiagnosticTeleOp : LinearOpMode() {
 
     private fun publish(vision: TeleOpVision, pinpointStatus: GoBildaPinpointDriver.DeviceStatus, velocity: Velocity) {
         val frame = vision.frame
+        vision.addTelemetry(telemetry)
         telemetry.addData("Limelight status", frame.status)
         telemetry.addData("Clock uncertainty (ms)", frame.uncertaintyMillis)
         telemetry.addData("Pinpoint status", pinpointStatus)
@@ -59,8 +60,8 @@ class HiveLocalizationDiagnosticTeleOp : LinearOpMode() {
         telemetry.addData("Projected Limelight pose", vision.poseForAim)
         telemetry.addData("Pinpoint velocity", velocity)
         frame.packet?.let { packet ->
-            telemetry.addData("Blue upper cell", packet.blueAngle?.let { HiveAutoAim.upperCell(HiveColor.BLUE, it) })
-            telemetry.addData("Red upper cell", packet.redAngle?.let { HiveAutoAim.upperCell(HiveColor.RED, it) })
+            telemetry.addData("Blue raised front lip", packet.blueAngle?.let { HiveAutoAim.upperLip(HiveColor.BLUE, it) })
+            telemetry.addData("Red raised front lip", packet.redAngle?.let { HiveAutoAim.upperLip(HiveColor.RED, it) })
         }
         telemetry.update()
     }

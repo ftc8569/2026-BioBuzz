@@ -7,11 +7,22 @@ from localize import tag_pose, camera_rotation, decode
 import hive_snapscript as snap
 
 class SnapTests(unittest.TestCase):
-    def test_upward_profile_points_optical_axis_at_field_up(self):
-        np.testing.assert_allclose(snap.UP_CAMERA, camera_rotation(0, 90, 0), atol=1e-12)
+    def test_active_profile_matches_turret_mount(self):
+        np.testing.assert_allclose(snap.UP_CAMERA, camera_rotation(0, 50, 0), atol=1e-12)
 
-    def test_robot_profile_preserves_documented_mount(self):
-        np.testing.assert_allclose(snap.ROBOT_CAMERA, camera_rotation(0, 50, 180), atol=1e-12)
+    def test_rotating_mount_exports_optical_x_yaw_in_field_axes(self):
+        for degrees in (0, 35, -90, 90):
+            angle = np.radians(degrees)
+            camera = snap.transform([.024101 + .110290*np.cos(angle), .110290*np.sin(angle), .299853],
+                                    snap.rz(angle) @ snap.UP_CAMERA)
+            observations = [(i, np.linalg.inv(camera) @ tag_pose(i, .7 if i < 38 else -.6))
+                            for i in (30, 31, 38, 41)]
+            result = snap.solve(observations)
+            np.testing.assert_allclose(result['position'], camera[:3, 3], atol=1e-7)
+            self.assertAlmostEqual(np.cos(result['yaw'] - angle + np.pi/2), 1., places=8)
+
+    def test_legacy_roll_for_recorded_inverted_fixtures(self):
+        np.testing.assert_allclose(snap.camera_mount(40, 180), camera_rotation(0, 50, 180), atol=1e-12)
 
     def test_upward_solver_matches_synthetic(self):
         camera=np.eye(4);camera[:3,:3]=camera_rotation(.6);camera[:3,3]=[.2,-.3,.4]
@@ -25,7 +36,7 @@ class SnapTests(unittest.TestCase):
         expected_rotation=camera_rotation(.6,50,180)
         camera=np.eye(4);camera[:3,:3]=expected_rotation;camera[:3,3]=[.2,-.3,.4]
         obs=[(i,np.linalg.inv(camera)@tag_pose(i,.7 if i<38 else -.6)) for i in [30,32,38,41]]
-        with patch.object(snap, 'UP_CAMERA', snap.ROBOT_CAMERA):
+        with patch.object(snap, 'UP_CAMERA', snap.camera_mount(40, 180)):
             result=snap.solve(obs)
         self.assertIsNotNone(result)
         np.testing.assert_allclose(result['position'],camera[:3,3],atol=1e-4)
@@ -97,7 +108,7 @@ class SnapTests(unittest.TestCase):
         data=json.loads((Path(__file__).parent/'fixtures/wide_view_python_poses.json').read_text())
         adapter=snap.transform([0,0,0],snap.rz(np.pi))
         obs=[(o['id'],np.array(o['pose'])@adapter) for o in data['observations']]
-        with patch.object(snap, 'UP_CAMERA', snap.ROBOT_CAMERA):
+        with patch.object(snap, 'UP_CAMERA', snap.camera_mount(40, 180)):
             result=snap.solve(obs)
         self.assertIsNotNone(result)
         self.assertLess(result['error'],.10)
@@ -120,7 +131,7 @@ class SnapTests(unittest.TestCase):
         data=json.loads((Path(__file__).parent/'fixtures/bundled_wide_view_poses.json').read_text())
         obs=[(o['id'],np.array(o['pose'])) for o in data['observations']]
         with patch.object(snap.cv2, 'Rodrigues', wraps=snap.cv2.Rodrigues) as rodrigues:
-            with patch.object(snap, 'UP_CAMERA', snap.ROBOT_CAMERA):
+            with patch.object(snap, 'UP_CAMERA', snap.camera_mount(40, 180)):
                 result=snap.solve(obs)
         self.assertIsNotNone(result)
         self.assertLess(result['error'],.03)

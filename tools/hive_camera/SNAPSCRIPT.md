@@ -8,11 +8,12 @@ results and performs clock exchanges.
 
 ## Test and saved camera profiles
 
-`hive_snapscript.py` is the upward-facing standalone test source, intended for
-pipeline 9. Pipeline 9 is the HIVE test profile; it is separate from the saved
-robot camera profile. `camera-config/current/snapscript.py` is the saved source
-for pipeline 8, which remains the original robot profile. To restore that camera
-output, select pipeline 8 in the Limelight dashboard.
+`hive_snapscript.py` targets the turret-mounted pipeline 8. Keep the 40° tilt
+from vertical and upright (0°) roll fixed. The Hub subtracts the committed turret yaw
+from the camera heading. The detector retries dark images with median-based gain
+if no HIVE ID was found. Pipeline 9 remains a separate upward-facing test
+profile (0° tilt and roll). The November export in `camera-config/current`
+predates adaptive detection.
 
 ## Setup and status
 
@@ -31,7 +32,7 @@ configuration and standalone source from the camera are documented under
    The dashboard Stream Orientation setting is applied after processing and may
    be flipped for viewing without changing the physical mount rotation. Resolution
    scaling with the same field of view is supported. `TAG_SIZE_M = 0.08255`.
-4. The pipeline 8 script is calibrated for 40 degrees from vertical and 180 degrees
+4. The pipeline 8 script is calibrated for 40 degrees from vertical and 0 degrees
    of physical roll. Image +X points right and +Y down. Field +X points toward blue,
    +Y away from the audience, +Z up.
    Field yaw of the image is estimated, as are camera X/Y/Z and both visible
@@ -55,7 +56,11 @@ pose fixtures, gyro interpolation, and clock behavior. Live on-camera output was
 observed with both hives, around 15 FPS in the tested scene. Performance is scene
 and resolution dependent. Physical field calibration remains experimental.
 
-## Restore the saved match pipeline
+## Historical restore only
+
+The November backup assumes an inverted camera. On the current robot use
+`hive_snapscript.py` for the upright camera and adaptive detector. The steps
+below restore the earlier setup only.
 
 1. On disk, verify the snapshot with
    `(cd tools/hive_camera/camera-config/current && shasum -a 256 -c SHA256SUMS)`.
@@ -94,7 +99,7 @@ Normal output:
 
 A missing/invalid pose emits flags 0 and fresh callback time, not a held pose.
 At near-vertical optical X, yaw is poorly defined; the gyro constrains the actual
-rotation internally. Upward default has no such yaw singularity. Tip direction
+rotation internally. The mounted camera has a horizontal image X axis. Tip direction
 is derived by comparing the transformed audience and opposite cell heights; the
 monitor displays that classification. Red and blue signs use the current CAD
 reference and are not interchangeable absolute tilt signs.
@@ -115,7 +120,7 @@ a pipeline switch may have mismatched/transient metadata; allow warmup.
 ## Future Hub orientation inputs (13 doubles, protocol version 1)
 
 FTC SDK 12 `updatePythonInputs(double[])` accepts up to 32 values. The current
-camera was tested receiving all 13. No gyro is required for upward default.
+camera was tested receiving all 13. No gyro is required for the mounted camera.
 
 | Index | Meaning |
 |---|---|
@@ -125,7 +130,7 @@ camera was tested receiving all 13. No gyro is required for upward default.
 | 3 | Probe send time on robot monotonic clock, milliseconds |
 | 4–6 | Robot yaw/pitch/roll in degrees, already converted to our field axes |
 | 7 | IMU sample acquisition time on the SAME robot monotonic clock |
-| 8 | 1 to request gyro, 0 for upward assumption |
+| 8 | 1 to request gyro, 0 for the fixed mount |
 | 9 | Clock offset: robot monotonic ms minus camera monotonic ms |
 | 10 | Clock-offset uncertainty, ms |
 | 11 | 1 when clock estimate is current, 0 when unavailable/expired |
@@ -133,7 +138,7 @@ camera was tested receiving all 13. No gyro is required for upward default.
 
 Rotation is `Rz(yaw) Ry(pitch) Rx(roll) CAMERA_TO_ROBOT`. Configure
 `CAMERA_TO_ROBOT` with the measured optical-camera mounting rotation before robot
-use; its current value is the upward-camera convention. Raw REV IMU angles must
+use; its current value is the zero-turret mount. Raw REV IMU angles must
 first be corrected for Hub mounting, heading zero and our field axis convention.
 An unreferenced gyro yaw is not field yaw. This is the **SnapScript input channel**;
 `updateRobotOrientation()` affects native MegaTag2 and does not feed this solver.
@@ -143,7 +148,7 @@ at estimated image capture time (including across yaw wrap). It permits at most
 100 ms between bracketing samples. If not bracketed, a sample must be no more than
 25 ms old or 5 ms newer. Clock uncertainty must be ≤50 ms (configurable). Missing,
 expired, or stale gyro inputs cause an invalid pose while gyro is requested;
-the script does not silently revert to an upward assumption. Bracket quality and
+the script does not silently revert to a fixed mount. Bracket quality and
 clock uncertainty limit orientation accuracy; a moving robot needs physical
 latency validation. Exact IMU/sensor synchronization has not been demonstrated.
 
@@ -255,9 +260,9 @@ The monitor now clears old sync requests on startup and best-effort on exit,
 and displays sync replies rather than silently suppressing them. A flags-zero
 frame with a detected contour is reported as a geometry/mount fit rejection.
 This is separate from network availability and separate from stream display
-orientation. During the latest diagnosis pipeline 8 detected tags but returned
-flags 0: no camera pose should be displayed as valid in that state. A Stream
-Orientation flip is not a reason to remove the physical 180-degree mount roll.
+orientation. Treat flags 0 as invalid even with a visible contour. Changing
+Stream Orientation only changes the display. Keep the upright physical mount
+at zero roll in both the Hub and SnapScript.
 
 
 ## Geometry correction and monochrome stream
@@ -279,7 +284,7 @@ reconstructed raw-image and directly sampled bundled-detector fixtures are teste
 
 The script now returns a grayscale image converted to three equal BGR channels
 for the camera stream, with white annotations. Detection already used grayscale.
-Physical tilt remains 40 degrees from vertical and roll remains 180 degrees;
+In that historical test tilt was 40 degrees from vertical and roll was 180 degrees;
 the dashboard stream flip can remain enabled. The corrected script was uploaded
 to active pipeline 8 after backing up its previous source/settings. All 50
 non-sync frames in the final live check produced poses for both hives. This is

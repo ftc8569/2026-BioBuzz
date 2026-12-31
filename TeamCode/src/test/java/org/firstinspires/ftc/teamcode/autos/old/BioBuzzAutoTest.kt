@@ -15,6 +15,7 @@ import com.qualcomm.robotcore.hardware.configuration.typecontainers.MotorConfigu
 import org.firstinspires.ftc.robotcore.external.Func
 import org.firstinspires.ftc.robotcore.external.Telemetry
 import org.firstinspires.ftc.teamcode.autos.PreloadAutoTestFactory
+import org.firstinspires.ftc.teamcode.autos.AutoShotTuning
 import org.firstinspires.ftc.teamcode.autos.AutoTurretFixture
 import org.firstinspires.ftc.teamcode.autos.stubAutoFollower
 import org.firstinspires.ftc.teamcode.autos.stubAutoPinpoint
@@ -61,11 +62,11 @@ class BioBuzzAutoTest {
     @Test fun `localizer failure closes the blocker stops all mechanisms and restores hub caching`() =
         verifyBasicAuto(AutoKind.RED_PRELOAD_FAR, localizerFailure = true)
 
-    @Test fun `preload parks without opening the blocker when turret zero was not referenced`() =
-        verifyBasicAuto(AutoKind.RED_PRELOAD_FAR, unreferenced = true)
+    @Test fun `preload parks without opening the blocker when the turret is missing`() =
+        verifyBasicAuto(AutoKind.RED_PRELOAD_FAR, missingTurret = true)
 
-    @Test fun `preload parks without opening the blocker when the referenced turret never aligns`() =
-        verifyBasicAuto(AutoKind.RED_PRELOAD_FAR, misaligned = true)
+    @Test fun `preload parks without opening the blocker when the turret target is outside travel`() =
+        verifyBasicAuto(AutoKind.RED_PRELOAD_FAR, unreachable = true)
 
     @Test fun `Pinpoint must be ready before preload can start`() =
         verifyBasicAuto(AutoKind.RED_PRELOAD_FAR, startupFault = true)
@@ -75,8 +76,8 @@ class BioBuzzAutoTest {
 
     private fun verifyBasicAuto(kind: AutoKind, stopBeforeStart: Boolean = false,
                                 spinupTimeout: Boolean = false, localizerFailure: Boolean = false,
-                                unreferenced: Boolean = false, startupFault: Boolean = false,
-                                pinpointFault: Boolean = false, misaligned: Boolean = false) {
+                                missingTurret: Boolean = false, startupFault: Boolean = false,
+                                pinpointFault: Boolean = false, unreachable: Boolean = false) {
         val blue = kind in setOf(AutoKind.BASIC_BLUE, AutoKind.BLUE_PRELOAD_FAR, AutoKind.BLUE_PRELOAD_CLOSE)
         val preloadFarPark = kind in setOf(AutoKind.RED_PRELOAD_FAR, AutoKind.BLUE_PRELOAD_FAR)
         val preloadClosePark = kind in setOf(AutoKind.RED_PRELOAD_CLOSE, AutoKind.BLUE_PRELOAD_CLOSE)
@@ -137,7 +138,7 @@ class BioBuzzAutoTest {
         ShooterLqrTuning.kA = ShooterLqrTuning.DEFAULT_KA
         ShooterLqrTuning.rpmTolerance = ShooterLqrTuning.DEFAULT_RPM_TOLERANCE
         ShooterLqrTuning.voltageTolerance = ShooterLqrTuning.DEFAULT_VOLTAGE_TOLERANCE
-        val turret = AutoTurretFixture(map, auto)
+        val turret = AutoTurretFixture(map, auto, !missingTurret)
         try {
             mockStatic(Constants::class.java).use { constants ->
                 stubAutoFollower(constants, map, follower)
@@ -150,13 +151,12 @@ class BioBuzzAutoTest {
                 verify(blocker, never()).setPosition(anyDouble())
                 return
             }
-            if (!unreferenced) turret.reference()
             if (auto.gamepad2 == null) auto.gamepad2 = com.qualcomm.robotcore.hardware.Gamepad()
             auto.init_loop()
             auto.gamepad2.y = true
             auto.init_loop()
             auto.gamepad2.y = false
-            if (misaligned) `when`(turret.encoder.getMotorCurrentPosition(0)).thenReturn(15)
+            if (unreachable) AutoShotTuning.redFarDegrees = 209.0
             if (startupFault) `when`(pinpoint.deviceStatus).thenReturn(DeviceStatus.CALIBRATING)
             auto.start()
             verify(pinpoint).update()
@@ -170,7 +170,7 @@ class BioBuzzAutoTest {
             assertEquals(coordinate(startY), pose.y(), 1e-9)
             assertEquals(if ((preloadFarPark || preloadClosePark) && !blue) 3 * Math.PI / 2 else Math.PI / 2,
                 pose.heading(), 1e-9)
-            verify(blocker, atLeastOnce()).position = 0.78
+            verify(blocker, atLeastOnce()).position = 0.0
             auto.loop() // Spin up while stationary: the two-second timer has not started.
             if (localizerFailure || pinpointFault) {
                 val driveMotors = listOf("driveFL", "driveFR", "driveBL", "driveBR")
@@ -195,7 +195,7 @@ class BioBuzzAutoTest {
                 verify(pinpoint).update()
                 return
             }
-            if (spinupTimeout || unreferenced || misaligned) {
+            if (spinupTimeout || missingTurret || unreachable) {
                 if (!spinupTimeout) `when`(primaryEncoder.velocity).thenReturn(targetRpm * 28 / 60)
                 now = 6_999_000_000L
                 auto.loop()
@@ -206,7 +206,7 @@ class BioBuzzAutoTest {
                 verify(motors.getValue("intake1"), never()).power = shooterPreset
                 verify(motors.getValue("intake2"), never()).power = shooterPreset
                 for (motor in motors.values) verify(motor, atLeast(2)).power = 0.0
-                verify(blocker, never()).position = 0.65
+                verify(blocker, never()).position = 0.92
                 return
             }
             now = 5_000_000_000L

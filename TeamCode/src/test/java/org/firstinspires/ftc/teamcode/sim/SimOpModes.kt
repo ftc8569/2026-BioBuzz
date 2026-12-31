@@ -146,10 +146,8 @@ class SimAuto(
             auto.gamepad2 = Gamepad()
             auto.init()
             auto.init_loop()
-            auto.gamepad2.x = true
             auto.gamepad2.y = true
-            auto.init_loop() // Centered turret and closed blocker on the simulated robot.
-            auto.gamepad2.x = false
+            auto.init_loop() // Closed blocker on the simulated robot.
             auto.gamepad2.y = false
             auto.start()
             var path: Path? = null

@@ -6,7 +6,7 @@ import com.pedropathing.localization.MotionState
 import com.pedropathing.math.Pose
 import com.pedropathing.math.Velocity
 
-/** Normalize clockwise Pinpoint yaw once, at the sensor boundary. Translation is unchanged. */
+/** With both channels reversed, Pinpoint +X is right and +Y is forward. Both frames are CCW. */
 class PinpointHeadingLocalizer @JvmOverloads constructor(
     private val sensor: Localizer, private val checkSample: Runnable = Runnable {}
 ) : Localizer {
@@ -16,15 +16,15 @@ class PinpointHeadingLocalizer @JvmOverloads constructor(
     }
 
     override fun reset() = sensor.reset()
-    override fun setPose(pose: Pose) = sensor.setPose(Pose(pose.x(), pose.y(), toSensorHeading(pose.heading())))
+    override fun setPose(pose: Pose) = sensor.setPose(Pose(-pose.y(), pose.x(), toSensorHeading(pose.heading())))
 
     override fun state(): MotionState {
         val sample = sensor.state()
         val p = sample.pose()
         val v = sample.velocity()
         return MotionState.ofVelocity(
-            Pose(p.x(), p.y(), toRobotHeading(p.heading())),
-            Velocity(v.vx, v.vy, v.omega * Constants.PINPOINT_HEADING_DIRECTION)
+            Pose(p.y(), -p.x(), toRobotHeading(p.heading())),
+            Velocity(v.vy, -v.vx, v.omega * Constants.PINPOINT_HEADING_DIRECTION)
         )
     }
 

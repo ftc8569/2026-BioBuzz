@@ -362,11 +362,11 @@ class SimulationTest {
         }
     }
 
-    @Test fun `teleop manual power shot waits three seconds`() {
-        teleOp("teleop-manual", "TeleOp: manual-power shot", "Holds Y: fixed power, and the feed opens after 3 seconds without checking the speed.",
+    @Test fun `teleop manual power shot waits for RPM`() {
+        teleOp("teleop-manual", "TeleOp: manual-power shot", "Holds Y at fixed power until measured RPM qualifies the feed.",
             SimPose(40.0, 40.0, 0.0), 8.0, script = { t ->
                 g1.y = t > 0.5 && t < 6.0
-                if (t in 0.5..3.4) assertEquals("no ball before the 3 s timer", 0, world.shots)
+                if (shooter.blockerOpen) assertTrue(shooter.feedReady)
             }) { trace -> trace.check("Fired the preload", world.shots == preload, "${world.shots}") }
     }
 

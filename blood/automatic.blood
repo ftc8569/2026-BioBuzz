@@ -8,7 +8,7 @@ pub struct MatchConfig {
     pub camera: bool = false
     pub left_sign: i64 = 1
     pub right_sign: i64 = 1
-    pub calibration: MechCalibration = MechCalibration { ticks_per_turn: 0.0, encoder_sign: 1, min_degrees: -60.0, max_degrees: 60.0 }
+    pub calibration: MechCalibration = MechCalibration {}
     pub trim: f64 = 0.008
     pub model: MechModel = MechModel {}
     pub pivot_m: Pose2 = Pose2 {}
@@ -32,7 +32,7 @@ pub struct Sensors {
     pub g1: Pad = Pad {}
     pub g2: Pad = Pad {}
     pub beams: [Option<bool>; 4] = [.None; 4]
-    pub turret_ticks: i32 = 0
+    pub localization_paused: bool = false
     pub flywheel_ticks: f64 = 0.0
     pub battery: MechVoltage = MechVoltage {}
     pub diagnostics: Option<MechDiagnostics> = .None
@@ -56,7 +56,8 @@ priv const METERS_IN: f64 = 0.0254
 
 pub fn moving_solution(s: Sensors, cfg: MatchConfig, red: bool, wait: f64) -> Option<Intercept> {
     if !s.located() || !s.configured || !s.fused.valid() { return .None }
-    let .Some(projected) = s.projected else { return .None }
+    if s.projected.is_none() && !s.localization_paused { return .None }
+    let projected = s.projected ?? s.fused
     let .Some(packet) = s.packet else { return .None }
     let angle = if red { packet.red } else { packet.blue }
     let .Some(tip) = angle else { return .None }
@@ -79,46 +80,12 @@ pub fn moving_solution(s: Sensors, cfg: MatchConfig, red: bool, wait: f64) -> Op
     intercept(cell.point.x, cell.point.y, p, field, cfg.pivot_m, wait, launch)
 }
 
-// A blocked write cannot start the pulse. Each new ball requires a fresh close and reading.
-pub struct Pulse {
-    pub gate: FireGate = FireGate {}
-    pub last_seen: Option<i64> = .None
-    pub started: Option<i64> = .None
-    pub duration: f64 = 0.0
-    pub feeding: bool = false
-}
-
-pub fn Pulse.remaining(p: Pulse, now_ms: i64, release: f64) -> f64 {
-    if p.started is .Some(start) { (p.duration - (now_ms - start).to_f64() / 1000.0).max(0.0) } else { release }
-}
-
-pub fn Pulse.update(mut p: Pulse, ready: bool, detected: bool, closed: bool, release: f64, now: i64) -> bool {
-    let done = p.started is .Some(start) && (now < start || (now - start).to_f64() >= p.duration * 1000.0)
-    let available = detected || (p.feeding && p.last_seen is .Some(last) && now >= last && now - last <= 300)
-    let qualify = ready && !done && release > 0.0 && release <= 1.0 && available && (closed || p.feeding)
-    p.feeding = p.gate.qualify(qualify, now)
-    if p.feeding {
-        if detected { p.last_seen = .Some(now) }
-        if p.started.is_none() { p.duration = release }
-    } else {
-        p.started = .None
-        p.last_seen = .None
-    }
-    p.feeding
-}
-
-pub fn Pulse.committed(mut p: Pulse, power: f64, now: i64) {
-    if p.feeding && power.is_finite() && power > 0.0 && p.started.is_none() { p.started = .Some(now) }
-}
-
 pub struct Automatic {
     pub red: bool = false
     pub previous_left: bool = false
-    pub previous_center: bool = false
     pub solution: Option<Intercept> = .None
-    pub pulse: Pulse = Pulse {}
     pub turret: MechTurret = MechTurret {}
-    pub command: f64 = 0.0
+    pub command: Option<f64> = .None
 }
 
 pub fn Automatic.compute(mut a: Automatic, s: Sensors, cfg: MatchConfig, pollen: MechPollen,
@@ -126,27 +93,18 @@ pub fn Automatic.compute(mut a: Automatic, s: Sensors, cfg: MatchConfig, pollen:
     let g = s.g1
     if g.left && !a.previous_left { a.red = !a.red }
     a.previous_left = g.left
-    if cfg.turret && s.g2.x && !a.previous_center && !g.rb { a.turret.center(s.turret_ticks) }
-    a.previous_center = s.g2.x
     let shooting = g.rb && !g.a
-    let now = s.now / 1_000_000
-    let wait = delay.remaining(s.now) + a.pulse.remaining(now, cfg.release)
+    let wait = delay.remaining(s.now) + cfg.release
     a.solution = if shooting { moving_solution(s, cfg, a.red, wait) } else { .None }
     let valid = cfg.turret && (cfg.left_sign == 1 || cfg.left_sign == -1) && (cfg.right_sign == 1 || cfg.right_sign == -1)
     let target: Option<f64> = .None
-    let in_range = false
     if a.solution is .Some(shot) {
-        target = .Some(shot.turret)
-        let inches = shot.distance / METERS_IN
-        in_range = cfg.min_in > 0.0 && cfg.max_in > cfg.min_in && finite(cfg.max_in) &&
-            inches >= cfg.min_in && inches <= cfg.max_in
+        target = a.turret.target(a.turret.bearing(shot.turret, cfg.calibration), cfg.calibration)
     }
-    a.command = if valid { a.turret.track(s.turret_ticks, target, cfg.calibration, now) } else { 0.0 }
-    let ready = shooting && !cfg.dry && valid && in_range && a.turret.ready && pollen.sampled() &&
-        shooter.at_speed && cfg.rpm > 0.0 && (shooter.target_rpm - cfg.rpm).abs() <= 0.5
-    let feed = a.pulse.update(ready, pollen.occupied() > 0, shooter.blocker.issued == .Some(0.78), cfg.release, now)
+    if !shooting && !g.a { target = cfg.calibration.position(0.0) }
+    a.command = if valid { target } else { .None }
     if g.a { return 0.0 }
-    if feed { return 1.0 }
+    if shooting && !cfg.dry && shooter.feed_ready { return 1.0 }
     if !shooting && g.lt > 0.05 { return -g.lt }
     if g.rt > 0.05 && (shooting || !pollen.full()) { 1.0 } else { 0.0 }
 }

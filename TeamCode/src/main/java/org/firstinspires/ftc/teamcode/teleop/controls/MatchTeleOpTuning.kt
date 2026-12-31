@@ -11,12 +11,11 @@ class MatchTeleOpTuning {
         @JvmField @Volatile var dryAim = false
         @JvmField @Volatile var flywheelTrimGain = 0.008
         @JvmField @Volatile var useFourthBeam = false
-        @JvmField @Volatile var turretTicksPerTurn = 0.0
-        @JvmField @Volatile var turretEncoderSign = 1
+        @JvmField @Volatile var turretFullTravelMillis = 1000L
         @JvmField @Volatile var turretLeftSign = 1
         @JvmField @Volatile var turretRightSign = 1
-        @JvmField @Volatile var turretMinDegrees = -60.0
-        @JvmField @Volatile var turretMaxDegrees = 60.0
+        @JvmField @Volatile var turretMinDegrees = -TURRET_LIMIT
+        @JvmField @Volatile var turretMaxDegrees = TURRET_LIMIT
         @JvmField @Volatile var launcherYawDegrees = 0.0
         @JvmField @Volatile var launcherForwardInches = 0.0
         @JvmField @Volatile var launcherLeftInches = 0.0
@@ -32,6 +31,8 @@ class MatchTeleOpTuning {
 }
 
 internal fun readTurretCalibration() = TurretCalibration(
-    MatchTeleOpTuning.turretTicksPerTurn, MatchTeleOpTuning.turretEncoderSign,
-    MatchTeleOpTuning.turretMinDegrees, MatchTeleOpTuning.turretMaxDegrees
+    // Sloth can retain the wider limits from the installed APK.
+    MatchTeleOpTuning.turretMinDegrees.coerceAtLeast(-TURRET_LIMIT),
+    MatchTeleOpTuning.turretMaxDegrees.coerceAtMost(TURRET_LIMIT),
+    MatchTeleOpTuning.turretFullTravelMillis
 )

@@ -6,22 +6,24 @@ pub const MECH_FLYWHEEL: u64 = 6
 pub const MECH_TURRET: u64 = 8
 pub const MECH_BLOCKER: u64 = 10
 pub const MECH_FLOWER: u64 = 11
+pub const MECH_HOOD: u64 = 13
 
 pub struct MechBus {
     pub now_ns: i64 = 0
-    pub blocker_delay_ms: i64 = 150
     pub flower_delay_ms: i64 = 150
-    pub output: [f64; 13] = [0.0; 13]
-    pub attempts: [u64; 13] = [0; 13]
-    pub offline: [bool; 13] = [false; 13]
+    pub output: [f64; 14] = [0.0; 14]
+    pub hood_enabled: bool = false
+    pub turret_enabled: [bool; 2] = [false; 2]
+    pub attempts: [u64; 14] = [0; 14]
+    pub offline: [bool; 14] = [false; 14]
     pub first_failure: Option<u64> = .None
-    pub failures: [bool; 13] = [false; 13]
+    pub failures: [bool; 14] = [false; 14]
 }
 
 pub fn MechBus.begin(mut bus: MechBus, now_ns: i64) {
     bus.now_ns = now_ns
     bus.first_failure = .None
-    bus.failures = [false; 13]
+    bus.failures = [false; 14]
 }
 
 pub fn MechBus.write(mut bus: MechBus, port: u64, value: f64, force: bool) -> bool {
@@ -37,6 +39,12 @@ pub fn MechBus.write(mut bus: MechBus, port: u64, value: f64, force: bool) -> bo
 }
 
 pub fn MechServo.commit(mut servo: MechServo, mut bus: MechBus, port: u64, position: f64, delay_ms: i64, force: bool) {
+    if port == MECH_BLOCKER {
+        if servo.reference.is_some() && servo.issued != .Some(position) && bus.write(port, position, force) {
+            servo.ack(position, bus.now_ns)
+        }
+        return
+    }
     if servo.next(position, delay_ms, bus.now_ns) is .Some(next) && bus.write(port, next, force) {
         servo.ack(next, bus.now_ns)
     }
@@ -146,17 +154,29 @@ pub fn MechIntake.stop(mut intake: MechIntake, mut bus: MechBus) {
 
 @derive(Copy)
 pub struct MechTurretHardware {
-    pub ticks: i32 = 0
     pub pair: MechPair = MechPair {}
 }
 
-pub fn MechTurretHardware.write(mut hw: MechTurretHardware, mut bus: MechBus, power: f64, left_sign: i64, right_sign: i64) {
+pub fn MechTurretHardware.write(mut hw: MechTurretHardware, mut bus: MechBus, position: f64, left_sign: i64, right_sign: i64) {
     let valid = (left_sign == -1 || left_sign == 1) && (right_sign == -1 || right_sign == 1)
-    let command = if valid { mech_clip(power, -0.25, 0.25) } else { 0.0 }
-    hw.pair.commit(mut bus, MECH_TURRET, [command * left_sign.to_f64(), command * right_sign.to_f64()], false)
+    if !valid || !finite(position) || position < 0.0 || position > 1.0 {
+        hw.stop(mut bus)
+        return
+    }
+    let signs = [left_sign, right_sign]
+    for i in 0..2 {
+        hw.pair.motors[i].desired = if signs[i] == 1 { position } else { 1.0 - position }
+        hw.pair.motors[i].commit(mut bus, MECH_TURRET + i, 0.0, false)
+        if bus.first_failure.is_some() { return }
+        bus.turret_enabled[i] = true
+    }
 }
 
 pub fn MechTurretHardware.stop(mut hw: MechTurretHardware, mut bus: MechBus) {
     hw.pair = MechPair {}
-    for i in 0..2 { let _ = bus.write(MECH_TURRET + i, 0.0, true) }
+    // Disabling PWM retains the last position in the trace. Zero would be an endpoint.
+    for i in 0..2 {
+        let last = bus.output[MECH_TURRET + i]
+        if bus.write(MECH_TURRET + i, last, true) { bus.turret_enabled[i] = false }
+    }
 }

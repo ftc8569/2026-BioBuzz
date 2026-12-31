@@ -25,27 +25,6 @@ class MatchMechanismsTest {
         assertNull(fourth.occupied)
     }
 
-    @Test fun turretStaysStillWithoutCenterAndRejectsUnreachableTarget() {
-        val turret = TurretControl()
-        val calibration = TurretCalibration(360.0, 1, -90.0, 90.0)
-        assertEquals(0.0, turret.track(100, 30.0, calibration), 0.0)
-        turret.center(100)
-        assertTrue(turret.track(100, 30.0, calibration) > 0.0)
-        assertEquals(0.0, turret.track(190, 120.0, calibration), 0.0)
-        assertFalse(turret.ready)
-        assertEquals(0.0, turret.track(130, 30.0, calibration), 0.0)
-        assertTrue(turret.ready)
-    }
-
-    @Test fun manualTurretJogRequiresReferenceAndRespectsLimits() {
-        val turret = TurretControl()
-        val calibration = TurretCalibration(360.0, 1, -90.0, 90.0)
-        assertEquals(0.0, turret.jog(100, 1, calibration), 0.0)
-        turret.center(100)
-        assertEquals(0.0, turret.jog(190, 1, calibration), 0.0)
-        assertTrue(turret.jog(190, -1, calibration) < 0.0)
-    }
-
     @Test fun feedGateDropsImmediatelyAndRequiresFreshReadinessDwell() {
         val gate = MatchFireGate()
         assertFalse(gate.update(true, 0))
@@ -54,20 +33,6 @@ class MatchMechanismsTest {
         assertFalse(gate.update(true, 102))
         assertFalse(gate.update(true, 201))
         assertTrue(gate.update(true, 202))
-    }
-
-    @Test fun stationaryEncoderFaultStopsTurretUntilRecentering() {
-        var nowMs = 0L
-        val turret = TurretControl { nowMs }
-        val calibration = TurretCalibration(360.0, 1, -90.0, 90.0)
-        turret.center(0)
-        assertTrue(turret.track(0, 30.0, calibration) > 0.0)
-        nowMs = 500
-        assertEquals(0.0, turret.track(0, 30.0, calibration), 0.0)
-        assertTrue(turret.faulted)
-        assertEquals(0.0, turret.track(0, -30.0, calibration), 0.0)
-        turret.center(0)
-        assertTrue(turret.track(0, 30.0, calibration) > 0.0)
     }
 
     private val origin = RobotPose(0.0, 0.0, 0.0)

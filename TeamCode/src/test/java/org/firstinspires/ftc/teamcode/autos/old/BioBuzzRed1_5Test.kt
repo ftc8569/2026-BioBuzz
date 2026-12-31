@@ -60,6 +60,8 @@ class BioBuzzRed1_5Test {
             val pathsBeforeShot = paths.size
             shotReady = true
             tick()
+            now += 500_000_000L // The first command to center budgets half of full travel.
+            tick()
             now += 200_000_000L
             tick()
             assertEquals(1.0, intakePower, 0.0)
@@ -94,10 +96,9 @@ class BioBuzzRed1_5Test {
             }.use {
                 mockStatic(Constants::class.java).use { factory ->
                     stubAutoFollower(factory, rig.map, rig.follower)
-                    AutoTurretFixture(rig.map, rig.auto).use { turret ->
+                    AutoTurretFixture(rig.map, rig.auto).use {
                         try {
                             rig.auto.init()
-                            turret.reference()
                             test(rig)
                         } finally { rig.auto.stop() }
                     }

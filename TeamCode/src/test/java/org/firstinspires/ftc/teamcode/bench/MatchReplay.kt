@@ -20,6 +20,9 @@ object MatchReplay {
             doAnswer { outputs[8] = it.getArgument(0); null }.`when`(rig.servo).position = anyDouble()
             try {
                 rig.start()
+                // Only the last part of the manual shot reaches 3240 RPM.
+                doAnswer { if (now in 3_700_000_000L..4_625_000_000L) 1512.0 else 0.0 }
+                    .`when`(rig.motors[0]).velocity
                 repeat(220) { i ->
                     now = i * 25_000_000L
                     rig.displayNanos = now

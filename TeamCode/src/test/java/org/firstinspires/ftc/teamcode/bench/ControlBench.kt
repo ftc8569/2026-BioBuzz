@@ -5,7 +5,6 @@ import org.firstinspires.ftc.teamcode.commands.AutoShotTiming
 import org.firstinspires.ftc.teamcode.commands.BlockerFeedDelay
 import org.firstinspires.ftc.teamcode.commands.FeedControls
 import org.firstinspires.ftc.teamcode.commands.isNearPose
-import org.firstinspires.ftc.teamcode.subsystems.ShooterSubsystem.ControlMode
 import org.firstinspires.ftc.teamcode.teleop.controls.*
 import org.firstinspires.ftc.teamcode.vision.RobotPose
 import org.firstinspires.ftc.teamcode.vision.Vec3
@@ -30,7 +29,7 @@ internal fun controlBench(count: Int): Double {
             .05 + delay.remainingSeconds(), if (step < 60) 3.2 else null)
         val ready = gate.update(shot != null && step in 7..55 && step != 38, time / 1_000_000)
         val request = FeedControls.intakePower(step == 35, if (step == 76) -1.0 else .0, power,
-            1.0, controls.mode, ready, step == 64, assist.minimumPower(step * .02))
+            1.0, ready, assist.minimumPower(step * .02))
         val intake = delay.apply(request, ready, waitForClose = true)
         delay.recordBlockerCommit(if (step == 18) null else ready)
         total += power + 2 * intake + (if (ready) 5 else 0) +
@@ -54,7 +53,7 @@ internal fun autoBench(count: Int): Double {
         val actual = Pose(58.5 + offset, 12.0, -Math.PI / 2 + (i % 4) * .01)
         val aligned = isNearPose(actual, goal, 2.0, 3.0)
         val open = aligned && i > 13
-        val power = FeedControls.intakePower(false, 0.0, .72, 1.0, ControlMode.VELOCITY_LQR, open, false)
+        val power = FeedControls.intakePower(false, 0.0, .72, 1.0, open)
         val feed = delay.apply(power, open)
         val result = shot.update(time, feed)
         total += feed + (if (aligned) 2 else 0) + result.ordinal * 4

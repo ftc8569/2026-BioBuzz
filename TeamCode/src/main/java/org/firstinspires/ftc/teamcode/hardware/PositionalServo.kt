@@ -10,7 +10,6 @@ import kotlin.math.abs
 @Configurable @Pinned
 class PositionalServoTuning {
     @Pinned companion object {
-        @JvmField @Volatile var blockerStepMillis = 150L
         @JvmField @Volatile var flowerStepMillis = 150L
     }
 }
@@ -18,20 +17,20 @@ class PositionalServoTuning {
 internal const val BLOCKER_REFERENCE_PROMPT = "Verify the blocker is physically closed, then press G2 Y in INIT"
 
 internal fun HardwareMap.positionalServo(name: String, nanoTime: () -> Long = System::nanoTime): PositionalServo =
-    get(Servo::class.java, name).withWaypointControl(name, { PositionalServoTuning.blockerStepMillis }, nanoTime)
+    get(Servo::class.java, name).withWaypointControl(name, null, nanoTime)
 
 internal fun Servo.withWaypointControl(
-    name: String, delayMillis: () -> Long, nanoTime: () -> Long = System::nanoTime
+    name: String, delayMillis: (() -> Long)?, nanoTime: () -> Long = System::nanoTime
 ): PositionalServo {
     check(this is PwmControl) { "Positional servo '$name' requires adjustable PWM" }
     pwmRange = PwmControl.PwmRange(500.0, 2500.0)
     return PositionalServo(this, delayMillis, nanoTime)
 }
 
-/** Recompute one waypoint from the latest target at each loop tick. */
+/** A null delay sends the endpoint directly. Flowers still use timed quarter steps. */
 internal class PositionalServo(
     private val servo: Servo,
-    private val delayMillis: () -> Long,
+    private val delayMillis: (() -> Long)?,
     private val nanoTime: () -> Long = System::nanoTime
 ) {
     private var reference = Double.NaN
@@ -56,13 +55,13 @@ internal class PositionalServo(
     fun update(target: Double) {
         require(target in 0.0..1.0)
         if (!referenced || target == issued) return
-        if (moved) {
+        if (moved && delayMillis != null) {
             val delay = delayMillis().coerceIn(1, 60_000) * 1_000_000L
             if (nanoTime() - lastMotionWrite < delay) return
         }
         val from = if (issued.isNaN()) reference else issued
         val delta = target - from
-        val next = if (abs(delta) <= 0.25) target else from + delta.coerceIn(-0.25, 0.25)
+        val next = if (delayMillis == null || abs(delta) <= 0.25) target else from + delta.coerceIn(-0.25, 0.25)
         // A failed write must leave the previous waypoint and delay unchanged.
         servo.position = next
         issued = next

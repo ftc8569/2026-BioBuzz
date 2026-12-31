@@ -67,11 +67,17 @@ class ShooterSubsystem(
         forceStop()
     }
 
+    /** TeleOp commands the closed endpoint directly. Autos and diagnostics still require confirmation. */
+    internal fun startTeleOpBlocker() {
+        control.useTeleOpSpeedTolerance = true
+        blocker.confirmPosition(BLOCKER_CLOSED)
+        startBlockerControl()
+    }
+
     /** Leave the servo untouched during INIT; close it when the OpMode starts. */
     fun startBlockerControl() {
         if (blockerControlStarted) return
         control.reset()
-        manualBlockerOpen = false
         blockerControlStarted = true
         updateBlocker()
         if (phasedIo) commitOutputs()
@@ -105,7 +111,6 @@ class ShooterSubsystem(
 
     internal fun forceStop() {
         control.reset()
-        manualBlockerOpen = false
         blockerOpen = false
         desiredPower = 0.0
         desiredBlockerPosition = BLOCKER_CLOSED
@@ -152,7 +157,6 @@ class ShooterSubsystem(
         private set
     val speedStatus: String get() = control.speedStatus
 
-    private var manualBlockerOpen = false
     private var blockerPermitted = true
     internal var trimGain: Double
         get() = control.trimGain
@@ -176,8 +180,8 @@ class ShooterSubsystem(
         const val DEFAULT_SHOOTER_PRESET = 0.720
         private const val NOMINAL_VOLTAGE = 12.0
         internal const val PRIMARY_ENCODER_PORT = "driveFL"
-        internal const val BLOCKER_OPEN = 0.65
-        internal const val BLOCKER_CLOSED = 0.78
+        internal const val BLOCKER_OPEN = 0.92
+        internal const val BLOCKER_CLOSED = 0.0
     }
 
     init {
@@ -222,10 +226,10 @@ class ShooterSubsystem(
         readSpeeds()
         val now = nanoTime()
         if (control.requested != clipped) regulatedFrame = null
-        control.request(clipped, now)
+        control.request(clipped)
         if (controlMode == ControlMode.MANUAL_POWER) {
             applyNormalizedPower(clipped)
-            control.manual(now)
+            control.manual(measuredRpm1, clipped * MAX_MOTOR_RPM)
         } else {
             // Both motors track the primary encoder and use the same voltage sample.
             val available = voltage
@@ -242,14 +246,8 @@ class ShooterSubsystem(
         return atSpeed
     }
 
-    /** Manual mode only: Velocity control never allows B to open the blocker before measured readiness. */
     internal fun permitBlocker(permit: Boolean) {
         blockerPermitted = permit
-        updateBlocker()
-    }
-
-    fun setManualBlockerOpen(open: Boolean) {
-        manualBlockerOpen = open
         updateBlocker()
     }
 
@@ -291,13 +289,10 @@ class ShooterSubsystem(
     }
 
     private fun updateBlocker() {
-        val manualOpenAllowed = manualBlockerOpen && controlMode == ControlMode.MANUAL_POWER
-        blockerOpen = blockerPermitted && (manualOpenAllowed || feedReady)
+        blockerOpen = blockerPermitted && feedReady
         blockerStatus = when {
             !blockerPermitted -> "Blocked by automatic feed interlock"
-            manualOpenAllowed -> "Manual open"
             control.requested > 0.0 -> feedReadiness
-            manualBlockerOpen -> "Manual override disabled in LQR"
             else -> "Shooter off"
         }
         desiredBlockerPosition = if (blockerOpen) BLOCKER_OPEN else BLOCKER_CLOSED

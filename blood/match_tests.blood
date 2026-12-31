@@ -1,12 +1,10 @@
 test "chase yields to manual input then stops immediately on pose loss" {
     let m = Match { cfg: MatchConfig { camera: true } }
     let bus = MechBus {}
-    m.init_sample(false)
-    m.init_sample(true)
     m.start(false, mut bus)
     let s = Sensors { now: 0, g2: Pad { a: true }, chase: .Some(DogPower { forward: 0.5 }) }
     m.tick(s, mut bus)
-    assert bus.output[4] == 1.0 && bus.output[10] == 0.78
+    assert bus.output[4] == 1.0 && bus.output[10] == 0.0
     s.now += 20_000_000
     m.tick(s, mut bus)
     assert bus.output[0] == 0.45 && bus.output[4] == 1.0
@@ -28,32 +26,20 @@ test "chase yields to manual input then stops immediately on pose loss" {
     assert m.pollen.full() && bus.output[0] == 0.0 && bus.output[4] == 0.0
 }
 
-test "pulse requires another close after a delayed roller commit" {
-    let p = Pulse {}
-    assert !p.update(true, true, true, 0.05, 0)
-    assert p.update(true, true, true, 0.05, 100)
-    assert p.update(true, true, false, 0.05, 450)
-    p.committed(1.0, 450)
-    assert p.update(true, false, false, 0.05, 499)
-    assert !p.update(true, true, false, 0.05, 500)
-    assert !p.update(true, true, false, 0.05, 620)
-    assert !p.update(true, true, true, 0.05, 650)
-    assert p.update(true, true, true, 0.05, 750)
-}
-
-test "unconfirmed INIT suppresses servo, failure forces stops on all other ports" {
+test "START automatically closes blocker, failure forces stops on all other ports" {
     let m = Match {}
     let bus = MechBus {}
-    m.init_sample(true)
     m.start(false, mut bus)
     let s = Sensors { now: 0, g1: Pad { ly: -1.0, rt: 0.8 } }
     m.tick(s, mut bus)
-    assert bus.attempts[10] == 0 && bus.output[5] == 1.0
+    assert bus.attempts[10] == 1 && bus.output[10] == 0.0 && bus.output[5] == 1.0
     bus.offline[0] = true
     s.g1.ly = 0.0
     m.tick(s, mut bus)
     assert !m.running && bus.first_failure == .Some(0)
-    for i in 1..10 { assert bus.output[i] == 0.0 }
+    for i in 1..8 { assert bus.output[i] == 0.0 }
+    assert !bus.turret_enabled[0] && !bus.turret_enabled[1]
+    assert bus.output[8] == 0.5 && bus.output[9] == 0.5
 }
 
 test "chassis mode remembers manual turn takeover until shot release" {
@@ -75,11 +61,9 @@ test "chassis mode remembers manual turn takeover until shot release" {
     assert m.driver.hold.is_some()
 }
 
-test "idle odometry skips a frame, shot resamples and missing camera never authorizes feed" {
+test "idle odometry skips a frame and shot resamples while waiting for RPM" {
     let op = TeleOp {}
     let bus = MechBus {}
-    op.controls.init_sample(false)
-    op.controls.init_sample(true)
     op.start(false, 0, mut bus)
     let input = Sensors { now: 0 }
     op.step(input, HiveFrame {}, .None, [0; 4], mut bus)
@@ -90,27 +74,112 @@ test "idle odometry skips a frame, shot resamples and missing camera never autho
     input.g1.rb = true
     input.now += 1_000_000
     op.step(input, HiveFrame {}, .None, [0; 4], mut bus)
-    assert op.controls.read_pose && !op.controls.automatic.pulse.feeding
+    assert op.controls.read_pose && !op.controls.shooter.blocker_open
 }
 
-test "match zeroes a stale turret and stops on a failed startup write" {
+test "match disables a stale turret and stops on a failed startup write" {
     let m = Match {}
     let bus = MechBus {}
     bus.output[8] = 0.35
-    bus.output[9] = -0.35
+    bus.output[9] = 0.65
+    bus.turret_enabled = [true; 2]
     bus.offline[8] = true
     m.start(false, mut bus)
     assert !m.running && bus.first_failure == .Some(8)
-    assert bus.output[9] == 0.0
+    assert bus.output[9] == 0.65 && !bus.turret_enabled[1]
 }
 
-test "default turret pair shares direction and the quarter power limit" {
+test "default turret pair shares direction and full travel" {
     let cfg = MatchConfig {}
     let turret = MechTurretHardware {}
     let bus = MechBus {}
-    for power in [1.0f64, -1.0] {
-        turret.write(mut bus, power, cfg.left_sign, cfg.right_sign)
-        assert bus.output[MECH_TURRET] == power * 0.25
-        assert bus.output[MECH_TURRET + 1] == power * 0.25
+    for position in [0.0f64, 1.0, 0.5] {
+        turret.write(mut bus, position, cfg.left_sign, cfg.right_sign)
+        assert bus.output[MECH_TURRET] == position
+        assert bus.output[MECH_TURRET + 1] == position
+    }
+}
+
+test "automatic idle centers exactly and cancel releases the turret" {
+    let m = Match {}
+    let bus = MechBus {}
+    m.start(false, mut bus)
+    let s = Sensors { now: 0 }
+    m.tick(s, mut bus)
+    assert bus.output[8] == 0.5 && bus.output[9] == 0.5 && m.automatic.turret.settled_at == 500
+    s.now = 20_000_000
+    m.tick(s, mut bus)
+    assert m.automatic.turret.settled_at == 500
+    m.automatic.turret.committed(0.501, 30, m.cfg.calibration)
+    s.now = 40_000_000
+    s.g1.rb = true
+    m.tick(s, mut bus)
+    assert m.automatic.turret.last == .Some(0.501)
+    s.g1.rb = false
+    s.now = 60_000_000
+    m.tick(s, mut bus)
+    assert m.automatic.turret.last == .Some(0.5)
+    s.g1.a = true
+    s.now = 80_000_000
+    m.tick(s, mut bus)
+    assert !bus.turret_enabled[0] && !bus.turret_enabled[1]
+    s.g1.a = false
+    s.now = 100_000_000
+    m.tick(s, mut bus)
+    assert bus.turret_enabled[0] && bus.turret_enabled[1] && m.automatic.turret.settled_at == 600
+}
+
+test "G2 hood starts at 0.60, steps once per press and clamps in both modes" {
+    for automatic in [true, false] {
+        let m = Match { cfg: MatchConfig { automatic } }
+        let bus = MechBus {}
+        m.start(false, mut bus)
+        assert bus.hood_enabled && bus.output[MECH_HOOD] == 0.60
+        let s = Sensors { now: 0, g2: Pad { rb: true } }
+        m.tick(s, mut bus)
+        m.tick(s, mut bus)
+        assert bus.output[MECH_HOOD] == 0.65 && bus.attempts[MECH_HOOD] == 2
+        for _ in 0..10 {
+            m.hood.update(Pad {}, mut bus)
+            m.hood.update(Pad { rb: true }, mut bus)
+        }
+        assert bus.output[MECH_HOOD] == 0.82
+        m.hood.update(Pad {}, mut bus)
+        m.hood.update(Pad { left: true }, mut bus)
+        assert bus.output[MECH_HOOD] == 0.81
+        m.hood.update(Pad { x: true }, mut bus)
+        assert bus.output[MECH_HOOD] == 0.40
+        m.stop(mut bus)
+        assert !bus.hood_enabled
+    }
+}
+
+test "RB feeds without vision or pollen 700 ms after opening within the TeleOp RPM window" {
+    for automatic in [true, false] {
+        let m = Match { cfg: MatchConfig { automatic } }
+        let bus = MechBus {}
+        m.start(false, mut bus)
+        assert bus.output[MECH_HOOD] == 0.60 && bus.output[MECH_BLOCKER] == 0.0
+        let s = Sensors { now: 0, g1: Pad { rb: true, rt: 1.0 } }
+        m.tick(s, mut bus)
+        assert bus.output[MECH_INTAKE] == 1.0 && bus.output[MECH_BLOCKER] == 0.0
+        s.g1.rt = 0.0
+        s.now = 20_000_000
+        s.flywheel_ticks = 1582.0 * 28.0 / 60.0
+        m.tick(s, mut bus)
+        assert bus.output[MECH_BLOCKER] == 0.0
+        s.flywheel_ticks = 1600.0 * 28.0 / 60.0
+        m.tick(s, mut bus)
+        assert bus.output[MECH_BLOCKER] == 0.92 && bus.output[MECH_INTAKE] == 0.0
+        s.now = 719_000_000
+        m.tick(s, mut bus)
+        assert bus.output[MECH_INTAKE] == 0.0
+        s.now = 720_000_000
+        m.tick(s, mut bus)
+        assert bus.output[MECH_INTAKE] == 1.0
+        s.g1.rb = false
+        s.now = 740_000_000
+        m.tick(s, mut bus)
+        assert bus.output[MECH_BLOCKER] == 0.0 && bus.output[MECH_INTAKE] == 0.0
     }
 }

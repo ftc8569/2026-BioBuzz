@@ -13,6 +13,8 @@ class DriveSubsystem(hardwareMap: HardwareMap) : Subsystem {
     }
     private val outputs = MotorOutputs(motors)
     private var phasedIo = false
+    internal var clockwiseTurnPower = 0.0
+        private set
     var commandedPowerMagnitude = 0.0
         private set
 
@@ -43,6 +45,7 @@ class DriveSubsystem(hardwareMap: HardwareMap) : Subsystem {
     }
 
     internal fun requestWheelPowers(powers: DoubleArray, powerThreshold: Double = 0.0) {
+        clockwiseTurnPower = 0.0
         require(powers.size == motors.size)
         request(powerThreshold) { powers[it] }
     }
@@ -54,6 +57,7 @@ class DriveSubsystem(hardwareMap: HardwareMap) : Subsystem {
     }
 
     internal fun forceStop() {
+        clockwiseTurnPower = 0.0
         outputs.requestAll(0.0)
         outputs.commit(force = true)
         commandedPowerMagnitude = 0.0
@@ -61,6 +65,8 @@ class DriveSubsystem(hardwareMap: HardwareMap) : Subsystem {
 
     fun drive(forward: Double, strafe: Double, turn: Double) {
         val denominator = maxOf(abs(forward) + abs(strafe) + abs(turn), 1.0)
+        val scale = 0.9 / denominator
+        clockwiseTurnPower = turn * scale
         val frontLeftBackRight = forward + strafe
         val frontRightBackLeft = forward - strafe
         request(0.0) { i ->
@@ -70,7 +76,7 @@ class DriveSubsystem(hardwareMap: HardwareMap) : Subsystem {
                 2 -> frontRightBackLeft + turn
                 else -> frontLeftBackRight - turn
             }
-            wheel / denominator * 0.9
+            wheel * scale
         }
     }
 

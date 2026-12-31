@@ -1,5 +1,6 @@
 package org.firstinspires.ftc.teamcode.teleop
 
+import org.firstinspires.ftc.teamcode.teleop.controls.HoodControl
 import org.firstinspires.ftc.teamcode.teleop.controls.ShooterControls
 import org.firstinspires.ftc.teamcode.hardware.BulkPorts
 import org.firstinspires.ftc.teamcode.hardware.HubFrame
@@ -29,7 +30,6 @@ import org.firstinspires.ftc.teamcode.diagnostics.LoopProfiler
 import org.firstinspires.ftc.teamcode.diagnostics.LoopStage
 import org.firstinspires.ftc.teamcode.hardware.HubBulkCaching
 import org.firstinspires.ftc.teamcode.hardware.FlowerDescorer
-import org.firstinspires.ftc.teamcode.hardware.BLOCKER_REFERENCE_PROMPT
 import org.firstinspires.ftc.teamcode.hardware.PollenSensors
 import org.firstinspires.ftc.teamcode.hardware.attemptCleanup
 import org.firstinspires.ftc.teamcode.pedro.Constants
@@ -80,6 +80,7 @@ open class BioBuzzTeleOp @JvmOverloads internal constructor(
     private lateinit var mechanisms: ShooterIntakeCommand
     private lateinit var bulkInputReader: BulkInputReader
     private lateinit var pollenSensors: PollenSensors
+    private var hood: HoodControl? = null
     private var flowerDescorer: FlowerDescorer? = null
     private var automaticMatch: AutomaticMatchControl? = null
     private var pinpointDevice: GoBildaPinpointDriver? = null
@@ -152,7 +153,7 @@ open class BioBuzzTeleOp @JvmOverloads internal constructor(
         // interval makes sure each selected frame is sent instead of dropped by timing jitter.
         fullTelemetry?.setMsTransmissionInterval(25)
         configureRobot(
-            createPinpoint = { Constants.createPinpointLocalizer(hardwareMap) },
+            createPinpoint = { Constants.createTeleOpPinpoint(hardwareMap) },
             findCamera = { hardwareMap.tryGet(Limelight3A::class.java, "limelight")?.let(::SnapScriptVision) },
             findBallCamera = { TeleOpAutoDog.open(hardwareMap) { nanoTime() / 1e9 } }
         )
@@ -173,6 +174,7 @@ open class BioBuzzTeleOp @JvmOverloads internal constructor(
         drive = DriveSubsystem(hardwareMap)
         intake = IntakeSubsystem(hardwareMap)
         shooter = ShooterSubsystem(hardwareMap, nanoTime)
+        hood = HoodControl.find(hardwareMap)
         flowerDescorer = FlowerDescorer.find(hardwareMap, nanoTime)
         shooter.loopProfiler = profiler
         drive.enablePhasedIo()
@@ -189,11 +191,10 @@ open class BioBuzzTeleOp @JvmOverloads internal constructor(
         if (automaticMode) {
             automaticMatch = AutomaticMatchControl(hardwareMap, snapshotLocalizer, vision, pollenSensors) { nanoTime() / 1_000_000 }
             shooter.trimGain = MatchTeleOpTuning.flywheelTrimGain
-            shooter.permitBlocker(false)
         }
         bulkInputReader = BulkInputReader(
             hubs, listOf(shooter.primaryEncoder), diagnosticMotors,
-            readAll = pollenSensors.hasInputs || automaticMatch?.hasTurret == true
+            readAll = pollenSensors.hasInputs
         )
         reader = createReader(hubs)
         if (reader != null) {
@@ -201,7 +202,6 @@ open class BioBuzzTeleOp @JvmOverloads internal constructor(
             shooter.bind(ports)
             drivePorts = drive.motors.map(ports::motor)
             pollenSensors.bind(ports)
-            automaticMatch?.bind(ports)
         }
         val follower = Constants.create(snapshotLocalizer, BufferedMecanum(drive::requestWheelPowers))
         driver = DriverControlCommand(
@@ -216,14 +216,15 @@ open class BioBuzzTeleOp @JvmOverloads internal constructor(
 
     override fun onWaitForStart() {
         autoDog?.updateCameraLock()
-        shooter.sampleBlockerReference(gamepad2.y)
-        telemetry.addData("Blocker reference", if (shooter.blockerReferenced) "Closed confirmed" else BLOCKER_REFERENCE_PROMPT)
+        telemetry.addLine("Blocker closes automatically at START")
         telemetry.update()
     }
 
     override fun onStartButtonPressed() {
         autoDog?.reset()
-        shooter.startBlockerControl()
+        shooter.startTeleOpBlocker()
+        g2.capture(gamepad2)
+        hood?.start(g2)
         flowerDescorer?.start(gamepad1.back)
         vision.reset()
         sampledOdometry = false
@@ -232,6 +233,7 @@ open class BioBuzzTeleOp @JvmOverloads internal constructor(
         profiler.reset()
         diagnostics.resetTimings()
         profiler.measure(LoopStage.LOCATION_RESET) { pinpoint.setPose(Pose.zero()) }
+        automaticMatch?.trackRedHive()
         reader?.start()
         // Manual intake assist uses the scheduled driver's request from this frame.
         driver.schedule()
@@ -278,7 +280,7 @@ open class BioBuzzTeleOp @JvmOverloads internal constructor(
         profiler.measure(LoopStage.MATCH_INPUTS) {
             val sampleTimeMs = nanoTime() / 1_000_000
             pollenSensors.sample(if (frame == null) sampleTimeMs else frame.started / 1_000_000, frame)
-            match?.sample(sampleTimeMs, frame)
+            match?.sample(sampleTimeMs, if (driver.directDrive) drive.clockwiseTurnPower else 0.0)
         }
         val projectForAim = if (match != null) g1.right_bumper && !g1.a
             else driver.hiveAutoAim.enabled || g1.dpad_right
@@ -338,7 +340,7 @@ open class BioBuzzTeleOp @JvmOverloads internal constructor(
         shooter.commitOutputs()
         mechanisms.recordBlockerCommit()
         profiler.measure(LoopStage.INTAKE_OUTPUT) { intake.commitOutputs() }
-        automaticMatch?.recordRollerCommit(mechanisms.intakePower)
+        hood?.update(g2)
         flowerDescorer?.update(g1.back)
     }
 
@@ -347,7 +349,7 @@ open class BioBuzzTeleOp @JvmOverloads internal constructor(
         hardwareFrame.commit()
         if (!publishTelemetry) {
             if (detailedLogging && telemetryRefresh.fieldDue()) {
-                diagnostics.drawField(profiler, vision.odometryFieldPose, vision.frame, vision.fusedFieldPose)
+                diagnostics.drawField(profiler, vision.odometryFieldPose, vision.plotFrame, vision.fusedFieldPose)
             }
             return
         }
@@ -368,7 +370,9 @@ open class BioBuzzTeleOp @JvmOverloads internal constructor(
                 diagnostics.addShooterRows(telemetry, shooter, mechanisms.shooterControls)
             }
             if (reader != null) telemetry.addData("SDK Pinpoint", if (poseReady) "READY" else "Unavailable or stale")
-            if (!shooter.blockerReferenced) telemetry.addLine("Blocker unconfirmed. Confirm in INIT.")
+            vision.addTelemetry(telemetry)
+            telemetry.addData("Blocker", if (shooter.blockerOpenIssued) "Open" else "Closed")
+            hood?.let { telemetry.addData("Hood (G2 ←/→, LB/RB, X vertical)", "%.2f", it.position) }
             flowerDescorer?.let { telemetry.addData("Flower descorer (G1 Back)", it.status) }
             diagnostics.addPollenSlots(telemetry, pollenSensors)
             automaticMatch?.addTelemetry(telemetry, detailedLogging)
@@ -422,6 +426,7 @@ open class BioBuzzTeleOp @JvmOverloads internal constructor(
             { if (::drive.isInitialized) drive.forceStop() },
             { if (::intake.isInitialized) intake.forceStop() },
             { if (::shooter.isInitialized) shooter.forceStop() },
+            { hood?.stop() },
             { automaticMatch?.stop() },
             { if (::vision.isInitialized) vision.stop() },
             { autoDog?.close(); autoDog = null },

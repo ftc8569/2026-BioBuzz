@@ -201,3 +201,25 @@ test "hive fusion validates capture against original receipt and never blends it
     let _ = f.update(160.0, .Some(still), .Some(other), tune, true, 160.0)
     assert f.rejection == "Out-of-order capture" && f.aim.is_none()
 }
+
+test "turret motion keeps HIVE tips but only fuses captures after settling" {
+    let state = HiveTeleOp { resume_ms: .Some(200.0) }
+    let tune = HiveTuning {}
+    let packet = HivePacket { camera: hive_xyz(0.0, 0.0, 0.0), robot: HivePose { x: 0.15 },
+        red: .Some(0.4), blue: .Some(0.7), entry: 190.0, gyro: false }
+    let frame = HiveFrame { packet: .Some(packet), capture: .Some(190.0), uncertainty: .Some(2.0), received: 205.0 }
+    state.update(move frame, 1.0, 0.0, 0.0, true, 205.0, 205.0, true, tune)
+    assert state.paused && state.fusion.aim.is_none()
+    assert state.frame.packet is .Some(p) && p.blue == .Some(0.7) && p.red == .Some(0.4)
+    assert abs64(state.fusion.field.x - 0.0254) < 1e-9
+    let fresh = HiveFrame { packet: .Some(packet), capture: .Some(210.0), uncertainty: .Some(2.0), received: 215.0 }
+    state.update(move fresh, 1.0, 0.0, 0.0, true, 215.0, 215.0, true, tune)
+    assert !state.paused && state.fusion.aim.is_some()
+    let stale = HiveFrame { packet: .Some(packet), capture: .Some(190.0), uncertainty: .Some(2.0), received: 500.0 }
+    state.update(move stale, 1.0, 0.0, 0.0, true, 500.0, 500.0, true, tune)
+    assert state.paused && state.frame.packet.is_none()
+    let startup = HiveTeleOp {}
+    let early = HiveFrame { packet: .Some(packet), capture: .Some(1.0), uncertainty: .Some(2.0), received: 2.0 }
+    startup.update(move early, 1.0, 0.0, 0.0, true, 2.0, 2.0, true, tune)
+    assert !startup.paused
+}

@@ -43,16 +43,16 @@ test "diagnostics bounded jog needs release, intake cancels opposing bumpers" {
     let hubs: [MechHub; 1] = [MechHub {}]
     let d = DiagControls { mode: .Turret }
     let input = DiagInputs {
-        calibration: MechCalibration { ticks_per_turn: 360.0, encoder_sign: 1, min_degrees: -90.0, max_degrees: 90.0 },
+        calibration: MechCalibration { min_degrees: -90.0, max_degrees: 90.0 },
         left_sign: -1, right_sign: 1, levels: [.Some(false), .Some(true), .Some(true), .None],
     }
     assert d.init(mut bus, mut hubs, [0; 2])
     d.start(mut bus)
-    assert d.tick(mut bus, mut hubs, Pad { x: true, rb: true }, input)
-    assert d.power == 0.12
+    assert d.tick(mut bus, mut hubs, Pad { rb: true }, input)
+    assert d.angle == .Some(5.0)
     bus.begin(250_000_000)
     assert d.tick(mut bus, mut hubs, Pad { rb: true }, input)
-    assert d.power == 0.0
+    assert d.angle == .Some(5.0) && bus.output[8] < 0.5 && bus.output[9] > 0.5
     assert d.stop(mut bus, mut hubs)
     d.mode = .Intake
     assert d.init(mut bus, mut hubs, [0; 2])
@@ -71,7 +71,7 @@ test "diagnostics bounded export, frozen tuning and held input" {
     let trial = DiagTrial { capacity: 2 }
     let settings = DiagTrialSettings { target_rpm: 3240.25 }
     let pad = Pad { rb: true }
-    trial.shooter.blocker.confirm(0.78)
+    trial.shooter.blocker.confirm(0.0)
     trial.start(mut bus, pad)
     assert trial.tick(mut bus, pad, settings) && trial.phase == .Ready
     let _ = trial.tick(mut bus, Pad {}, settings)
@@ -129,7 +129,7 @@ test "diagnostics publish fresh poses and reset cadence on mode changes" {
 test "diagnostics coast guard and failed encoder block a held trial" {
     let t = DiagTrial {}
     let bus = MechBus {}
-    t.shooter.blocker.confirm(0.78)
+    t.shooter.blocker.confirm(0.0)
     t.start(mut bus, Pad {})
     let settings = DiagTrialSettings {}
     let hold = Pad { rb: true }

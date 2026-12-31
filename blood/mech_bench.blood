@@ -2,10 +2,9 @@
 pub fn mech_bench(count: u64) -> f64 {
     let model = MechModel {}
     let trim = MechTrim {}
-    let calibration = MechCalibration { ticks_per_turn: 1440.0, encoder_sign: 1, min_degrees: -90.0, max_degrees: 90.0 }
+    let calibration = MechCalibration {}
     let now_ms: i64 = 0
     let turret = MechTurret {}
-    turret.center(1000)
     let beams: [MechBeam; 4] = [MechBeam {}; 4]
     let flower = MechServo {}
     flower.confirm(0.80)
@@ -22,8 +21,8 @@ pub fn mech_bench(count: u64) -> f64 {
         let volts = trim.apply(output.volts, target - rpm, dt, available, 0.008).clamp(0.0, available)
 
         let sweep = (frame % 80).to_i32()
-        let ticks = 1000 + (if sweep < 40 { sweep - 20 } else { 60 - sweep }) * 4
-        let turn = turret.track(ticks, .Some(if sweep < 40 { 20.0 } else { -20.0 }), calibration, now_ms)
+        let turn = turret.target(if sweep < 40 { 20.0 } else { -20.0 }, calibration) ?? std.f64.NAN
+        turret.committed(turn, now_ms, calibration)
         let now_ns = now_ms * 1_000_000
         let position = if frame % 48 < 24 { 0.5125 } else { 0.80 }
         if flower.next(position, 150, now_ns) is .Some(next) { flower.ack(next, now_ns) }
@@ -33,7 +32,7 @@ pub fn mech_bench(count: u64) -> f64 {
             if beams[i].occupied == .Some(true) { slots += 1 }
         }
         total += volts + output.gain + trim.volts + turn + (flower.issued ?? std.f64.NAN) +
-            slots.to_f64() + (if turret.ready { 2.0 } else { 0.0 }) + (if turret.faulted { 4.0 } else { 0.0 })
+            slots.to_f64() + (if turret.ready(.Some(turn), now_ms) { 2.0 } else { 0.0 })
     }
     total
 }

@@ -5,7 +5,7 @@ internal enum class LoopStage(val label: String) {
     LOOP_WORK("Loop work total"),
     READ_INPUTS("Read inputs phase"),
     BULK_READ("Hub cache refresh and explicit bulk reads"),
-    MATCH_INPUTS("Pollen beam and turret reads"),
+    MATCH_INPUTS("Pollen beam reads"),
     COMPUTE("Control compute phase"),
     WRITE_OUTPUTS("Write outputs phase"),
     DRIVE_TOTAL("Drive total"),

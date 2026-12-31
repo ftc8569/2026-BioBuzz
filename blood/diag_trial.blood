@@ -11,6 +11,7 @@ pub fn DiagTrialSettings.valid(s: DiagTrialSettings) -> bool {
     s.target_rpm >= 100.0 && s.target_rpm <= 4500.0 &&
         s.duration_seconds >= 0.1 && s.duration_seconds <= 10.0 &&
         finite(s.trim_gain) && s.trim_gain >= 0.0 &&
+        finite(s.model.static_volts) && s.model.static_volts >= 0.0 &&
         mech_positive(s.model.kv) && mech_positive(s.model.ka) &&
         mech_positive(s.model.rpm_tolerance) && mech_positive(s.model.voltage_tolerance)
 }
@@ -67,7 +68,7 @@ pub fn DiagTrial.start(mut t: DiagTrial, mut bus: MechBus, pad: Pad) {
 }
 
 priv fn DiagTrial.capture(mut t: DiagTrial, settings: DiagTrialSettings, now_ns: i64) {
-    if t.shooter.blocker.issued != .Some(0.78) {
+    if t.shooter.blocker.issued != .Some(BLOCKER_CLOSED) {
         t.phase = .NeedClose
     } else if !settings.valid() || !finite(t.shooter.rpm) {
         t.phase = .Invalid
@@ -156,7 +157,7 @@ pub fn DiagTrial.json(t: DiagTrial, id: str) -> str {
     let m = s.model
     let text = "{\"schema_version\":1,\"trial_id\":${std.json.encode(id)},\"source\":\"diagnostic\",\"end\":\"${end.name()}\",\"stopped_seconds\":${t.stopped_seconds},\"settings\":{"
     text.push("\"target_rpm\":${s.target_rpm},\"duration_seconds\":${s.duration_seconds},\"trim_gain\":${s.trim_gain},\"controller\":{")
-    text.push("\"kV\":${m.kv},\"kA\":${m.ka},\"rpm_tolerance\":${m.rpm_tolerance},\"voltage_tolerance\":${m.voltage_tolerance}}},")
+    text.push("\"kV\":${m.kv},\"kA\":${m.ka},\"rpm_tolerance\":${m.rpm_tolerance},\"voltage_tolerance\":${m.voltage_tolerance},\"static_volts\":${m.static_volts}}},")
     text.push("\"columns\":[\"time_seconds\",\"rpm\",\"duty\",\"battery_volts\",\"battery_valid\",\"requested_volts\",\"trim_volts\",\"control_dt_seconds\"],\"frames\":[")
     for i in 0..t.frames.len() {
         if i > 0 { text.push(",") }

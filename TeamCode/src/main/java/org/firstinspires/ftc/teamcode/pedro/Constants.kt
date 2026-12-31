@@ -18,8 +18,8 @@ import com.qualcomm.robotcore.hardware.HardwareMap
 import org.firstinspires.ftc.robotcore.external.navigation.DistanceUnit
 
 object Constants {
-    // Raw Pinpoint heading decreases during a physical CCW turn.
-    const val PINPOINT_HEADING_DIRECTION = -1.0
+    // Raw Pinpoint heading increases during a physical CCW turn.
+    const val PINPOINT_HEADING_DIRECTION = 1.0
 
     @JvmStatic fun createPinpointLocalizer(hardware: HardwareMap): Localizer =
         PinpointHeadingLocalizer(PinpointLocalizer(hardware, localizerConfig))
@@ -51,16 +51,23 @@ object Constants {
         c.manualBrakeMode.set(true)
     }
 
-    @JvmField val localizerConfig = PinpointConfig { c ->
+    @JvmField val localizerConfig = pinpointConfig(false)
+
+    fun createTeleOpPinpoint(hardware: HardwareMap): Localizer =
+        PinpointHeadingLocalizer(PinpointLocalizer(hardware, pinpointConfig(true)))
+
+    private fun pinpointConfig(resetOnInit: Boolean) = PinpointConfig { c ->
+        if (resetOnInit) c.resetMode.set(PinpointLocalizer.ResetMode.RESET_AND_RECALIBRATE_IMU)
         c.name.set("pinpoint")
         c.podType.set(GoBildaPinpointDriver.GoBildaOdometryPods.goBILDA_4_BAR_POD)
-        // Tuned Pinpoint offsets from the manual-shooter branch, in inches.
-        c.xPodOffset.set(1.8827563007985515)
-        c.yPodOffset.set(-5.472809799074189)
-        c.xPodDirection.set(GoBildaPinpointDriver.EncoderDirection.FORWARD)
+        // Sideswipe wiring: X reads strafe, Y reads forward. Magnitudes are
+        // physical hole counts. Signs checked against the in-place turn trace.
+        c.xPodOffset.set(-15.75 * 8.0)  // Strafe pod, 126 mm aft
+        c.yPodOffset.set(3.0 * 8.0)    // Forward pod, 24 mm right
+        c.xPodDirection.set(GoBildaPinpointDriver.EncoderDirection.REVERSED)
         c.yPodDirection.set(GoBildaPinpointDriver.EncoderDirection.REVERSED)
         c.globalDistanceUnit.set(DistanceUnit.INCH)
-        c.offsetUnits.set(DistanceUnit.INCH)
+        c.offsetUnits.set(DistanceUnit.MM)
     }
 
     // Tuned Foresight settings from the manual-shooter branch.

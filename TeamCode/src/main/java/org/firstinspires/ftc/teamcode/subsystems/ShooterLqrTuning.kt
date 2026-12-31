@@ -25,6 +25,14 @@ class ShooterLqrTuning {
     }
 }
 
+// Fitted from unloaded trials on the rebuilt shooter using measured bus voltage × duty.
+private val rebuiltFlywheelModel = FlywheelLqrConfig(
+    kV = 0.0025, kA = 0.00255, rpmTolerance = 95.0, voltageTolerance = 3.0, staticVolts = 3.55
+)
+
+internal fun flywheelConfigForTarget(targetRpm: Double, previous: FlywheelLqrConfig? = null): FlywheelLqrConfig =
+    if (targetRpm in 500.0..2500.0) rebuiltFlywheelModel else readFlywheelLqrConfig(previous)
+
 // Construct the model on the caller’s side of Sloth’s class loader boundary.
 internal fun readFlywheelLqrConfig(previous: FlywheelLqrConfig? = null): FlywheelLqrConfig {
     val modelKV = ShooterLqrTuning.kV
@@ -44,10 +52,11 @@ internal data class FlywheelLqrConfig(
     val kV: Double, // V / RPM
     val kA: Double, // V / (RPM/s)
     val rpmTolerance: Double,
-    val voltageTolerance: Double
+    val voltageTolerance: Double,
+    val staticVolts: Double = 0.0
 ) {
     // The model is immutable. Validate once per live edit or frozen diagnostic trial.
-    val valid = kV.isFinite() && kV > 0.0 && kA.isFinite() && kA > 0.0 &&
+    val valid = staticVolts.isFinite() && staticVolts >= 0.0 && kV.isFinite() && kV > 0.0 && kA.isFinite() && kA > 0.0 &&
         rpmTolerance.isFinite() && rpmTolerance > 0.0 &&
         voltageTolerance.isFinite() && voltageTolerance > 0.0
     val decayRate = kV / kA

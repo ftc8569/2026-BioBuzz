@@ -9,7 +9,15 @@ internal data class TimedVisionPose(
     val frameId: Double,
     val uncertaintyMillis: Double = 0.0,
     val receivedMillis: Double? = null
-)
+) {
+    fun timingError(now: Double): String? = when {
+        !(now - captureMillis).isFinite() || !(receivedMillis ?: now).isFinite() || !frameId.isFinite() ||
+            !uncertaintyMillis.isFinite() || uncertaintyMillis !in 0.0..HiveVisionTuning.maxClockUncertaintyMs -> "Invalid capture or clock estimate"
+        now - captureMillis > 250.0 -> "Stale capture"
+        captureMillis - (receivedMillis ?: now) > uncertaintyMillis -> "Capture is in the future"
+        else -> null
+    }
+}
 
 /** Bounded odometry history, ordered by acquisition time even through ring wrap. */
 private class PoseHistory {
@@ -83,7 +91,8 @@ private class PoseHistory {
 /** Correct the field alignment once per observation, then project that capture for each aim request. */
 internal class VisionOdometryFusion(
     private val maxPositionErrorMeters: Double = HiveVisionTuning.maxPositionErrorMeters,
-    private val maxHeadingErrorDegrees: Double = HiveVisionTuning.maxHeadingErrorDegrees
+    private val maxHeadingErrorDegrees: Double = HiveVisionTuning.maxHeadingErrorDegrees,
+    private val autoAlign: Boolean = false
 ) {
     private val history = PoseHistory()
     private val maxHeadingError = Math.toRadians(maxHeadingErrorDegrees)
@@ -94,11 +103,16 @@ internal class VisionOdometryFusion(
     private var s = 0.0
     private var previous: TimedVisionPose? = null
     private var accepted = false
+    private var candidate: TimedVisionPose? = null
+    var alignedToCamera = false
+        private set
     private var field = RobotPose(0.0, 0.0, 0.0)
     var poseForAim: RobotPose? = null
         private set
     var rejection: String? = null
         private set
+
+    internal fun odometryAt(captureMillis: Double) = history.at(captureMillis)
 
     fun reset() {
         history.clear()
@@ -108,6 +122,8 @@ internal class VisionOdometryFusion(
         c = 1.0
         s = 0.0
         previous = null
+        candidate = null
+        alignedToCamera = false
         accepted = false
         poseForAim = null
         rejection = null
@@ -115,60 +131,86 @@ internal class VisionOdometryFusion(
 
     fun update(
         sampleMillis: Double, odometry: RobotPose?, vision: TimedVisionPose?, gain: Double,
-        projectForAim: Boolean = false, nowMillis: Double = sampleMillis
+        projectForAim: Boolean = false, nowMillis: Double = sampleMillis, correctHeading: Boolean = true
     ): RobotPose {
         poseForAim = null
         rejection = null
         if (odometry == null || !odometry.isFinite() || !sampleMillis.isFinite()) {
             // Retain the displayed field pose, but don't interpolate across a sensor outage.
-            if (history.latestTime.isFinite()) reset()
+            // A preset supplies a fallback field frame. Without one, clearing
+            // the acquired transform would send the robot back to local zero.
+            if (history.latestTime.isFinite() && !autoAlign) reset()
+            else if (history.latestTime.isFinite()) {
+                history.clear()
+                previous = null
+                candidate = null
+                accepted = false
+            }
             rejection = "Odometry unavailable"
             return field
         }
         if (sampleMillis < history.latestTime) reset()
         history.record(sampleMillis, odometry)
-        if (vision != null) rejection = observe(odometry, vision, gain, projectForAim, nowMillis)
+        if (vision != null) rejection = observe(odometry, vision, gain, projectForAim, nowMillis, correctHeading)
         field = aligned(odometry)
         return field
     }
 
     private fun observe(
-        odometry: RobotPose, vision: TimedVisionPose, gain: Double, projectForAim: Boolean, now: Double
+        odometry: RobotPose, vision: TimedVisionPose, gain: Double, projectForAim: Boolean, now: Double, correctHeading: Boolean
     ): String? {
-        val age = now - vision.captureMillis
-        val received = vision.receivedMillis ?: now
         val last = previous
         val repeated = vision == last
-        if (!age.isFinite() || !received.isFinite() || !vision.pose.isFinite() || !vision.frameId.isFinite() ||
-            !gain.isFinite() || !vision.uncertaintyMillis.isFinite() ||
-            vision.uncertaintyMillis !in 0.0..HiveVisionTuning.maxClockUncertaintyMs) {
-            return "Invalid capture or clock estimate"
-        }
-        if (age > 250.0) return "Stale capture"
-        if (vision.captureMillis - received > vision.uncertaintyMillis) return "Capture is in the future"
+        vision.timingError(now)?.let { return it }
+        if (!vision.pose.isFinite() || !gain.isFinite()) return "Invalid capture or clock estimate"
         if (last != null && (vision.captureMillis < last.captureMillis || vision.frameId == last.frameId && !repeated)) {
             return "Out-of-order capture"
         }
         if (!repeated || projectForAim) {
             val capture = history.at(vision.captureMillis) ?: return "Waiting for odometry at capture"
-            if (!repeated) correct(capture, vision, gain)
+            if (!repeated) correct(capture, vision, gain, correctHeading)
             if (projectForAim && accepted) poseForAim = project(odometry, vision.pose, capture)
         }
-        return if (accepted) null else "Camera pose disagrees with odometry"
+        return when {
+            accepted -> null
+            candidate != null -> "Waiting for a second consistent field fix"
+            else -> "Camera pose disagrees with odometry"
+        }
     }
 
-    private fun correct(capture: RobotPose, vision: TimedVisionPose, gain: Double) {
+    private fun correct(capture: RobotPose, vision: TimedVisionPose, gain: Double, correctHeading: Boolean) {
         previous = vision
         val predicted = aligned(capture)
         val dx = vision.pose.xMeters - predicted.xMeters
         val dy = vision.pose.yMeters - predicted.yMeters
         val dh = wrapAngle(vision.pose.headingRadians - predicted.headingRadians)
         accepted = hypot(dx, dy) <= maxPositionErrorMeters && abs(dh) <= maxHeadingError
+        var initialize = false
+        if (autoAlign && !alignedToCamera && gain > 0.0 && !accepted) {
+            // Pedro starts at zero anywhere on the field. Confirm a distant initial
+            // fix against a different image, accounting for motion between exposures.
+            val prior = candidate
+            val before = prior?.let { history.at(it.captureMillis) }
+            if (prior != null && before != null && vision.captureMillis - prior.captureMillis in 1.0..750.0) {
+                val expected = project(capture, prior.pose, before)
+                val residual = hypot(vision.pose.xMeters - expected.xMeters, vision.pose.yMeters - expected.yMeters)
+                initialize = residual <= min(maxPositionErrorMeters, .08) &&
+                    abs(wrapAngle(vision.pose.headingRadians - expected.headingRadians)) <= min(maxHeadingError, Math.toRadians(4.0))
+            }
+            if (!initialize) {
+                candidate = vision
+                return
+            }
+            accepted = true
+        }
         if (!accepted) return
+        candidate = null
+        if (gain > 0.0) alignedToCamera = true
 
         // Rotate around the capture position, preserving the blended position there.
-        val weight = gain.coerceIn(0.0, 1.0)
-        offsetHeading = wrapAngle(offsetHeading + weight * dh)
+        val weight = if (initialize) 1.0 else gain.coerceIn(0.0, 1.0)
+        // With an off-center turret, servo error must not steer chassis yaw.
+        if (correctHeading) offsetHeading = wrapAngle(offsetHeading + weight * dh)
         c = cos(offsetHeading)
         s = sin(offsetHeading)
         offsetX = predicted.xMeters + weight * dx - (c * capture.xMeters - s * capture.yMeters)

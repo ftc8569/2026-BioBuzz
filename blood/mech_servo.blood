@@ -53,12 +53,40 @@ pub fn MechFlowers.start(mut pair: MechFlowers, button: bool) {
 pub fn MechFlowers.update(mut pair: MechFlowers, button: bool, delay_ms: i64, now_ns: i64) -> (Option<f64>, Option<f64>) {
     if button && !pair.previous { pair.deployed = !pair.deployed }
     pair.previous = button
-    let left = if pair.deployed { 0.5125 } else { 0.80 }
-    let right = if pair.deployed { 0.4875 } else { 0.20 }
+    let left = if pair.deployed { 0.508 } else { 0.80 }
+    let right = if pair.deployed { 0.492 } else { 0.20 }
     (pair.left.next(left, delay_ms, now_ns), pair.right.next(right, delay_ms, now_ns))
 }
 
 pub fn MechFlowers.cancel(mut pair: MechFlowers) {
     pair.left.cancel()
     pair.right.cancel()
+}
+
+pub struct MechHood {
+    pub hundredths: i32 = 60
+    pub held: bool = false
+}
+
+pub fn hood_step(pad: Pad) -> i32 {
+    if pad.left && pad.right { return 0 }
+    if pad.left { return -1 }
+    if pad.right { return 1 }
+    if pad.lb == pad.rb { return 0 }
+    if pad.lb { -5 } else { 5 }
+}
+
+pub fn MechHood.write(hood: MechHood, mut bus: MechBus) -> bool {
+    if !bus.write(MECH_HOOD, hood.hundredths.to_f64() / 100.0, false) { return false }
+    bus.hood_enabled = true
+    true
+}
+
+pub fn MechHood.update(mut hood: MechHood, pad: Pad, mut bus: MechBus) {
+    let delta = hood_step(pad)
+    let previous = hood.hundredths
+    if pad.x { hood.hundredths = 40 }
+    else if !hood.held { hood.hundredths = std.num.clamp(previous + delta, 40, 82) }
+    hood.held = delta != 0
+    if previous != hood.hundredths { let _ = hood.write(mut bus) }
 }

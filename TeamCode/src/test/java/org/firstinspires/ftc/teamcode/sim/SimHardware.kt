@@ -7,7 +7,6 @@ import com.qualcomm.robotcore.hardware.DcMotorController
 import com.qualcomm.robotcore.hardware.DcMotorEx
 import com.qualcomm.robotcore.hardware.DcMotorSimple
 import com.qualcomm.robotcore.hardware.HardwareMap
-import com.qualcomm.robotcore.hardware.CRServo
 import com.qualcomm.robotcore.hardware.DigitalChannel
 import com.qualcomm.robotcore.hardware.ServoImplEx
 import com.qualcomm.robotcore.hardware.VoltageSensor
@@ -95,8 +94,8 @@ class SimHardware(private val world: SimWorld, private val config: SimRobotConfi
     }
 
     private val motors = world.motors.mapValues { motor(it.value) }
-    private val turretLeft: CRServo = device { Unlisted }
-    private val turretRight: CRServo = device { Unlisted }
+    private val turretLeft: ServoImplEx = device { Unlisted }
+    private val turretRight: ServoImplEx = device { Unlisted }
     private val beams = (1..4).associate { slot ->
         "pollen$slot" to device<DigitalChannel> {
             if (it.method.name == "getState") world.hopper < slot else Unlisted
@@ -118,7 +117,7 @@ class SimHardware(private val world: SimWorld, private val config: SimRobotConfi
     private val battery: VoltageSensor = device { if (it.method.name == "getVoltage") polledVolts else Unlisted }
     fun pollBattery() { polledVolts = world.volts }
 
-    /** The Pinpoint of this robot: its heading falls on a counterclockwise turn (Constants.PINPOINT_HEADING_DIRECTION). */
+    /** The Pinpoint of this robot: its heading rises on a counterclockwise turn (Constants.PINPOINT_HEADING_DIRECTION). */
     private var reading = PinpointReading(SimPose(0.0, 0.0, 0.0), 0.0, 0.0, 0.0)
     private class PinpointReading(val pose: SimPose, val vx: Double, val vy: Double, val omega: Double)
 
@@ -126,8 +125,8 @@ class SimHardware(private val world: SimWorld, private val config: SimRobotConfi
         val p = world.odometry
         // Velocities are in the frame of the position, as the driver gives them.
         val c = Math.cos(p.h); val s = Math.sin(p.h)
-        reading = PinpointReading(SimPose(p.x, p.y, -wrapRadians(p.h)),
-            c * world.vx - s * world.vy, s * world.vx + c * world.vy, -world.omega)
+        reading = PinpointReading(SimPose(-p.y, p.x, wrapRadians(p.h)),
+            -s * world.vx - c * world.vy, c * world.vx - s * world.vy, world.omega)
     }
 
     private val pinpoint: GoBildaPinpointDriver = device {
@@ -138,7 +137,7 @@ class SimHardware(private val world: SimWorld, private val config: SimRobotConfi
             "resetPosAndIMU" -> { world.setOdometry(SimPose(0.0, 0.0, 0.0)); null }
             "setPosition" -> {
                 val p = it.getArgument<Pose2D>(0)
-                world.setOdometry(SimPose(p.getX(DistanceUnit.INCH), p.getY(DistanceUnit.INCH), -p.getHeading(AngleUnit.RADIANS)))
+                world.setOdometry(SimPose(p.getY(DistanceUnit.INCH), -p.getX(DistanceUnit.INCH), p.getHeading(AngleUnit.RADIANS)))
                 null
             }
             "getPosX" -> inches(reading.pose.x)

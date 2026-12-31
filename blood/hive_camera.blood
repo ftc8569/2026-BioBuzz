@@ -96,6 +96,8 @@ pub fn HiveCamera.tick(mut c: HiveCamera, now: f64, pipeline: i32, out: [f64], a
 }
 
 pub struct HiveTeleOp {
+    pub resume_ms: Option<f64> = .None
+    pub paused: bool = false
     pub fusion: HiveFusion = HiveFusion {}
     pub odometry: HivePose = HivePose {}
     pub frame: HiveFrame = HiveFrame { status: "Configure USB camera as limelight" }
@@ -116,7 +118,19 @@ pub fn HiveTeleOp.update(mut state: HiveTeleOp, move frame: HiveFrame, x_inches:
         state.odometry = pose
         odometry = .Some(pose)
     }
-    let _ = state.fusion.update(sample_time, odometry, frame.timed(), tune, project, now)
+    let timed = frame.timed()
+    state.paused = false
+    if odometry.is_some() && state.resume_ms is .Some(resume) {
+        state.paused = now < resume
+        if timed is .Some(t) && t.capture - t.uncertainty < resume { state.paused = true }
+    }
+    if state.paused {
+        if timed is .Some(t) {
+            if !t.timing_error(now, tune).is_empty() { frame.packet = .None }
+        } else { frame.packet = .None }
+        timed = .None
+    }
+    let _ = state.fusion.update(sample_time, odometry, timed, tune, project, now)
     state.frame = frame
     if !state.fusion.rejection.is_empty() { state.frame.status = state.fusion.rejection.clone() }
 }

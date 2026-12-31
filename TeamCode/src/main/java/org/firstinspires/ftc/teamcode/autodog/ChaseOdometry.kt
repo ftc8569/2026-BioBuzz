@@ -8,9 +8,8 @@ import org.firstinspires.ftc.teamcode.pedro.Constants
 
 /**
  * The robot pose for the auto dog, from the same Pinpoint localizer the team TeleOp and
- * the autos use (Constants.createPinpointLocalizer). That localizer already turns this
- * robot's clockwise-positive Pinpoint heading into the usual counterclockwise one, so the
- * heading must not be negated again here. Inches and radians, like the rest of the team code.
+ * the autos use (Constants.createPinpointLocalizer). That localizer maps right/forward to
+ * forward/left and preserves the measured counterclockwise-positive heading. Inches and radians, like the rest of the team code.
  */
 class ChaseOdometry(private val localizer: Localizer, private val ready: () -> Boolean = { true }) {
     constructor(hardwareMap: HardwareMap) : this(

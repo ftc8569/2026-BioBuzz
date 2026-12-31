@@ -23,6 +23,7 @@ class Controller:
     kA: float = 0.00015
     rpm_tolerance: float = 10.0
     voltage_tolerance: float = 3.0
+    static_volts: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -55,7 +56,7 @@ def read_settings(values):
     values = dict(values)
     model = Controller(**values.pop("controller", {}))
     for name, value in asdict(model).items():
-        number(name, value, strict=True)
+        number(name, value, strict=name != "static_volts")
     settings = Settings(controller=model, **values)
     number("target_rpm", settings.target_rpm, 100, 4500)
     number("duration_seconds", settings.duration_seconds, 0.1, 10)
@@ -95,7 +96,8 @@ def lqr_voltage(rpm, target, dt, controller):
     discriminant = math.hypot(c, 2.0 * normalized_b)
     p = 2.0 / (c + discriminant) if c >= 0 else (discriminant - c) / (2.0 * b_squared)
     gain = normalized_b * p * a / (1.0 + b_squared * p) * tolerance_ratio
-    return controller.kV * target + gain * (target - rpm)
+    feedforward = controller.static_volts + controller.kV * target if target > 0.0 else 0.0
+    return feedforward + gain * (target - rpm)
 
 
 class Simulation:

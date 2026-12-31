@@ -7,10 +7,7 @@ pub struct DiagInputs {
     pub positions: [i32; 2] = [0; 2]
     pub velocities: [f64; 2] = [0.0; 2]
     pub levels: [Option<bool>; 4] = [.None; 4]
-    pub turret_ticks: i32 = 0
-    pub calibration: MechCalibration = MechCalibration {
-        ticks_per_turn: 0.0, encoder_sign: 0, min_degrees: 0.0, max_degrees: 0.0,
-    }
+    pub calibration: MechCalibration = MechCalibration {}
     pub left_sign: i64 = 0
     pub right_sign: i64 = 0
 }
@@ -20,17 +17,14 @@ pub struct DiagControls {
     pub started: bool = false
     pub refresh: DiagRefresh = DiagRefresh {}
     pub blocker: MechServo = MechServo {}
-    pub target: f64 = 0.78
+    pub target: f64 = BLOCKER_CLOSED
     pub initial: [i32; 2] = [0; 2]
     pub moved: [i64; 2] = [0; 2]
     pub intake: MechIntake = MechIntake {}
     pub pollen: MechPollen = MechPollen {}
     pub turret: MechTurretHardware = MechTurretHardware {}
-    pub control: MechTurret = MechTurret {}
-    pub previous_center: bool = false
-    pub jog_started_ms: Option<i64> = .None
+    pub jog_held: bool = false
     pub angle: Option<f64> = .None
-    pub power: f64 = 0.0
 }
 
 pub fn DiagControls.init(mut d: DiagControls, mut bus: MechBus, mut hubs: [MechHub], positions: [i32; 2]) -> bool {
@@ -55,48 +49,44 @@ pub fn DiagControls.init(mut d: DiagControls, mut bus: MechBus, mut hubs: [MechH
 
 pub fn DiagControls.reference(mut d: DiagControls, operator: Pad) {
     if !d.started && (d.mode == .Blocker || d.mode == .Shooter) {
-        d.blocker.confirm_on_press(operator.y, 0.78)
+        d.blocker.confirm_on_press(operator.y, BLOCKER_CLOSED)
     }
 }
 
 pub fn DiagControls.start(mut d: DiagControls, mut bus: MechBus) {
     d.started = true
     if d.mode == .Blocker || d.mode == .Shooter {
-        let delay = bus.blocker_delay_ms
-        d.blocker.commit(mut bus, MECH_BLOCKER, 0.78, delay, false)
+        d.blocker.commit(mut bus, MECH_BLOCKER, BLOCKER_CLOSED, 0, false)
     }
 }
 
-priv fn DiagControls.jog(mut d: DiagControls, pad: Pad, input: DiagInputs, now_ms: i64) -> f64 {
-    let ticks = input.turret_ticks
-    d.turret.ticks = ticks
-    if pad.x && !d.previous_center { d.control.center(ticks) }
-    d.previous_center = pad.x
-    d.angle = d.control.angle(ticks, input.calibration)
-    if pad.lb != pad.rb {
-        let start = d.jog_started_ms ?? now_ms
-        d.jog_started_ms = .Some(start)
-        if now_ms - start >= 250 { return 0.0 }
-        return d.control.jog(ticks, if pad.rb { 1 } else { -1 }, input.calibration)
-    }
-    d.jog_started_ms = .None
-    let target: Option<f64> = if pad.left { .Some(15.0) } else if pad.right { .Some(-15.0) } else { .None }
-    d.control.track(ticks, target, input.calibration, now_ms).clamp(-0.16, 0.16)
+priv fn DiagControls.jog(mut d: DiagControls, pad: Pad, input: DiagInputs) -> Option<f64> {
+    let step = pad.lb != pad.rb && !d.jog_held
+    d.jog_held = pad.lb != pad.rb
+    let c = input.calibration
+    if !c.valid() { return .None }
+    if pad.x { d.angle = .Some(0.0) }
+    else if pad.left { d.angle = .Some(15.0) }
+    else if pad.right { d.angle = .Some(-15.0) }
+    else if step { d.angle = .Some((d.angle ?? 0.0) + (if pad.rb { 5.0 } else { -5.0 })) }
+    let .Some(value) = d.angle else { return .None }
+    let bounded = value.clamp(c.min_degrees, c.max_degrees)
+    d.angle = .Some(bounded)
+    c.position(bounded)
 }
 
 pub fn DiagControls.tick(mut d: DiagControls, mut bus: MechBus, mut hubs: [MechHub], pad: Pad, input: DiagInputs) -> bool {
     if !d.started { return false }
     let now_ms = bus.now_ns / 1_000_000
-    let delay = bus.blocker_delay_ms
     match d.mode {
         .Blocker => {
-            if pad.a { d.target = 0.78 }
-            else if pad.b { d.target = 0.65 }
-            d.blocker.commit(mut bus, MECH_BLOCKER, d.target, delay, false)
+            if pad.a { d.target = BLOCKER_CLOSED }
+            else if pad.b { d.target = BLOCKER_OPEN }
+            d.blocker.commit(mut bus, MECH_BLOCKER, d.target, 0, false)
         },
         .Shooter => {
-            d.blocker.commit(mut bus, MECH_BLOCKER, 0.78, delay, false)
-            let closed = d.blocker.issued == .Some(0.78)
+            d.blocker.commit(mut bus, MECH_BLOCKER, BLOCKER_CLOSED, 0, false)
+            let closed = d.blocker.issued == .Some(BLOCKER_CLOSED)
             let power = 0.25 + 0.55 * pad.rt.clamp(0.0, 1.0)
             let _ = bus.write(MECH_FLYWHEEL, if closed && (pad.x || pad.b) { power } else { 0.0 }, false)
             let _ = bus.write(MECH_FLYWHEEL + 1, if closed && (pad.y || pad.b) { power } else { 0.0 }, false)
@@ -110,8 +100,9 @@ pub fn DiagControls.tick(mut d: DiagControls, mut bus: MechBus, mut hubs: [MechH
         },
         .Turret => {
             if !mech_clear(mut hubs) { return false }
-            d.power = d.jog(pad, input, now_ms)
-            d.turret.write(mut bus, d.power, input.left_sign, input.right_sign)
+            if d.jog(pad, input) is .Some(position) {
+                d.turret.write(mut bus, position, input.left_sign, input.right_sign)
+            }
         },
     }
     bus.first_failure.is_none() && (d.mode == .Blocker || d.mode == .Shooter || d.refresh.due(bus.now_ns))

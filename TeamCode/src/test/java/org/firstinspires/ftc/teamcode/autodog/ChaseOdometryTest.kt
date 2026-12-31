@@ -8,7 +8,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class ChaseOdometryTest {
-    /** Stands in for the Pinpoint: heading is clockwise-positive, as measured on this robot. */
+    /** Stands in for the Pinpoint: heading is counterclockwise-positive, as measured on this robot. */
     private class RawSensor : Localizer {
         var raw = Pose(0.0, 0.0, 0.0)
         var updates = 0
@@ -46,14 +46,14 @@ class ChaseOdometryTest {
     fun `a counterclockwise turn of the robot raises the heading the tracker gets`() {
         val sensor = RawSensor()
         val odometry = ChaseOdometry(PinpointHeadingLocalizer(sensor))
-        // The raw Pinpoint heading falls when this robot turns counterclockwise.
-        sensor.raw = Pose(0.0, 0.0, -0.3)
+        // The raw Pinpoint heading rises when this robot turns counterclockwise.
+        sensor.raw = Pose(0.0, 0.0, 0.3)
         assertEquals(0.3, odometry.read()!!.heading(), 1e-9)
     }
 
     @Test
     fun `standalone chase converts centered inches once and keeps the corrected yaw`() {
-        val sensor = RawSensor().apply { raw = Pose(12.0, -24.0, -0.3) }
+        val sensor = RawSensor().apply { raw = Pose(24.0, 12.0, 0.3) }
         val pose = ChaseOdometry(PinpointHeadingLocalizer(sensor)).readTracker()!!
         assertEquals(84 * FieldFrame.INCH, pose.x, 1e-9)
         assertEquals(48 * FieldFrame.INCH, pose.y, 1e-9)

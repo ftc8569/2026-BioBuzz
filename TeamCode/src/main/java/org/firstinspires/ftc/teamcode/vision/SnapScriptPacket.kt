@@ -9,6 +9,20 @@ data class SnapScriptPacket(
     val redAngle: Double?, val blueAngle: Double?,
     val cameraEntryMillis: Double, val gyroUsed: Boolean
 ) {
+    /** The zero-angle decode already removed both offsets along the turret heading.
+     * Put the pivot offset back and remove it along the chassis heading instead. */
+    internal fun atTurretYaw(radians: Double): SnapScriptPacket {
+        if (radians == 0.0) return this
+        val turret = robot.headingRadians
+        val chassis = wrapAngle(turret - radians)
+        val pivot = HiveCameraMount.PIVOT_FORWARD_METERS
+        return copy(robot = RobotPose(
+            robot.xMeters + pivot * (cos(turret) - cos(chassis)),
+            robot.yMeters + pivot * (sin(turret) - sin(chassis)),
+            chassis
+        ))
+    }
+
     companion object {
         /** Only the first eight values carry data, regardless of SDK padding and native isValid. */
         fun decode(

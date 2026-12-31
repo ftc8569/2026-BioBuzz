@@ -8,7 +8,6 @@ import kotlin.math.abs
 internal class FlywheelControl {
     private val lqr = FlywheelLqr()
     private val trim = FlywheelVoltageTrim()
-    private var spinupStarted = 0L
     private var sampled = false
     private var lastUpdate = 0L
     private var previousModel: FlywheelLqrConfig? = null
@@ -60,33 +59,31 @@ internal class FlywheelControl {
     }
 
     /** A new preset also starts a new qualification period, even while the trigger stays held. */
-    fun request(power: Double, now: Long) {
+    fun request(power: Double) {
         if (power == requested) return
         reset()
         requested = power
-        spinupStarted = now
     }
 
-    fun manual(now: Long) {
-        feedReady = now - spinupStarted >= 3_000_000_000L
-        feedReadiness = if (feedReady) "Timed feed ready - speed unverified"
-            else "Timed spin-up: wait 3 seconds - speed unverified"
+    fun manual(rpm: Double, target: Double) {
+        targetRpm = target
+        qualify(rpm, target)
         speedStatus = "Voltage-normalized power"
     }
 
-    private fun model(): FlywheelLqrConfig {
-        val current = diagnosticModel ?: readFlywheelLqrConfig(previousModel)
+    private fun model(target: Double): FlywheelLqrConfig {
+        val current = diagnosticModel ?: flywheelConfigForTarget(target, previousModel)
         if (current !== previousModel) {
             trim.reset()
             previousModel = current
-            modelRead = "kV=${current.kV}, kA=${current.kA}, RPM cost=${current.rpmTolerance}, V cost=${current.voltageTolerance}"
+            modelRead = "kV=${current.kV}, kA=${current.kA}, offset=${current.staticVolts} V, RPM cost=${current.rpmTolerance}, V cost=${current.voltageTolerance}"
         }
         return current
     }
 
     fun regulate(rpm: Double, target: Double, now: Long, available: Double, profiler: LoopProfiler?) {
         targetRpm = target
-        val model = model()
+        val model = model(target)
         val elapsed = if (sampled) (now - lastUpdate).coerceAtLeast(0L) else 0L
         lastUpdate = now
         sampled = true
@@ -104,10 +101,18 @@ internal class FlywheelControl {
         val error = target - rpm
         feedbackGain = lqr.feedbackGain
         requestedVolts = trim.apply(base, error, dt, available, trimGain).coerceAtLeast(0.0)
-        atSpeed = target > 0.0 && abs(error) <= target * 0.01
-        // A ball can slow the flywheel. Keep feeding until release, reset or invalid feedback.
-        feedReady = feedReady || atSpeed
+        qualify(rpm, target)
         speedStatus = if (atSpeed) "LQR holding target RPM" else "LQR reaching target RPM"
+    }
+
+    var useTeleOpSpeedTolerance = false
+
+    private fun qualify(rpm: Double, target: Double) {
+        // Unloaded 800 RPM trials reported samples from 771 to 857 RPM at speed.
+        val tolerance = if (useTeleOpSpeedTolerance) minOf(60.0, target * 0.075) else target * 0.01
+        atSpeed = target > 0.0 && abs(target - rpm) <= tolerance
+        // A ball can slow the flywheel. Keep feeding until release, reset or invalid feedback.
+        feedReady = rpm.isFinite() && (feedReady || atSpeed)
         feedReadiness = if (feedReady) "Feeding latched: target speed reached" else "Waiting for flywheel 1 RPM"
     }
 }

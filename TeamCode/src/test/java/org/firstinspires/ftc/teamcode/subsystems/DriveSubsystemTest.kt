@@ -20,7 +20,9 @@ class DriveSubsystemTest {
         assertEquals(0.27, drive.commandedPowerMagnitude, 1e-9)
         drive.drive(-1.0, -1.0, -1.0)
         assertEquals(0.9, drive.commandedPowerMagnitude, 1e-9)
+        assertEquals(-0.3, drive.clockwiseTurnPower, 1e-9)
         drive.stop()
+        assertEquals(0.0, drive.clockwiseTurnPower, 0.0)
         assertEquals(0.0, drive.commandedPowerMagnitude, 0.0)
     }
 }

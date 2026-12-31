@@ -127,16 +127,23 @@ priv fn HiveFusion.correct(mut f: HiveFusion, p: HivePose, v: HiveTimedPose, tun
     }
 }
 
-priv fn HiveFusion.observe(mut f: HiveFusion, odometry: HivePose, v: HiveTimedPose, tune: HiveTuning,
-    project: bool, now: f64) -> str {
+pub fn HiveTimedPose.timing_error(v: HiveTimedPose, now: f64, tune: HiveTuning) -> str {
     let age = now - v.capture
     let received = v.received ?? now
-    if !finite(age) || !finite(received) || !v.pose.valid() || !finite(v.id) || !finite(tune.gain) ||
+    if !finite(age) || !finite(received) || !finite(v.id) ||
         !finite(v.uncertainty) || v.uncertainty < 0.0 || !(v.uncertainty <= tune.max_uncertainty) {
         return "Invalid capture or clock estimate"
     }
     if age > 250.0 { return "Stale capture" }
     if v.capture - received > v.uncertainty { return "Capture is in the future" }
+    ""
+}
+
+priv fn HiveFusion.observe(mut f: HiveFusion, odometry: HivePose, v: HiveTimedPose, tune: HiveTuning,
+    project: bool, now: f64) -> str {
+    let error = v.timing_error(now, tune)
+    if !error.is_empty() { return error }
+    if !v.pose.valid() || !finite(tune.gain) { return "Invalid capture or clock estimate" }
     let repeat_frame = false
     if f.previous is .Some(prev) {
         repeat_frame = v.same(prev)

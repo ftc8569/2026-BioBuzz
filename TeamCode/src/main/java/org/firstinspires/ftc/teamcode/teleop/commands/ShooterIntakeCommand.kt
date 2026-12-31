@@ -10,7 +10,6 @@ import org.firstinspires.ftc.teamcode.teleop.controls.ShooterControls
 import org.firstinspires.ftc.teamcode.subsystems.DriveSubsystem
 import org.firstinspires.ftc.teamcode.subsystems.IntakeSubsystem
 import org.firstinspires.ftc.teamcode.subsystems.ShooterSubsystem
-import org.firstinspires.ftc.teamcode.subsystems.ShooterSubsystem.ControlMode
 import org.firstinspires.ftc.teamcode.diagnostics.LoopProfiler
 import org.firstinspires.ftc.teamcode.diagnostics.LoopStage
 
@@ -25,7 +24,7 @@ internal class ShooterIntakeCommand(
     val shooterControls: ShooterControls,
     private val autoDogIntake: () -> Boolean
 ) : Command() {
-    private val blockerFeedDelay = BlockerFeedDelay(useCommittedState = true, nanoTime = nanoTime)
+    private val blockerFeedDelay = BlockerFeedDelay(useCommittedState = true, openTravelNanos = 700_000_000L, nanoTime = nanoTime)
     private val driveIntakeControls = DriveIntakeControls()
     private var g1 = ControlSnapshot()
     private var g2 = ControlSnapshot()
@@ -34,7 +33,7 @@ internal class ShooterIntakeCommand(
     var intakePower = 0.0
         private set
     val intakeAssistEnabled: Boolean get() = automaticMatch == null && driveIntakeControls.enabled
-    val needsVelocityFeedback: Boolean get() = shooterPower > 0.0 && shooterControls.mode == ControlMode.VELOCITY_LQR
+    val needsVelocityFeedback: Boolean get() = shooterPower > 0.0
 
     init {
         named("Shooter and intake control")
@@ -63,21 +62,18 @@ internal class ShooterIntakeCommand(
                 shooter.setFlywheelPower(shooterPower)
             }
         }
+        shooter.permitBlocker(!g1.a)
         val chasing = autoDogIntake()
         intakePower = if (automaticMatch != null) {
             val requested = automaticMatch.update(
-                g1, g2, g1.right_bumper && !g1.a, shooter.targetRpm, shooter.atSpeed,
-                blockerFeedDelay.remainingSeconds(), shooter.blockerClosedIssued
+                g1, g1.right_bumper && !g1.a, shooter.feedReady, blockerFeedDelay.remainingSeconds()
             )
-            shooter.permitBlocker(automaticMatch.feed)
             allowedIntakePower(requested, chasing, waitForClose = true)
-        } else chassisIntake(shooterMode, chasing)
+        } else chassisIntake(chasing)
         intake.setPower(intakePower)
     }
 
-    private fun chassisIntake(shooterMode: ControlMode, chasing: Boolean): Double {
-        val manualBlockerOpen = g1.b || g2.b
-        shooter.setManualBlockerOpen(manualBlockerOpen)
+    private fun chassisIntake(chasing: Boolean): Double {
         val manualIntakePower = when {
             g1.right_trigger > 0.05 -> g1.right_trigger.toDouble()
             g1.left_trigger > 0.05 -> -g1.left_trigger.toDouble()
@@ -89,9 +85,7 @@ internal class ShooterIntakeCommand(
             manualPower = manualIntakePower,
             shooterPower = shooterPower,
             preset = 1.0,
-            mode = shooterMode,
             feedReady = shooter.feedReady,
-            manualBlockerOpen = manualBlockerOpen,
             minimumPower = driveIntakeControls.minimumPower(drive.commandedPowerMagnitude)
         )
         val collectingDuringSpinup = !g1.a && shooterPower > 0.0 &&
@@ -122,7 +116,6 @@ internal class ShooterIntakeCommand(
 
     override fun stop(interrupted: Boolean) {
         if (automaticMatch != null) shooter.permitBlocker(false)
-        shooter.setManualBlockerOpen(false)
         shooter.setFlywheelPower(0.0)
         intake.setPower(0.0)
     }

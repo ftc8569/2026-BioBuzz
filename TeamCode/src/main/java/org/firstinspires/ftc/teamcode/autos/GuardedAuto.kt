@@ -146,8 +146,7 @@ abstract class GuardedAuto : OpMode() {
     final override fun init_loop() {
         failureMessage?.let(::displayFailure)
         if (stage != Stage.READY) return
-        guarded("INIT turret reference") {
-            turret?.reference(gamepad2?.x == true, hubs::clear)
+        guarded("INIT blocker reference") {
             shooter?.let {
                 it.sampleBlockerReference(gamepad2?.y == true)
                 telemetry.addData("Blocker reference", if (it.blockerReferenced) "Closed confirmed" else BLOCKER_REFERENCE_PROMPT)

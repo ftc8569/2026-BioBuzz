@@ -6,7 +6,6 @@ pub struct AutoRobot {
     pub config: MatchConfig = MatchConfig {}
     pub angles: [f64; 2] = [std.f64.NAN; 2]
     pub started: Option<i64> = .None
-    pub referenced: bool = false
     pub turret: MechTurret = MechTurret {}
     pub hardware: MechTurretHardware = MechTurretHardware {}
     pub shooter: MechShooter = MechShooter {}
@@ -23,11 +22,9 @@ pub fn autonomous(course: Course, blue: bool) -> AutoRobot {
     AutoRobot { plan: route(course, blue), dog: DogSession { limits } }
 }
 
-pub fn AutoRobot.reference(mut a: AutoRobot, pad: Pad, ticks: i32) {
+pub fn AutoRobot.reference(mut a: AutoRobot, pad: Pad) {
     if a.started.is_some() { return }
-    a.shooter.blocker.confirm_on_press(pad.y, 0.78)
-    if pad.x && !a.referenced { a.turret.center(ticks) }
-    a.referenced = pad.x
+    a.shooter.blocker.confirm_on_press(pad.y, BLOCKER_CLOSED)
 }
 
 priv fn Route.shoots(plan: Route) -> bool {
@@ -44,7 +41,7 @@ pub fn AutoRobot.start(mut a: AutoRobot, mut bus: MechBus) {
     } else if a.plan.shoots() {
         a.intake.stop(mut bus)
         a.shooter.stop(mut bus)
-        if a.config.turret { a.hardware.stop(mut bus) }
+        if a.config.turret { a.hardware.stop(mut bus); a.turret = MechTurret {} }
         a.shooter.permit(false)
         a.shooter.start_blocker()
         a.shooter.commit_blocker(mut bus, false)
@@ -59,7 +56,7 @@ pub fn AutoRobot.stop(mut a: AutoRobot, status: RouteStatus, mut bus: MechBus) {
         a.shooter.cancel_blocker()
         a.shooter.stop(mut bus)
         a.intake.stop(mut bus)
-        if a.config.turret { a.hardware.stop(mut bus) }
+        if a.config.turret { a.hardware.stop(mut bus); a.turret = MechTurret {} }
     }
     a.drive.stop(mut bus)
     if bus.first_failure.is_some() { a.run.stop(.Fault) }
@@ -70,10 +67,13 @@ priv fn AutoRobot.track(mut a: AutoRobot, s: Sensors, goal: Pose2, mut bus: Mech
     if !cfg.turret { return false }
     let target = a.angles[if a.run.index == 0 { 0 } else { 1 }]
     let valid = (cfg.left_sign == 1 || cfg.left_sign == -1) && (cfg.right_sign == 1 || cfg.right_sign == -1)
-    let reference: Option<f64> = if valid && s.odometry.near(goal, 2.0, 3.0) { .Some(target) } else { .None }
-    let command = a.turret.track(s.turret_ticks, reference, cfg.calibration, s.now / 1_000_000)
+    if !valid || !s.odometry.near(goal, 2.0, 3.0) { return false }
+    let .Some(command) = cfg.calibration.position(target) else { return false }
     a.hardware.write(mut bus, command, cfg.left_sign, cfg.right_sign)
-    a.turret.ready
+    if bus.first_failure.is_some() { return false }
+    let now = s.now / 1_000_000
+    a.turret.committed(command, now, cfg.calibration)
+    a.turret.ready(.Some(command), now)
 }
 
 pub fn AutoRobot.step(mut a: AutoRobot, s: Sensors, busy: bool, balls: Option<DogFrame>, mut bus: MechBus) {
@@ -114,7 +114,7 @@ pub fn AutoRobot.step(mut a: AutoRobot, s: Sensors, busy: bool, balls: Option<Do
             return
         }
         frame.feed_ready = a.shooter.feed_ready
-        frame.open_issued = a.shooter.blocker_open && a.shooter.blocker.issued == .Some(0.65)
+        frame.open_issued = a.shooter.blocker_open && a.shooter.blocker.issued == .Some(BLOCKER_OPEN)
         if a.plan.course != .Collection { powers = [0.0; 4] }
     } else if kind == .Chase {
         // Follower.update applies the previous manual command before the
@@ -131,7 +131,7 @@ pub fn AutoRobot.step(mut a: AutoRobot, s: Sensors, busy: bool, balls: Option<Do
     }
     if kind == .Shoot && a.run.index != index {
         a.shooter.stop(mut bus)
-        if a.config.turret { a.hardware.stop(mut bus) }
+        if a.config.turret { a.hardware.stop(mut bus); a.turret = MechTurret {} }
         powers = [0.0; 4]
     }
     if a.run.index != index && a.run.status == .Running {

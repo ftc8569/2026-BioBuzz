@@ -21,8 +21,8 @@ test "feed timing requires uninterrupted forward transfer" {
 }
 
 test "manual feeding cannot bypass velocity readiness" {
-    assert feed_power(false, 0.9, 0.72, 1.0, false, false, true, 0.45) == 0.0
-    assert feed_power(false, 0.9, 0.72, 1.0, true, false, true, 0.45) == 0.9
+    assert feed_power(false, 0.9, 0.72, 1.0, false, 0.45) == 0.0
+    assert feed_power(false, 0.9, 0.72, 1.0, true, 0.45) == 0.9
 }
 
 test "bad power or a clock reset interrupts a shot" {
@@ -36,16 +36,16 @@ test "bad power or a clock reset interrupts a shot" {
     assert delay.apply(std.f64.NAN, false, false, 250) == 0.0
 }
 
-test "match starts at 1850 and keeps both adjacent presets and the frozen calibration" {
+test "match starts at 1642.5 and keeps both adjacent presets and the frozen calibration" {
     let p = Presets {}
-    assert p.rpm() == 1850.0
+    assert p.rpm() == 1642.5
     p.buttons(false,true,false)
-    assert p.rpm() == 1845.0
+    assert p.rpm() == 1620.0
     p.buttons(true,false,false)
-    assert p.rpm() == 1850.0
+    assert p.rpm() == 1642.5
     p.buttons(false,false,false)
     p.buttons(true,false,false)
-    assert p.rpm() == 1867.5
-    let calibrated = Presets { index: 145 }
+    assert p.rpm() == 1665.0
+    let calibrated = Presets { index: 146 }
     assert calibrated.rpm() == 3240.0
 }

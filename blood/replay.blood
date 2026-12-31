@@ -7,7 +7,6 @@ pub struct InputRow {
     pub g1: Pad = Pad {}
     pub g2: Pad = Pad {}
     pub ticks: f64 = 0.0
-    pub turret: i32 = 0
     pub voltage: f64 = 12.0
     pub beams: Vec<bool> = []
     pub pose: Pose2 = Pose2 {}
@@ -38,11 +37,11 @@ pub struct Scenario {
     pub blue: bool = false
     pub init: Vec<Pad> = []
     pub start_g1: Pad = Pad {}
+    pub start_g2: Pad = Pad {}
     pub flowers: bool = false
     pub fourth: bool = false
     pub frames: Vec<InputRow>
-    pub center_ticks: i32 = 0
-    pub ticks_per_turn: f64 = 0.0
+    pub turret_full_travel_ms: i64 = 1000
     pub first_degrees: Option<f64> = .None
     pub second_degrees: Option<f64> = .None
     pub camera: bool = false
@@ -98,7 +97,7 @@ pub fn run_scenario(scene: Scenario, mut trial: DiagTrial) -> Option<str> {
     let bus = MechBus {}
     let cfg = MatchConfig { camera: scene.camera, automatic: !manual, flowers: scene.flowers, fourth: scene.fourth,
          min_in: scene.min_in, max_in: scene.max_in }
-    cfg.calibration.ticks_per_turn = scene.ticks_per_turn
+    cfg.calibration.full_travel_ms = scene.turret_full_travel_ms
     let match_op = TeleOp { controls: Match { cfg } }
     let auto = autonomous(course ?? .Basic, scene.blue)
     auto.config = cfg
@@ -113,12 +112,12 @@ pub fn run_scenario(scene: Scenario, mut trial: DiagTrial) -> Option<str> {
     let hubs = [MechHub.resolve("control", ["control"], ["control", "expansion"], .Auto),
                 MechHub.resolve("expansion", ["control"], ["control", "expansion"], .Auto)]
     match_op.controls.hubs = hubs
+    match_op.controls.hood.held = hood_step(scene.start_g2) != 0
     if diag.is_some() && !diagnostic.init(mut bus, mut hubs, [0; 2]) { return .None }
     for operator in scene.init {
-        match_op.controls.init_sample(operator.y)
-        auto.reference(operator, scene.center_ticks)
+        auto.reference(operator)
         diagnostic.reference(operator)
-        trial.shooter.blocker.confirm_on_press(operator.y, 0.78)
+        trial.shooter.blocker.confirm_on_press(operator.y, BLOCKER_CLOSED)
     }
     camera.start(match_op.tuning)
     if course.is_some() { auto.start(mut bus) }
@@ -135,7 +134,7 @@ pub fn run_scenario(scene: Scenario, mut trial: DiagTrial) -> Option<str> {
         if voltage.begin(now_ms) { voltage.complete([.Some(row.voltage)], now_ms) }
         let battery = voltage.sample
         let s = Sensors { now: row.now, work_ns: row.work_ns, g1: row.g1, g2: row.g2, flywheel_ticks: row.ticks, battery,
-            turret_ticks: row.turret, pinpoint: row.ready, odometry: row.pose, velocity: row.velocity,
+            pinpoint: row.ready, odometry: row.pose, velocity: row.velocity,
             configured: scene.configured }
         for i in 0..row.beams.len() { s.beams[i] = .Some(row.beams[i]) }
         for i in 0..row.wheels.len() { s.hold_powers[i] = row.wheels[i] }
@@ -151,7 +150,7 @@ pub fn run_scenario(scene: Scenario, mut trial: DiagTrial) -> Option<str> {
         if course.is_some() {
             auto.step(s, row.busy, balls, mut bus)
         } else if diag.is_some() {
-            let input = DiagInputs { levels: s.beams, turret_ticks: s.turret_ticks, calibration: cfg.calibration,
+            let input = DiagInputs { levels: s.beams, calibration: cfg.calibration,
                 left_sign: cfg.left_sign, right_sign: cfg.right_sign }
             let _ = diagnostic.tick(mut bus, mut hubs, s.g1, input)
         } else if scene.mode == "trial" {

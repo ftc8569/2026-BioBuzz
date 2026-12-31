@@ -34,6 +34,7 @@ pub struct DiagDisplay {
     pub strokes: Vec<HiveStroke> = []
     pub timings: Vec<DiagSample> = []
     pub pollen: str = ""
+    pub pollen_count: Option<u64> = .None
     pub drive_delta: [i64; 3] = [0; 3]
     pub previous: Option<[i32; 4]> = .None
     pub rpm: [f64; 2] = [0.0; 2]
@@ -66,6 +67,7 @@ pub fn DiagDisplay.publish(mut d: DiagDisplay, now_ns: i64, mut profiler: DiagPr
     if !d.refresh.due(now_ns) { return false }
     if profiler.snapshot(now_ns, d.detailed) is .Some(samples) { d.timings = samples }
     d.pollen = diag_pollen_slots(pollen)
+    d.pollen_count = if pollen.sampled() { .Some(pollen.occupied()) } else { .None }
     if !d.detailed { return true }
     // Front-left is the flywheel encoder.
     let previous = d.previous ?? encoders

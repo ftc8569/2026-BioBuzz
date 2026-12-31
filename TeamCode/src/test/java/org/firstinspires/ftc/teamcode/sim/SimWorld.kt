@@ -142,8 +142,8 @@ class SimWorld(val params: SimParams, start: SimPose, balls: List<SimBall> = emp
         /** The encoder counts the hub returns are whole, over a 50 ms window. */
         const val TICKS_PER_REV = 28.0
         const val VELOCITY_WINDOW = 0.05
-        const val BLOCKER_OPEN = 0.65
-        const val BLOCKER_CLOSED = 0.78
+        const val BLOCKER_OPEN = 0.92
+        const val BLOCKER_CLOSED = 0.0
         /** The outline is "in contact" with a wall closer than this, in. */
         const val WALL_CONTACT = 0.05
     }

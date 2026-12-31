@@ -15,13 +15,16 @@ data class VisionFrame(
 /** Camera position in a robot frame with +X forward, +Y left, +Z up. */
 @Configurable
 object HiveCameraMount {
-    @JvmField var configured = false
-    @JvmField var forwardInches = 0.0
+    // Top Level.step, measured in the wheel plane. The lens is forward at turret zero.
+    internal const val PIVOT_FORWARD_METERS = 0.024101
+    internal const val LENS_RADIUS_METERS = 0.110290
+    @JvmField var configured = true
+    @JvmField var forwardInches = (PIVOT_FORWARD_METERS + LENS_RADIUS_METERS) / METERS_PER_INCH
     @JvmField var leftInches = 0.0
-    @JvmField var heightInches = 12.0
+    @JvmField var heightInches = 299.853 / 25.4
     @JvmField var yawLeftDegrees = 0.0
     @JvmField var pitchUpDegrees = 50.0
-    @JvmField var rollDegrees = 180.0
+    @JvmField var rollDegrees = 0.0
 
     private val levelForwardCamera = Mat3.rows(
         0.0, 0.0, 1.0,

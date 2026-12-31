@@ -9,7 +9,7 @@ internal class FlowerDescorer private constructor(
 ) {
     private enum class Pose(val left: Double, val right: Double, val status: String) {
         RETRACTED(0.80, 0.20, "Retract requested"),
-        DEPLOYED(0.5125, 0.4875, "Deploy requested")
+        DEPLOYED(0.508, 0.492, "Deploy requested")
     }
 
     private var requested = Pose.RETRACTED

@@ -1,6 +1,7 @@
 // Scalar flywheel model. The tolerance ratio expresses the relative cost of RPM error and volts.
 @derive(Copy)
 pub struct MechModel {
+    pub static_volts: f64 = 0.0
     pub kv: f64 = 0.00240
     pub ka: f64 = 0.00015
     pub rpm_tolerance: f64 = 10.0
@@ -17,7 +18,7 @@ pub struct MechOutput {
 
 pub fn MechModel.calculate(model: MechModel, rpm: f64, target: f64, dt: f64) -> Option<MechOutput> {
     if !finite(rpm) || rpm < 0.0 || !finite(target) || target < 0.0 || !mech_positive(dt) ||
-        !mech_positive(model.kv) || !mech_positive(model.ka) ||
+        !finite(model.static_volts) || model.static_volts < 0.0 || !mech_positive(model.kv) || !mech_positive(model.ka) ||
         !mech_positive(model.rpm_tolerance) || !mech_positive(model.voltage_tolerance) {
         return .None
     }
@@ -32,7 +33,8 @@ pub fn MechModel.calculate(model: MechModel, rpm: f64, target: f64, dt: f64) -> 
     let d = hypot2(c, 2.0 * b)
     let p = if c >= 0.0 { 2.0 / (c + d) } else { (d - c) / (2.0 * b2) }
     let gain = b * p * a / (1.0 + b2 * p) * model.voltage_tolerance / model.rpm_tolerance
-    let volts = model.kv * target + gain * (target - rpm)
+    let feedforward = if target > 0.0 { model.static_volts + model.kv * target } else { 0.0 }
+    let volts = feedforward + gain * (target - rpm)
     if !mech_positive(p) || !finite(gain) || gain < 0.0 || !finite(volts) { return .None }
     .Some(MechOutput { gain, volts })
 }

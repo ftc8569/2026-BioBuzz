@@ -16,7 +16,8 @@ internal class FlywheelLqr {
             targetRpm < 0.0 || !dt.isFinite() || dt <= 0.0) return null
 
         val gain = gainAt(dt, config)
-        val volts = config.kV * targetRpm + gain * (targetRpm - rpm)
+        val feedforward = if (targetRpm > 0.0) config.staticVolts + config.kV * targetRpm else 0.0
+        val volts = feedforward + gain * (targetRpm - rpm)
         if (!gain.isFinite() || gain < 0.0 || !volts.isFinite()) return null
         feedbackGain = gain
         return volts

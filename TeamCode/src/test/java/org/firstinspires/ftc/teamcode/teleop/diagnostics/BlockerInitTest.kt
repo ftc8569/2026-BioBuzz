@@ -43,7 +43,7 @@ class BlockerInitTest {
             calls.verify(servo).pwmRange = range.capture()
             assertEquals(500.0, range.value.usPulseLower, 0.0)
             assertEquals(2500.0, range.value.usPulseUpper, 0.0)
-            calls.verify(servo).position = 0.78
+            calls.verify(servo).position = 0.0
         }
     }
 
@@ -138,7 +138,7 @@ class BlockerInitTest {
             if (!motorDiagnostic) {
                 op.gamepad1.b = true
                 op.loop()
-                verify(servo).position = 0.65
+                verify(servo).position = 0.92
             }
             op.stop()
             op.loop()

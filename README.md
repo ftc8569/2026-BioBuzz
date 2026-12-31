@@ -6,8 +6,8 @@ The default match setup is [Sideswipe](TeamCode/robot-configs/Sideswipe.xml). It
 `driveFL` jack for the primary flywheel encoder. Set `MatchTeleOpTuning.enabled=false`
 before INIT for chassis aim on the same wiring. Both modes support [Auto Dog](docs/autodog.md#in-the-main-teleop).
 Hold G2 A to chase with the `cam` webcam. The sticks or a shot take priority.
-During INIT, leave G2 Y released, verify that the blocker is closed, then press G2 Y.
-Holding Y through INIT leaves blocker movement and the shooter motor diagnostic disabled.
+TeleOp closes the blocker at START automatically. Hold G1 RB to shoot.
+Feeding starts at speed after the blocker opens, even without a vision target.
 
 ## Local verification
 
@@ -50,15 +50,13 @@ The [desktop performance report](docs/performance/README.md) compares the integr
 | [Simulator](TeamCode/src/test/java/org/firstinspires/ftc/teamcode/sim) | The real OpModes on simulated hardware, with a replay page and a page to drive from |
 | [Camera tools](tools/hive_camera) | SnapScript source, camera configuration snapshots, desktop tools, and test fixtures |
 
-Automatic Match TeleOp applies joystick drive before polling mechanism sensors or odometry. An active chase uses the current frame’s pose and beam readings. The rest of the frame samples feedback, executes one NextFTC command pass, and commits changed mechanism outputs. In chassis-aim mode the drive command uses the same sampled pose as the mechanisms. Match telemetry refreshes at up to 5 Hz. Click G1 right stick to enable detailed diagnostics. [Loop profiling](docs/loop-profiling.md) describes the timing rows and how to read them. [Shooter LQR](docs/control/shooter-lqr.md) describes the voltage controller and RPM feedback. The blocker stays at its existing position during INIT. For a shooting OpMode
-or blocker diagnostic, physically verify that the blocker is closed, then tap
+Automatic Match TeleOp applies joystick drive before polling mechanism sensors or odometry. An active chase uses the current frame’s pose and beam readings. The rest of the frame samples feedback, executes one NextFTC command pass, and commits changed mechanism outputs. In chassis-aim mode the drive command uses the same sampled pose as the mechanisms. Match telemetry refreshes at up to 5 Hz. Click G1 right stick to enable detailed diagnostics. [Loop profiling](docs/loop-profiling.md) describes the timing rows and how to read them. [Shooter LQR](docs/control/shooter-lqr.md) describes the voltage controller and RPM feedback. The blocker stays at its existing position during INIT. For a shooting auto
+or a diagnostic that controls the blocker, physically verify that the blocker is closed, then tap
 **G2 Y in INIT** to confirm that starting position. The servo uses a 500–2500 µs
-PWM range and issues at most 25% of that range per waypoint. Set
-`PositionalServoTuning.blockerStepMillis` in Panels to adjust the interval
-between waypoints (150 ms by default). Feeding waits for the final open
-command and its existing travel delay.
+PWM range and commands the endpoints directly. After opening, TeleOp waits
+700 ms before feeding and autonomous waits 200 ms.
 
-Autonomous routines compose the same NextFTC command interface into route sequences. The guarded autonomous loop owns the root command and cancels it on Stop or failure. Pedro routes check Pinpoint health and bound path travel. For shooting autos, physically center the turret and tap **G2 X in INIT**. Set the route's **AutoShotTuning** angle relative to that center and verify it with the chassis at the shot pose. Shot angles default unset. Feed requires a referenced and aligned turret at the expected chassis pose. Match autos skip a shot if seven seconds elapse before feeding begins. The autonomous error display identifies the phase when a device or controller fails. Backup autos hold the park pose until Stop.
+Autonomous routines compose the same NextFTC command interface into route sequences. The guarded autonomous loop owns the root command and cancels it on Stop or failure. Pedro routes check Pinpoint health and bound path travel. For shooting autos, set the route's **AutoShotTuning** angle relative to servo center and verify it with the chassis at the shot pose. Shot angles default unset. Feed waits for the estimated turret travel time at the expected chassis pose. Match autos skip a shot if seven seconds elapse before feeding begins. The autonomous error display identifies the phase when a device or controller fails. Backup autos hold the park pose until Stop.
 
 The [collection routes](docs/simulation.md#collection-routes) now return toward their starting side for the second feed. Measure the second turret angle at the revised shot pose before using those autos.
 
@@ -66,36 +64,77 @@ The [collection routes](docs/simulation.md#collection-routes) now return toward 
 
 ## Match TeleOp hardware names
 
-Use the names and ports in `Sideswipe.xml`. The optional flower servos are absent from that file.
+Use the names and ports in `Sideswipe.xml`. The local copy omits a duplicate Limelight name attribute from the hub export.
 
 | Robot Config name | Device | Assignment |
 | --- | --- | --- |
 | `intake1`, `intake2` | DC motors | Both motors drive the same linked intake and transfer mechanism. Give them one logical roller command. |
-| `turretLeft`, `turretRight` | Continuous Rotation Servo | The two turret servos. Verify their directions together during low-power jog testing. |
-| `intake1` encoder jack | Through-bore encoder, A/B quadrature | Turret angle feedback. Connect the turret encoder to the encoder jack paired with `intake1` and use the existing `intake1` motor name to read its position. Leave the intake motor's own encoder disconnected from this jack. |
+| `turretLeft`, `turretRight` | Positional Servo | Control Hub ports 3 and 5. Both Axon MK2s use Servo Mode and 500–2500 µs PWM. |
 | `pollen1` | Digital input | Storage position nearest the flywheel feed point. |
 | `pollen2`, `pollen3` | Digital inputs | The next two storage positions in order toward the intake mouth. |
 | `pollen4` | Digital input, optional | Storage position farthest from the flywheel feed point. Treat a missing or unverified reading as unknown. |
 | `shooter1`, `shooter2` | DC motors | Existing flywheels. Connect the 28-count primary flywheel encoder to the `driveFL` encoder jack. Leave the front-left drive motor power leads on `driveFL`. |
-| `blocker`, `hood` | Positional servos | Existing blocker and hood. |
-| `flowerLeft`, `flowerRight` | Positional servos | Optional flower descorer pair. |
+| `blocker`, `hood` | Positional servos | Blocker on Expansion Hub port 5 and hood on Control Hub port 1. |
+| `flowerLeft`, `flowerRight` | Positional servos | Expansion Hub ports 2 and 0, respectively. |
 | `cam` | Webcam | Auto Dog ball detection. Older configurations may use `globalShutter`. |
 | `limelight` | Limelight 3A | HIVE vision on SnapScript pipeline 8. |
 | `pinpoint` | goBILDA Pinpoint | Odometry. |
 
-The turret uses relative feedback from the REV through-bore encoder, so the
-turret needs a known center reference each time the OpMode initializes before
-automatic aiming. The `intake1` encoder jack is assigned to the turret because
-the shared rollers use open-loop power and the existing hub layout occupies all
-eight motor channels. The old `turretEncoder` analog entry can be left unused.
-See [REV's Through Bore Encoder FTC connection notes](https://docs.revrobotics.com/duo-control/sensors/encoders/through-bore-encoder).
+## Positional turret
+
+The pair moves in the same direction by default. Align both servo centers
+mechanically with the turret facing forward. The ±90° limits use an estimated
+412.07° per servo unit (416.7 × 89/90), based on a measured 89° at a nominal
+90°. Center stays at 0.5. Autonomous targets outside the limits are rejected.
+
+Keep the robot stationary during TeleOp INIT for Pinpoint calibration.
+Automatic TeleOp searches for the red HIVE after START, even with the shooter
+off. It uses the HIVE center for acquisition when localized. After two consistent
+observations it tracks the midpoint of the raised red CELL’s front lip. Pinpoint follows that
+point when the tags leave view. A visible transition clears the cell target.
+It turns opposite chassis yaw up to ±90°. The turret anticipates manual turns
+using the scaled drive command and Pinpoint yaw rate. The initial 70 ms lookahead
+and 20° lead cap are estimates. Detailed telemetry shows the lead in degrees.
+G1 A releases the turret while held.
+See the [Axon MK2 firmware finding](docs/control/axon-mk2.md) for endpoint wraparound.
+
+There is no turret encoder. `MatchTeleOpTuning.turretFullTravelMillis` is the
+estimated time for a full stroke, initially 1000 ms. Measure it under load
+and re-init after tuning. A move from 0.5 to 0.75 budgets 250 ms at that
+setting. The first command budgets from the farther endpoint. Retargeting
+adds any unfinished travel, capped at one full stroke. A repeated command
+does not restart the timer. This estimate cannot detect a stall.
+
+Heading hold ignores corrections within 0.25° except at center and the limits. Limelight localization waits for a fresh
+[post-motion frame](docs/hive-vision.md#turret-motion). Feeding is independent
+of turret motion. G1 A or Stop disables both turret PWM channels.
+
+## Manual hood control
+
+Both match TeleOps start at **0.60** and **1,642.5 RPM**. On G2, tap D-pad left/right
+to adjust by 0.01 or LB/RB to adjust by 0.05. Left moves toward vertical
+(0.40), right toward horizontal (0.82). X returns to 0.40. Telemetry shows
+the commanded position. D-pad up/down still changes the flywheel preset.
+Hood adjustments do not change the solver's launch calibration.
+
+## Hood Position Diagnostic
+
+Select **Test → Hood Position Diagnostic** and press START. The hood stays
+unpowered while you preview a target, initially 0.60. On G1, tap D-pad
+left/right for −/+0.01 or LB/RB for −/+0.05. Press A to command the target.
+Further taps move the hood immediately. X returns to 0.40. B or STOP releases PWM.
+
+The displayed value is the commanded position. The diagnostic uses the same
+0.40–0.82 limits as TeleOp with a 500–2500 µs PWM range. Check linkage clearance before applying a target and
+use small steps near mechanical limits. Match modes do not save or apply
+the diagnostic setting.
 
 ## Flower descorer
 
 Configure both positional servos as `flowerLeft` and `flowerRight`. TeleOp
 assumes both flowers are physically retracted and commands them up at Start.
-Tap **G1 Back/Share** to toggle between down/deployed (left at 0.5125, right
-at 0.4875) and up/retracted (left at 0.80, right at 0.20).
+Tap **G1 Back/Share** to toggle between down/deployed (left at 0.508, right
+at 0.492) and up/retracted (left at 0.80, right at 0.20).
 `PositionalServoTuning.flowerStepMillis` controls the interval between commands
 and defaults to 150 ms.
 
@@ -103,7 +142,7 @@ and defaults to 150 ms.
 
 Automatic mode is on by default. In Panels, use `MatchTeleOpTuning` and
 re-init after changing `enabled`, `dryAim`, `useFourthBeam`, the flywheel trim
-gain, or the turret feedback and servo calibration settings. Set
+gain, or the turret timing and servo calibration settings. Set
 `enabled=false` for the previous chassis-aim mode. Use this sequence.
 
 1. **Intake and Pollen Diagnostic**. Block each beam individually from the
@@ -113,68 +152,47 @@ gain, or the turret feedback and servo calibration settings. Set
    the same logical direction. The fourth slot uses a longer debounce and
    stays disabled in match mode until you set `useFourthBeam=true`. With the
    fourth slot disabled, automatic intake stops when the first three are full.
-2. **Turret Encoder and Jog Diagnostic**. Check that unpowered hand rotation
-   gives consistent encoder counts. Measure ticks over a known angle to
-   determine `turretTicksPerTurn` at the turret output. Set servo signs so both
-   act together and use hand movement to set `turretEncoderSign` so increasing
-   angle is counterclockwise when viewed from above. Set `turretMinDegrees` and
-   `turretMaxDegrees` inside the physical travel. Tap X at the physical center.
-   After calibration and centering, bumpers jog in short pulses and D-pad
-   holds a ±15° test target. Releasing the control sets zero power. A stalled or wrong-direction encoder latches a fault
-   during closed-loop tracking and X clears it after you correct the cause.
-   A stationary encoder cannot prove cable continuity while already on target.
+2. **Turret Position Diagnostic**. Check mechanical clearance and wire slack.
+   X commands center. Each bumper press steps 5°, and the D-pad commands ±15°.
+   Confirm both servos move together and positive diagnostic angles turn clockwise
+   from above. Use `turretMinDegrees` and `turretMaxDegrees` to restrict travel
+   without changing the angle scale. Telemetry shows commanded position only.
 3. **Flywheel RPM Hold Diagnostic**. Keep the path clear. Set an exact target
    in Panels under `FlywheelTrialTuning`. Let both wheels come to rest and
    hold RB to start a timed step using the match controller with its tuning
    frozen for that trial. Release RB or press A to stop. The blocker stays
    closed and the trace is exported for offline scoring.
    See [Shooter LQR and trial workflow](docs/control/shooter-lqr.md).
-4. **HIVE and Pinpoint Diagnostic**. Configure the Limelight mount and start
-   pose using [HIVE vision](docs/hive-vision.md). Move the robot by hand and
+4. **HIVE and Pinpoint Diagnostic**. Center the turret and check the
+   [camera and pod offsets](docs/hive-vision.md#wheelbase-and-rotating-mount). Move the robot by hand and
    compare the Pinpoint, fused, and capture-time-corrected Limelight poses.
    Tip each HIVE and check that the reported upper cell changes. This
    diagnostic has no actuator outputs.
 5. **BioBuzz NextFTC Kotlin TeleOp**. Set `dryAim=true` for turret tracking with the flywheel and feed disabled.
-   Center the turret by hand, then tap G2 X while the shoot button is
-   released. Use G1 D-pad left to choose the HIVE (starts BLUE).
-   Click G1 right stick for detailed telemetry. Hold RB while driving and
-   compare the turret target and actual angle. Verify aiming from both sides of center and at both HIVE tips.
-6. **Stationary shots, then moving shots**. Set the launcher pivot and yaw
-   offsets and set `shotCalibrationRpm` to the G1 preset used to measure
-   the flight and range (default 3240 RPM). Set
-   `minShotDistanceInches`/`maxShotDistanceInches` to a range verified at
-   that preset and hood position. Feed waits for the selected preset to match
-   the calibrated RPM. Set `dryAim=false` and re-init. The
-   controller can aim at rest without a flight measurement. For motion,
-   measure a successful stationary shot's `flightReferenceDistanceInches`
-   from the turret pivot to the cell in the field plane and the matching
-   `flightSeconds` from ball exit to the cell. Measure `releaseSeconds`
-   from roller motion to ball release. This sets the indexed feed pulse
-   length. The controller adds any remaining blocker travel delay and starts
-   the pulse timer when roller power is committed. The initial limits are 6 in/s translation and 15°/s
-   turn rate. Verify lead before raising them.
+   Click G1 right stick for detailed telemetry. Check that the green arrow
+   follows the intake as the chassis turns and the turret tracks the raised
+   red CELL. Set `dryAim=false` and re-init to shoot.
 
-In automatic match mode, hold **G1 right trigger** to collect or **G1 right
-bumper** to shoot. Hold both to collect while waiting for a shot. Collection
-pauses when the blocker is moving. Holding both controls overrides the
-storage-full cutoff while waiting for a shot, and timed feeding takes
-over when the shot qualifies. Both sticks remain available while shooting. G1 A cancels
-mechanism output while held. G1 left trigger reverses the rollers when a shot
-isn't requested. Both match TeleOps start at **1,850 RPM**. D-pad up/down
-adjusts the flywheel preset, and G2 X confirms turret center. The extra
-1,850 RPM step sits between 1,845 and 1,867.5 RPM. In chassis-aim mode,
-manual Y uses the same fraction of 4,500 RPM (about 41% power initially).
-The automatic feed gate still requires the calibrated RPM, initially 3,240. The shot gate requires detected pollen, a fresh synchronized
-HIVE observation, a ready Pinpoint, agreement with the fused pose, a reachable turret angle
-inside the calibrated shot range, and live flywheel RPM. Aim and RPM must
-hold for 100 ms before feeding. Each new pulse requires a committed close command
-and a current beam reading. A short gap between beams can only extend a pulse
-already in progress.
-Each timed pulse closes the blocker and starts a fresh readiness check.
-Forward collection waits for the blocker to close after a shot. Verify that
-one pulse transfers one piece on the actual mechanism.
+### TeleOp shooting
 
-### How shooting on the move works
+Hold **G1 RB** to spin up and feed. In chassis mode, G1 Y uses manual
+flywheel power with the same RPM check. D-pad up/down changes the target.
+The blocker stays closed (0.00) until measured speed is within 60 RPM of the
+target, capped at 7.5% for presets below 800 RPM. Once the 0.92 open command succeeds, the rollers
+wait 700 ms and then run continuously without a trigger press. Release the
+shoot control to stop feeding and close the blocker.
+
+A speed dip during a shot keeps the feed running. Releasing the shot,
+changing presets or modes, or losing valid RPM feedback resets readiness.
+G1 A cancels feeding. Vision, aim, range and pollen detection do not gate
+TeleOp shots. Check aim before holding RB.
+
+**G1 right trigger** sets proportional intake power above 5% travel, including
+while shooting. Release it during a ready RB shot to resume full automatic feed.
+The rollers pause during opening. Automatic mode stops ordinary collection
+at full storage unless shooting. G1 left trigger reverses when idle.
+
+### Moving-shot model (inactive during red CELL tracking)
 
 Each frame, the controller picks the upper cell of the selected HIVE and
 rotates Pinpoint's translation velocity into the fused Limelight/Pinpoint
@@ -185,8 +203,7 @@ Dividing the measured distance by flight time gives an effective horizontal
 launch speed at the calibrated RPM and hood setting. The solver subtracts
 the velocity the pollen inherits from the chassis and rotating pivot. It
 solves for the flight time and turret bearing that take the pollen to the
-cell, and checks the resulting launch-relative distance against the shot
-band. Telemetry shows the predicted flight time and distance.
+cell. Telemetry shows the predicted flight time and distance.
 
 The model assumes constant chassis velocity and yaw rate over the shot.
 Elevation and RPM use the calibrated hood setting and selected preset.

@@ -27,7 +27,7 @@ The blocker and shooter motor diagnostics require confirmation on every INIT.
 
 ## 4. Shooter at a net (20 minutes): the most useful numbers
 
-For this chassis-aim test, set `MatchTeleOpTuning.enabled=false` before INIT and confirm the closed blocker with G2 Y. Restore automatic mode for turret testing. Click gamepad 1's right stick for detailed telemetry. Film the shots from the side.
+For this chassis-aim test, set `MatchTeleOpTuning.enabled=false` before INIT. TeleOp closes the blocker automatically at START. Restore automatic mode for turret testing. Click gamepad 1's right stick for detailed telemetry. Film the shots from the side.
 
 - [ ] **Feed time.** Load 4 balls and hold the right bumper. From the film: seconds from the first ball to the last, divided by 3.
 - [ ] **Speed per volt.** Hold the right bumper until the speed is steady. Write down the requested voltage and flywheel 1's RPM. `kV` = volts / RPM. Skip it if motor power reads 1.00.
@@ -43,7 +43,7 @@ For this chassis-aim test, set `MatchTeleOpTuning.enabled=false` before INIT and
 
 ## 6. Autos, in this order (15 minutes)
 
-For shooting autos, set the measured turret ticks per turn and route angle first. In INIT confirm physical turret center with G2 X and the closed blocker with G2 Y. Measure from the walls to the robot's center after each run. Within 1 in is good.
+For shooting autos, verify that 0.5 faces forward, set the route angle and check `turretFullTravelMillis` against measured travel. In INIT confirm the closed blocker with G2 Y. Measure from the walls to the robot's center after each run. Within 1 in is good.
 
 | Auto | Red stops at x, y | Blue stops at x, y |
 | --- | --- | --- |
@@ -75,7 +75,7 @@ Date: ____________  Battery: ______ V  Filled in by: ____________
 | Wheel spacing: (side + front) / 2 | 14 in | | `turnRadius` |
 | Speed-up time | 0.22 s | | `driveTau` |
 | Camera height, ahead, tilt | 0.28 m, 0.15 m, 28° | | `cam...` in `AutoDogTuning` |
-| Blocker closed, open | 0.78, 0.65 | | `ShooterSubsystem` |
+| Blocker closed, open | 0.0, 0.92 | | `ShooterSubsystem` |
 | Balls fired / scored, park far | 4 / 3 | | |
 | Stops at x, y: far | see step 6 | | |
 | Stops at x, y: backup | see step 6 | | |

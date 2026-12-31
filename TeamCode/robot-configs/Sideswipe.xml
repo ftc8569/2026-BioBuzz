@@ -7,6 +7,9 @@
             <goBILDA5202SeriesMotor name="intake2" port="1" />
             <goBILDA5202SeriesMotor name="shooter1" port="2" />
             <goBILDA5202SeriesMotor name="shooter2" port="3" />
+            <Servo name="flowerRight" port="0" />
+            <Servo name="flowerLeft" port="2" />
+            <Servo name="blocker" port="5" />
             <DigitalDevice name="pollen2" port="0" />
             <DigitalDevice name="pollen1" port="1" />
             <DigitalDevice name="pollen3" port="2" />
@@ -17,10 +20,9 @@
             <goBILDA5202SeriesMotor name="driveFR" port="1" />
             <goBILDA5202SeriesMotor name="driveBL" port="2" />
             <goBILDA5202SeriesMotor name="driveBR" port="3" />
-            <ContinuousRotationServo name="turretLeft" port="0" />
-            <ContinuousRotationServo name="turretRight" port="2" />
-            <Servo name="blocker" port="4" />
-            <Servo name="hood" port="5" />
+            <Servo name="hood" port="1" />
+            <Servo name="turretLeft" port="3" />
+            <Servo name="turretRight" port="5" />
             <LynxEmbeddedIMU name="imu" port="0" bus="0" />
             <goBILDAPinpoint name="pinpoint" port="0" bus="1" />
         </LynxModule>

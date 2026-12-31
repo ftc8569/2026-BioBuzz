@@ -1,7 +1,5 @@
 package org.firstinspires.ftc.teamcode.teleop.commands
 
-import org.firstinspires.ftc.teamcode.hardware.BulkPorts
-import org.firstinspires.ftc.teamcode.hardware.HubFrame
 import org.firstinspires.ftc.teamcode.wrapAngle
 import org.firstinspires.ftc.teamcode.teleop.controls.readTurretCalibration
 import com.qualcomm.hardware.gobilda.GoBildaPinpointDriver
@@ -12,10 +10,10 @@ import org.firstinspires.ftc.teamcode.hardware.TurretHardware
 import org.firstinspires.ftc.teamcode.pedro.SnapshotLocalizer
 import org.firstinspires.ftc.teamcode.teleop.controls.ControlSnapshot
 import org.firstinspires.ftc.teamcode.teleop.controls.LauncherGeometry
-import org.firstinspires.ftc.teamcode.teleop.controls.FeedPulse
 import org.firstinspires.ftc.teamcode.teleop.controls.PressEdge
 import org.firstinspires.ftc.teamcode.teleop.controls.MatchTeleOpTuning as Tuning
 import org.firstinspires.ftc.teamcode.teleop.controls.TurretControl
+import org.firstinspires.ftc.teamcode.teleop.controls.TURRET_TRAVEL
 import org.firstinspires.ftc.teamcode.teleop.controls.MovingShot
 import org.firstinspires.ftc.teamcode.teleop.controls.solveMovingShot
 import org.firstinspires.ftc.teamcode.teleop.vision.HiveAutoAim
@@ -23,9 +21,26 @@ import org.firstinspires.ftc.teamcode.teleop.vision.HiveColor
 import org.firstinspires.ftc.teamcode.teleop.vision.TeleOpVision
 import org.firstinspires.ftc.teamcode.vision.HiveCameraMount
 import kotlin.math.abs
+import kotlin.math.expm1
 import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.sin
+
+// Integrate a first-order yaw response over the estimated servo lag. Pinpoint
+// reports CCW radians/s while positive drive power turns the chassis clockwise.
+internal object TurretLead {
+    private const val LOOKAHEAD = 0.070
+    private const val TURN_RESPONSE = 0.22 // Simulator estimate, seconds
+    private const val MAX_YAW_RATE = 82.55 / 14.0 // Forward in/s divided by estimated turn radius
+    private val measuredSeconds = -TURN_RESPONSE * expm1(-LOOKAHEAD / TURN_RESPONSE)
+
+    fun degrees(clockwisePower: Double, omega: Double): Double {
+        if (!omega.isFinite() || !clockwisePower.isFinite()) return 0.0
+        val requested = if (abs(clockwisePower) > 0.045) clockwisePower * MAX_YAW_RATE else 0.0
+        val predicted = requested * (LOOKAHEAD - measuredSeconds) - omega * measuredSeconds
+        return Math.toDegrees(predicted).coerceIn(-20.0, 20.0)
+    }
+}
 
 internal class AutomaticMatchControl(
     hardwareMap: HardwareMap,
@@ -37,32 +52,44 @@ internal class AutomaticMatchControl(
     val dryAim = Tuning.dryAim
     private val pinpoint = hardwareMap.get(GoBildaPinpointDriver::class.java, "pinpoint")
     private val turret = TurretHardware.find(hardwareMap)
-    private val control = TurretControl { nowMs }
-    private val pulse = FeedPulse()
     private val calibration = readTurretCalibration()
+    private val control = TurretControl(calibration)
     private val leftSign = Tuning.turretLeftSign
     private val rightSign = Tuning.turretRightSign
     private var red = false
     private val alliance = PressEdge()
-    private val center = PressEdge()
     private var nowMs = 0L
     var pinpointReady = false
         private set
-    private var turretPower = 0.0
+    private var cancelled = false
+    private var turretPosition: Double? = null
     private var targetDegrees: Double? = null
     private var shot: MovingShot? = null
     private var motionStatus = ""
-    private var status = "Center turret with gamepad 2 X"
-    val hasTurret: Boolean get() = turret != null
-    val feed: Boolean get() = pulse.feeding
+    private var status = "Waiting for a shot target"
 
     init { turret?.stop() }
 
-    fun bind(lookup: BulkPorts) { turret?.bind(lookup) }
+    private var trackingRed = false
+    private var filteredBearing: Double? = null
+    private var searchDirection = 1.0
+    private var searchGoal: Double? = null
+    private var previousAimMs: Long? = null
 
-    fun sample(nowMs: Long, frame: HubFrame? = null) {
+    fun trackRedHive() {
+        vision.setTurretYaw(null)
+        trackingRed = true
+        filteredBearing = null
+        searchGoal = null
+        previousAimMs = null
+    }
+
+    private var clockwisePower = 0.0
+    private var leadDegrees = 0.0
+
+    fun sample(nowMs: Long, clockwisePower: Double = 0.0) {
         this.nowMs = nowMs
-        turret?.sample(frame)
+        this.clockwisePower = clockwisePower
     }
 
     fun samplePinpointReady(streamReady: Boolean? = null): Boolean {
@@ -70,73 +97,115 @@ internal class AutomaticMatchControl(
         return pinpointReady
     }
 
-    fun update(
-        g1: ControlSnapshot, g2: ControlSnapshot, shooting: Boolean, targetRpm: Double,
-        atSpeed: Boolean, blockerSeconds: Double, blockerClosed: Boolean
-    ): Double {
+    // Move slowly between views, then give the camera time for two clean frames.
+    private fun search(dt: Double): Double {
+        val last = control.lastPosition ?: return 0.0
+        val current = (last - .5) * TURRET_TRAVEL
+        if (searchGoal == null && nowMs >= control.settledAt + 700L) {
+            if (current >= calibration.maxDegrees - .25) searchDirection = -1.0
+            if (current <= calibration.minDegrees + .25) searchDirection = 1.0
+            searchGoal = (current + searchDirection * 15.0).coerceIn(calibration.minDegrees, calibration.maxDegrees)
+        }
+        val delta = (searchGoal ?: return current) - current
+        if (abs(delta) <= .25) {
+            searchGoal = null
+            return current
+        }
+        return current + delta.coerceIn(-60.0 * dt, 60.0 * dt)
+    }
+
+    fun update(g1: ControlSnapshot, shooting: Boolean, feedReady: Boolean, blockerSeconds: Double): Double {
         if (alliance.sample(g1.dpad_left)) red = !red
-        val reference = center.sample(g2.x) && !g1.right_bumper
-        if (reference && turret != null) control.center(turret.ticks)
-
         val release = Tuning.releaseSeconds
-        val remainingRelease = pulse.remaining(nowMs, release)
         motionStatus = ""
-        shot = if (shooting) solveShot(blockerSeconds + remainingRelease) else null
-        targetDegrees = shot?.turretDegrees
+        cancelled = g1.a
+        shot = if (!trackingRed && shooting && !cancelled) solveShot(blockerSeconds + release) else null
+        val center = !trackingRed && !shooting && !cancelled
+        val heading = localizer.pose().heading()
+        val cell = if (trackingRed && pinpointReady && !cancelled && heading.isFinite() &&
+            Tuning.launcherYawDegrees.isFinite()) vision.redBearing else null
+        val bearing = cell ?: if (trackingRed && !cancelled && pinpointReady) vision.redCenterBearing else null
+        val dt = (nowMs - (previousAimMs ?: nowMs)).coerceIn(0, 25) / 1000.0
+        previousAimMs = nowMs
+        if (bearing != null && heading.isFinite() && Tuning.launcherYawDegrees.isFinite()) {
+            searchGoal = null
+            // Smooth only the target direction. Chassis counter-rotation and
+            // driver lead stay outside this filter so turns are compensated immediately.
+            val previous = filteredBearing ?: heading + Math.toRadians(((control.lastPosition ?: .5) - .5) * TURRET_TRAVEL)
+            val delta = wrapAngle(heading + bearing - Math.toRadians(Tuning.launcherYawDegrees) - previous)
+            val maxStep = Math.toRadians(150.0) * dt
+            filteredBearing = wrapAngle(previous + (delta * -expm1(-dt / .055)).coerceIn(-maxStep, maxStep))
+        } else filteredBearing = null
+        val reference = filteredBearing
+        leadDegrees = if (reference != null)
+            TurretLead.degrees(clockwisePower, localizer.state().velocity().omega) else 0.0
+        val error = if (reference != null && pinpointReady && heading.isFinite())
+            Math.toDegrees(wrapAngle(reference - heading + Math.toRadians(leadDegrees))) else null
+        val last = control.lastPosition
+        targetDegrees = when {
+            trackingRed && (!calibration.valid || !pinpointReady || !heading.isFinite() || cancelled) -> null
+            trackingRed && error == null -> search(dt)
+            // Avoid sweeping between stops on noisy readings directly behind the robot.
+            trackingRed && error != null && abs(error) > 177.0 && last != null && last != 0.5 ->
+                if (last < 0.5) calibration.minDegrees else calibration.maxDegrees
+            trackingRed -> error?.coerceIn(calibration.minDegrees, calibration.maxDegrees)
+            center -> 0.0
+            else -> shot?.turretDegrees?.let(control::bearing)
+        }
         val signsValid = TurretHardware.validSigns(leftSign, rightSign)
-        turretPower = if (turret != null && signsValid) control.track(turret.ticks, targetDegrees, calibration) else 0.0
+        turretPosition = when {
+            turret == null || !signsValid || cancelled -> null
+            trackingRed && targetDegrees == 0.0 -> calibration.position(0.0)
+            // Idle must return exactly to center, even inside the tracking tolerance.
+            trackingRed -> control.target(targetDegrees, tolerance = 0.25)
+            center -> calibration.position(0.0)
+            else -> control.target(targetDegrees)
+        }
+        val aligned = control.ready(turretPosition, nowMs) && vision.poseForAim != null
 
-        val range = shot?.launchRelativeDistanceMeters?.div(METERS_PER_INCH)
-        val calibratedRpm = Tuning.shotCalibrationRpm
-        val rpmMatches = calibratedRpm > 0.0 && abs(targetRpm - calibratedRpm) <= 0.5
-        val inRange = range != null && Tuning.minShotDistanceInches.isFinite() &&
-            Tuning.maxShotDistanceInches.isFinite() && Tuning.minShotDistanceInches > 0.0 &&
-            Tuning.maxShotDistanceInches > Tuning.minShotDistanceInches &&
-            range in Tuning.minShotDistanceInches..Tuning.maxShotDistanceInches
-        pulse.update(
-            nowMs, ready = !dryAim && !g1.a && shooting && atSpeed && rpmMatches && inRange &&
-                turret != null && signsValid && control.ready && pollen.sampled,
-            detected = pollen.occupied > 0, closed = blockerClosed, release = release
-        )
+        // Aim is advisory. The shooter and the committed blocker delay own feed timing.
         status = when {
-            turret == null || !signsValid -> "Configure both CR turret servos and motor directions"
-            control.angle(turret.ticks, calibration) == null -> "Calibrate and center turret (G2 X)"
-            control.faulted -> "Turret encoder motion fault; recenter after checking feedback"
-            !pollen.installed -> "Configure pollen1 through pollen3"
-            !pollen.sampled -> "Waiting for stable pollen readings"
+            turret == null || !signsValid -> "Configure both positional turret servos and directions"
+            !calibration.valid -> "Check turret limits and full travel time"
+            cancelled -> "Turret released"
+            trackingRed && (!pinpointReady || !heading.isFinite()) -> "Waiting for Pinpoint READY"
+            trackingRed && error == null -> "Searching for red HIVE"
+            trackingRed && error != targetDegrees -> "Bearing outside turret travel"
+            trackingRed && cell == null -> "Acquiring red HIVE · lip unconfirmed"
+            bearing != null && vision.redUsingMemory -> "Pinpoint only · last confirmed red lip"
+            bearing != null -> "Tracking raised red front lip with Pinpoint"
+            dryAim && shooting -> "Dry aim, shooter and feed disabled"
             !shooting -> if (pollen.full) "Storage full" else "Ready for intake or shoot"
             !pinpointReady -> "Waiting for Pinpoint READY"
             targetDegrees == null -> motionStatus.ifEmpty { "Waiting for a fresh upper HIVE target" }
-            dryAim -> "Dry aim; shooter and feed disabled"
-            !rpmMatches -> "Set the calibrated shot RPM ($calibratedRpm)"
-            !inRange -> "Outside calibrated shot range"
-            !control.ready -> "Waiting for turret alignment or target within travel"
-            !atSpeed -> "Waiting for flywheel RPM"
-            !(release > 0.0 && release <= 1.0) -> "Set measured roller-to-release time (up to 1 second)"
-            pulse.complete -> "Shot pulse complete; qualifying next shot"
-            !pulse.blockerReady -> "Waiting for confirmed blocker close"
-            !pulse.available -> "No detected pollen"
-            else -> "Ready to feed"
+            turretPosition == null -> "Turret target outside travel"
+            !aligned -> "Turret moving or waiting for a fresh camera pose"
+            else -> "Turret aligned"
         }
         return when {
             g1.a -> 0.0
-            feed -> 1.0
             !shooting && g1.left_trigger > 0.05 -> -g1.left_trigger.toDouble()
-            g1.right_trigger > 0.05 && (shooting || !pollen.full) -> 1.0
+            g1.right_trigger > 0.05 && (shooting || !pollen.full) -> g1.right_trigger.toDouble()
+            shooting && feedReady && !dryAim -> 1.0
             else -> 0.0
         }
     }
 
     private fun solveShot(releaseDelaySeconds: Double): MovingShot? {
         if (!pinpointReady || !HiveCameraMount.configured) return null
-        val projected = vision.poseForAim ?: return null
+        // During travel only the HIVE tip comes from the camera. The last accepted
+        // localization continues to advance with Pinpoint until a clean frame arrives.
+        val pose = vision.fusedFieldPose
+        val projected = vision.poseForAim
+        if (projected == null && !vision.localizationPaused) return null
         val packet = vision.frame.packet ?: return null
         val tip = (if (red) packet.redAngle else packet.blueAngle) ?: return null
-        val target = HiveAutoAim.upperCell(if (red) HiveColor.RED else HiveColor.BLUE, tip) ?: return null
-        val pose = vision.fusedFieldPose
-        val yawDifference = pose.headingRadians - projected.headingRadians
-        if (hypot(pose.xMeters - projected.xMeters, pose.yMeters - projected.yMeters) > 0.30 ||
-            abs(wrapAngle(yawDifference)) > Math.toRadians(10.0)) return null
+        val target = HiveAutoAim.upperLip(if (red) HiveColor.RED else HiveColor.BLUE, tip) ?: return null
+        if (projected != null) {
+            val yawDifference = pose.headingRadians - projected.headingRadians
+            if (hypot(pose.xMeters - projected.xMeters, pose.yMeters - projected.yMeters) > 0.30 ||
+                abs(wrapAngle(yawDifference)) > Math.toRadians(10.0)) return null
+        }
 
         val state = localizer.state()
         val velocity = state.velocity()
@@ -176,22 +245,33 @@ internal class AutomaticMatchControl(
         }
     }
 
-    fun recordRollerCommit(power: Double) {
-        if (feed && !pulse.rolling) pulse.rollerCommitted(power, clockMillis())
+    fun write() {
+        if (cancelled && control.lastPosition != null) return stop()
+        val position = turretPosition ?: return
+        if (position == control.lastPosition) return
+        // Increasing the paired servo command turns clockwise on Sideswipe.
+        // Keep the controller and camera in CCW angles and invert only at PWM output.
+        turret?.write(1.0 - position, leftSign, rightSign) ?: return
+        val delay = control.committed(position, clockMillis())
+        vision.setTurretYaw(Math.toRadians((position - 0.5) * TURRET_TRAVEL))
+        vision.pauseLocalization(delay)
     }
 
-    fun write() { turret?.write(turretPower, leftSign, rightSign) }
-    fun stop() { turret?.stop() }
+    fun stop() {
+        turretPosition = null
+        vision.setTurretYaw(null)
+        control.reset()
+        turret?.stop()
+    }
 
     fun addTelemetry(telemetry: Telemetry, detailed: Boolean) {
-        telemetry.addData("Automatic TeleOp", "${if (red) "RED" else "BLUE"}: $status")
+        telemetry.addData("Turret aim", if (trackingRed) status else "${if (red) "RED" else "BLUE"}: $status")
         if (!detailed) return
-        telemetry.addData("Turret actual / target (deg)", "%s / %s",
-            turret?.let { control.angle(it.ticks, calibration) }, targetDegrees)
+        telemetry.addData("Turret command / target (deg)", "%s / %s", control.lastPosition?.let { (it - 0.5) * TURRET_TRAVEL }, targetDegrees)
+        if (trackingRed) telemetry.addData("Turret lead (deg)", "%.2f", leadDegrees)
+        telemetry.addData("Estimated turret travel left (ms)", (control.settledAt - nowMs).coerceAtLeast(0))
         telemetry.addData("Shot distance (in)", shot?.launchRelativeDistanceMeters?.div(METERS_PER_INCH))
         telemetry.addData("Predicted flight time (s)", shot?.flightSeconds)
-        telemetry.addData("Shot gate qualified", feed)
-        telemetry.addData("Roller pulse active", pulse.rolling)
     }
 
     private companion object { const val METERS_PER_INCH = 0.0254 }

@@ -23,6 +23,42 @@ import org.mockito.ArgumentMatchers.doubleThat
 import org.mockito.Mockito.*
 
 class TeleOpHardwareTest {
+    @Test fun `hood starts at sixty percent and steps once per G2 press in both match modes`() {
+        for (automatic in listOf(true, false)) {
+            val rig = TeleOpTestRig(useMatchDefault = automatic)
+            val servo = mock(ServoImplEx::class.java)
+            `when`(rig.hardware.tryGet(Servo::class.java, "hood")).thenReturn(servo)
+            val pad = rig.op.gamepad2
+            pad.right_bumper = true
+            rig.configure()
+            verify(servo, never()).setPosition(anyDouble())
+            rig.referenceBlocker()
+            try {
+                rig.op.onStartButtonPressed()
+                verify(servo).position = 0.60
+                rig.frame()
+                pad.right_bumper = false
+                rig.frame()
+                pad.right_bumper = true
+                rig.frame()
+                rig.frame()
+                verify(servo).position = 0.65
+                pad.right_bumper = false
+                rig.frame()
+                pad.dpad_left = true
+                rig.frame()
+                verify(servo).position = 0.64
+                pad.x = true
+                rig.frame()
+                verify(servo).position = 0.40
+                verify(servo, times(4)).setPosition(anyDouble())
+            } finally {
+                rig.op.onStop()
+            }
+            verify(servo, times(2)).setPwmDisable()
+        }
+    }
+
     @Test fun `synchronous stop discards a fake beam packet and forces safe outputs`() {
         val rig = TeleOpTestRig(runFrameworkLoop = true, useMatchDefault = true)
         val beam = mock(DigitalChannel::class.java)
@@ -52,12 +88,12 @@ class TeleOpHardwareTest {
         r.frame()
         verify(left).setPosition(eq(0.55, 1e-9))
         verify(right).setPosition(eq(0.45, 1e-9))
-        verify(left, never()).setPosition(0.5125)
-        verify(right, never()).setPosition(0.4875)
+        verify(left, never()).setPosition(0.508)
+        verify(right, never()).setPosition(0.492)
         now += 200_000_000L
         r.frame()
-        verify(left).position = 0.5125
-        verify(right).position = 0.4875
+        verify(left).position = 0.508
+        verify(right).position = 0.492
         r.frame()
         verify(left, times(1)).position = 0.80
         verify(right, times(1)).position = 0.20
@@ -67,8 +103,8 @@ class TeleOpHardwareTest {
         r.frame()
         r.op.gamepad1.back = true
         r.frame()
-        verify(left).setPosition(eq(0.7625, 1e-9))
-        verify(right).setPosition(eq(0.2375, 1e-9))
+        verify(left).setPosition(eq(0.758, 1e-9))
+        verify(right).setPosition(eq(0.242, 1e-9))
         now += 200_000_000L
         r.frame()
         verify(left, times(2)).position = 0.80
@@ -94,8 +130,8 @@ class TeleOpHardwareTest {
         r.frame()
         verify(left).position = 0.80
         verify(right).position = 0.20
-        verify(left, never()).setPosition(0.5125)
-        verify(right, never()).setPosition(0.4875)
+        verify(left, never()).setPosition(0.508)
+        verify(right, never()).setPosition(0.492)
         r.op.onStop()
     }
 
@@ -107,10 +143,10 @@ class TeleOpHardwareTest {
             r.op.gamepad1.right_trigger = 0.5f
             try {
                 r.frame()
-                val power = if (automatic) 1.0 else 0.5
+                val power = 0.5
                 verify(r.motors[6]).power = power
                 verify(r.motors[7]).power = power
-                verify(r.servo, never()).setPosition(anyDouble())
+                verify(r.servo).position = 0.0
 
                 r.clearHardware()
                 r.op.gamepad1.right_bumper = true
@@ -198,20 +234,47 @@ class TeleOpHardwareTest {
         verify(r.telemetry).addData("Beam legend", "[X] occupied | [ ] empty | [?] unknown")
     }
 
-    @Test fun `default match mode keeps driving on shoot and holds feed without a solution`() {
-        val r = TeleOpTestRig(useMatchDefault = true).apply { start() }
-        try {
-            r.op.gamepad1.left_stick_y = -0.5f
-            r.op.gamepad1.right_bumper = true
-            `when`(r.motors[0].velocity).thenReturn(1850.0 * 28 / 60) // At the default TeleOp target.
-            r.frame()
-            r.motors.take(4).forEach { verify(it).power = 0.45 }
-            verify(r.motors[4]).setPower(doubleThat { it > 0.0 })
-            verify(r.servo, never()).setPosition(0.65)
-            verify(r.motors[6], never()).setPower(1.0)
-            verify(r.motors[7], never()).setPower(1.0)
-        } finally {
-            r.op.onStop()
+    @Test fun `RB feeds at target RPM after blocker travel without trigger vision or pollen`() {
+        for (automatic in listOf(true, false)) {
+            var now = 0L
+            val r = TeleOpTestRig(nanoTime = { now }, useMatchDefault = automatic)
+            r.configure()
+            try {
+                r.op.onStartButtonPressed()
+                val pad = r.op.gamepad1
+                pad.right_bumper = true
+                pad.right_trigger = 1f
+                r.frame()
+                verify(r.servo).position = 0.0
+                verify(r.motors[6]).power = 1.0
+                pad.right_trigger = 0f
+                now += 20_000_000
+                r.frame()
+                verify(r.servo, never()).position = 0.92
+                r.clearHardware()
+                `when`(r.motors[0].velocity).thenReturn(1582.0 * 28 / 60)
+                now += 20_000_000
+                r.frame()
+                verify(r.servo, never()).position = 0.92
+                `when`(r.motors[0].velocity).thenReturn(1600.0 * 28 / 60)
+                now += 20_000_000
+                r.frame()
+                verify(r.servo).position = 0.92
+                now += 699_000_000
+                r.frame()
+                verify(r.motors[6], never()).power = 1.0
+                now += 1_000_000
+                r.frame()
+                verify(r.motors[6]).power = 1.0
+                verify(r.motors[7]).power = 1.0
+                pad.right_bumper = false
+                now += 20_000_000
+                r.frame()
+                verify(r.servo).position = 0.0
+                verify(r.motors[6]).power = 0.0
+            } finally {
+                r.op.onStop()
+            }
         }
     }
 
@@ -223,18 +286,17 @@ class TeleOpHardwareTest {
         verify(r.servo, never()).setPosition(anyDouble())
     }
 
-    @Test fun `TeleOp Start closes known blocker and STOP cancels updates`() {
+    @Test fun `TeleOp Start closes blocker without G2 confirmation and STOP cancels updates`() {
         val r = TeleOpTestRig()
         r.configure()
         verify(r.servo, never()).setPosition(anyDouble())
-        r.referenceBlocker()
         try {
             r.op.onStartButtonPressed()
-            verify(r.servo).position = 0.78
+            verify(r.servo).position = 0.0
         } finally {
             r.op.onStop()
         }
-        verify(r.servo).position = 0.78
+        verify(r.servo).position = 0.0
     }
 
     @Test fun `hold and hive save share one physical snapshot and computation and telemetry use caches`() {
@@ -252,9 +314,9 @@ class TeleOpHardwareTest {
         r.compute()
         r.verifyNoHardware()
         r.commit()
-        verify(r.motors[4]).power = eq(1850.0 / 4500.0, 1e-9)
-        verify(r.motors[5]).power = eq(1850.0 / 4500.0, 1e-9)
-        verify(r.servo).position = 0.65
+        verify(r.motors[4]).power = eq(0.365, 1e-9)
+        verify(r.motors[5]).power = eq(0.365, 1e-9)
+        verifyNoInteractions(r.servo)
         verifyNoMoreInteractions(*r.motors.toTypedArray(), r.servo, r.physical, r.hub)
         verify(r.telemetry).addData("Shooting position hold", true)
 

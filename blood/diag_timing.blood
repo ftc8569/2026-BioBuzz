@@ -33,7 +33,7 @@ pub const DIAG_LABELS: [str; 29] = [
     "Loop work total",
     "Read inputs phase",
     "Hub cache refresh and explicit bulk reads",
-    "Pollen beam and turret reads",
+    "Pollen beam reads",
     "Control compute phase",
     "Write outputs phase",
     "Drive total",

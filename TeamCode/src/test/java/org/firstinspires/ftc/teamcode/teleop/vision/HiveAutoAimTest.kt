@@ -1,5 +1,7 @@
 package org.firstinspires.ftc.teamcode.teleop.vision
 
+import org.firstinspires.ftc.teamcode.sim.SimAlliance
+import org.firstinspires.ftc.teamcode.sim.SimField
 import org.firstinspires.ftc.teamcode.vision.*
 import org.junit.Assert.*
 import org.junit.Test
@@ -18,6 +20,22 @@ class HiveAutoAimTest {
         assertEquals(HiveColor.RED,aim.color)
         aim.buttons(false,false,.2)
         assertFalse(aim.enabled)
+    }
+
+    @Test fun frontLipMatchesRaisedOpeningAtBothStops() {
+        for (color in HiveColor.entries) {
+            val alliance = if (color == HiveColor.RED) SimAlliance.RED else SimAlliance.BLUE
+            val start = SimField.startSide(alliance)
+            val tipped = if (color == HiveColor.RED) Math.PI / 3 else -Math.PI / 3
+            for ((angle, side) in listOf(0.0 to start, tipped to -start)) {
+                val lip = checkNotNull(HiveAutoAim.upperLip(color, angle))
+                assertEquals(side == SimField.AUDIENCE, lip.audienceSide)
+                assertEquals(SimField.hiveX(alliance) - SimField.CENTER, lip.point.x / .0254, 1e-8)
+                assertEquals(SimField.lipY(side, true) - SimField.CENTER, lip.point.y / .0254, 1e-8)
+                assertEquals(SimField.lipZ(true), lip.point.z / .0254, 1e-8)
+            }
+            assertNull(HiveAutoAim.upperLip(color, tipped / 2))
+        }
     }
 
     @Test fun targetFollowsUpperCellWhenHiveTips() {

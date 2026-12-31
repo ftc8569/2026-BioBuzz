@@ -50,6 +50,7 @@ class PhasedSubsystemTest {
         shooter.sampleBlockerReference(true)
         shooter.startBlockerControl()
         clearInvocations(m1, m2, servo)
+        `when`(m1.velocity).thenReturn(1050.0)
         shooter.beginFrame()
         verify(m1).currentPosition
         verify(m2).currentPosition
@@ -58,14 +59,13 @@ class PhasedSubsystemTest {
         clearInvocations(m1, m2, servo)
         shooter.setControlMode(ShooterSubsystem.ControlMode.MANUAL_POWER)
         shooter.updateShot(0.5, ShooterSubsystem.ControlMode.MANUAL_POWER)
-        shooter.setManualBlockerOpen(true)
         assertEquals(0.5, shooter.flywheelPower1, 0.0)
-        assertEquals(0.65, shooter.blockerCommandedPosition, 0.0)
+        assertEquals(0.92, shooter.blockerCommandedPosition, 0.0)
         verifyNoInteractions(m1, m2, servo)
         shooter.commitOutputs()
         verify(m1).power = 0.5
         verify(m2).power = 0.5
-        verify(servo).position = 0.65
+        verify(servo).position = 0.92
         verifyNoMoreInteractions(m1, m2, servo)
         clearInvocations(m1, m2, servo)
         shooter.commitOutputs()
@@ -74,7 +74,7 @@ class PhasedSubsystemTest {
         shooter.forceStop()
         verify(m1).power = 0.0
         verify(m2).power = 0.0
-        verify(servo).position = 0.78
+        verify(servo).position = 0.0
     }
 
     @Test fun `intake buffers final output and suppresses unchanged writes`() {

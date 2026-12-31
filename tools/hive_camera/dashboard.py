@@ -11,8 +11,10 @@ import threading
 import time
 import websocket
 
-from hive_snapscript import UP_CAMERA
+from hive_snapscript import ROBOT_CAMERA, camera_mount
 from snap_result import decode_snap_result
+
+_TEST_CAMERA = camera_mount(0, 0)
 
 
 _STALE_AFTER = 0.250
@@ -179,7 +181,9 @@ class DashboardService:
         return output[7] if isinstance(output, (list, tuple)) and len(output) >= 8 else None
 
     def _publish_packet(self, packet, host, now, last_timestamp):
-        result = decode_snap_result(packet, UP_CAMERA)
+        body = packet.get('Results', packet)
+        test_profile = isinstance(body, dict) and body.get('pID') == 9
+        result = decode_snap_result(packet, _TEST_CAMERA if test_profile else ROBOT_CAMERA)
         timestamp = self._frame_timestamp(packet)
         if timestamp is not None:
             result['frame_timestamp'] = timestamp

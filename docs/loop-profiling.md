@@ -17,7 +17,7 @@ The synchronous NextFTC TeleOp commits joystick drive before polling sensors in 
 and vision fusion update at up to 50 Hz while the shoot request is idle and on
 each control frame while aiming or chasing. The chassis-aim mode updates pose every frame.
 Drive encoder deltas are sampled for chassis-aim details only. Active LQR
-samples the primary flywheel every frame. Beam and turret reads share the hub
+samples the primary flywheel every frame. Beam reads share the hub
 cache with any required motor feedback.
 
 ## BioBuzz Async SDK TeleOp
@@ -27,7 +27,7 @@ outputs. The APK on this branch excludes BlazeFTC. After the starting pose is
 set, the OpMode primes the hub inputs once and starts a single SDK polling
 thread. Each poll takes one bulk packet per hub. Digital beams use the
 configured SDK 12 digital ports directly in those packets, avoiding separate
-pin-direction queries. The turret uses raw ticks. The flywheel uses the
+pin-direction queries. The flywheel uses the
 magnitude of the driveFL velocity. Debounce and LQR use the sample clock so
 repeating a frame does not manufacture new evidence of readiness.
 
@@ -92,7 +92,7 @@ workaround if the NextFTC dependency is upgraded.
 | Loop work total | Work between the NextFTC pre-update and post-update hooks, including reporting and bulk-cache clearing |
 | Drive total | The entire driver-control callback, including its nested sections |
 | Hub cache refresh and explicit bulk reads | Clear hub caches and prime them for required motor feedback |
-| Pollen beam and turret reads | Beam and turret reads, including on-demand hub transactions |
+| Pollen beam reads | Beam reads, including on-demand hub transactions |
 | Drive encoder reads | Four cached drive encoder reads and delta calculations on detailed display frames |
 | Pinpoint location read | Normal Pinpoint update and pose conversion |
 | Pinpoint initial pose write | Starting-pose write when the OpMode starts |

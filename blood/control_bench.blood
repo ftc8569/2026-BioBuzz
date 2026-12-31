@@ -2,7 +2,7 @@
 pub fn control_bench(count: u64) -> f64 {
     let pivot = Pose2 { x: 0.09, y: -0.08, heading: 0.05 }
     let gate = FireGate {}
-    let presets = Presets { index: 145 } // Frozen 3240 RPM trace
+    let presets = Presets { index: 146 } // Frozen 3240 RPM trace
     let delay = BlockerDelay {}
     let total = 0.0
     for i in 0..count {
@@ -18,7 +18,7 @@ pub fn control_bench(count: u64) -> f64 {
                              0.05 + delay.remaining(now), if step < 60 { .Some(3.2) } else { .None })
         let ready = gate.qualify(shot.is_some() && step >= 7 && step <= 55 && step != 38, now / 1_000_000)
         let request = feed_power(step == 35, if step == 76 { -1.0 } else { 0.0 }, power,
-                                 1.0, manual, ready, step == 64, presets.minimum(step.to_f64() * 0.02))
+                                 1.0, ready, presets.minimum(step.to_f64() * 0.02))
         let intake = delay.apply(request, ready, true, now)
         delay.commit(if step == 18 { .None } else { .Some(ready) }, now)
         let score = power + 2.0 * intake + (if ready { 5.0 } else { 0.0 })
@@ -39,7 +39,7 @@ pub fn auto_bench(count: u64) -> f64 {
         let actual = Pose2 { x: goal.x + offset, y: 12.0, heading: goal.heading + (i % 4).to_f64() * 0.01 }
         let aligned = actual.near(goal, 2.0, 3.0)
         let open = aligned && i > 13
-        let power = feed_power(false, 0.0, 0.72, 1.0, false, open, false, 0.0)
+        let power = feed_power(false, 0.0, 0.72, 1.0, open, 0.0)
         delay.commit(.Some(open), now)
         let feed = delay.apply(power, open, false, now)
         let result = shot.tick(now, feed)

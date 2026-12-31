@@ -1,87 +1,65 @@
 package org.firstinspires.ftc.teamcode.teleop.controls
 
 import kotlin.math.abs
+import kotlin.math.ceil
+
+// A nominal 90° command measured about 89° at the turret.
+internal const val TURRET_TRAVEL = 416.7 * 89.0 / 90.0
+internal const val TURRET_LIMIT = 90.0
 
 internal data class TurretCalibration(
-    val ticksPerTurn: Double,
-    val encoderSign: Int,
-    val minDegrees: Double,
-    val maxDegrees: Double
+    val minDegrees: Double = -TURRET_LIMIT,
+    val maxDegrees: Double = TURRET_LIMIT,
+    val fullTravelMillis: Long = 1000L
 ) {
-    val valid = ticksPerTurn.isFinite() && ticksPerTurn > 0 &&
-        (encoderSign == 1 || encoderSign == -1) &&
-        minDegrees in -180.0..-5.0 && maxDegrees in 5.0..180.0
+    val valid = minDegrees in -TURRET_LIMIT..0.0 && maxDegrees in 0.0..TURRET_LIMIT &&
+        minDegrees < maxDegrees && fullTravelMillis in 1..60_000
 
-    fun reachable(angle: Double) = angle >= minDegrees && angle <= maxDegrees
+    fun position(angle: Double): Double? =
+        if (valid && angle in minDegrees..maxDegrees) 0.5 + angle / TURRET_TRAVEL else null
 }
 
-/** Bounded travel with a motion watchdog that latches until the operator recenters. */
-internal class TurretControl(private val nowMs: () -> Long = { System.nanoTime() / 1_000_000 }) {
-    private var centered = false
-    private var centerTicks = 0
-    private var motionStarted = 0L
-    private var motionAngle = 0.0
-    private var direction = 0
-
-    var ready = false
+/** Only successful writes advance the estimate. No shaft feedback is available. */
+internal class TurretControl(private val calibration: TurretCalibration) {
+    var lastPosition: Double? = null
         private set
-    var faulted = false
+    var settledAt = 0L
         private set
 
-    fun center(ticks: Int) {
-        centerTicks = ticks
-        centered = true
-        ready = false
-        faulted = false
-        direction = 0
+    // Normalize equivalent camera bearings before checking travel.
+    fun bearing(degrees: Double): Double {
+        val alternate = if (degrees < 0) degrees + 360.0 else degrees - 360.0
+        val lastDegrees = ((lastPosition ?: 0.5) - 0.5) * TURRET_TRAVEL
+        return if (calibration.position(alternate) != null &&
+            (calibration.position(degrees) == null || abs(alternate - lastDegrees) < abs(degrees - lastDegrees))
+        ) alternate else degrees
     }
 
-    private fun degrees(ticks: Int, calibration: TurretCalibration): Double {
-        if (!centered || !calibration.valid) return Double.NaN
-        return (ticks.toLong() - centerTicks) * calibration.encoderSign * 360.0 / calibration.ticksPerTurn
+    fun target(degrees: Double?, tolerance: Double = 2.0): Double? {
+        val position = calibration.position(degrees ?: return null) ?: return null
+        val last = lastPosition ?: return position
+        // Ignore small tracking corrections to avoid constantly restarting the localization delay.
+        return if (degrees != calibration.minDegrees && degrees != calibration.maxDegrees &&
+            abs(position - last) * TURRET_TRAVEL <= tolerance) last else position
     }
 
-    fun angle(ticks: Int, calibration: TurretCalibration): Double? =
-        degrees(ticks, calibration).takeIf { it.isFinite() }
+    fun ready(position: Double?, now: Long) = position != null && position == lastPosition && now >= settledAt
 
-    fun jog(ticks: Int, direction: Int, calibration: TurretCalibration): Double {
-        val current = degrees(ticks, calibration)
-        return when {
-            faulted || !current.isFinite() -> 0.0
-            direction < 0 && current > calibration.minDegrees -> -0.12
-            direction > 0 && current < calibration.maxDegrees -> 0.12
-            else -> 0.0
-        }
+    fun committed(position: Double, now: Long): Long {
+        val previous = lastPosition
+        if (previous == position) return 0
+        // With an unknown startup position budget the farther endpoint. A retarget must
+        // account for travel still in progress, bounded by one full stroke.
+        val distance = if (previous == null) maxOf(position, 1.0 - position) else abs(position - previous)
+        val pending = if (previous == null) 0L else (settledAt - now).coerceAtLeast(0)
+        val delay = minOf(calibration.fullTravelMillis, pending + ceil(distance * calibration.fullTravelMillis).toLong())
+        lastPosition = position
+        settledAt = now + delay
+        return delay
     }
 
-    fun track(ticks: Int, targetDegrees: Double?, calibration: TurretCalibration): Double {
-        ready = false
-        val current = degrees(ticks, calibration)
-        if (!current.isFinite()) return 0.0
-        if (faulted || targetDegrees == null || !calibration.reachable(targetDegrees) || !calibration.reachable(current)) {
-            direction = 0
-            return 0.0
-        }
-        val error = targetDegrees - current
-        val distance = abs(error)
-        ready = distance <= 2.0
-        if (ready) {
-            direction = 0
-            return 0.0
-        }
-        val sign = if (error > 0) 1 else -1
-        if (stalled(sign, current, nowMs())) return 0.0
-        return sign * (distance * 0.015).coerceIn(0.08, 0.25)
-    }
-
-    private fun stalled(sign: Int, current: Double, now: Long): Boolean {
-        if (sign != direction || (current - motionAngle) * sign >= 0.75) {
-            direction = sign
-            motionStarted = now
-            motionAngle = current
-        } else if (now - motionStarted >= 400) {
-            faulted = true
-        }
-        return faulted
+    fun reset() {
+        lastPosition = null
+        settledAt = 0L
     }
 }

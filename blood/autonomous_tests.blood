@@ -63,10 +63,9 @@ test "calibrated route commits both transfers and shuts down on both alliances" 
     for blue in [true, false] {
         let auto = autonomous(.Collection, blue)
         let bus = MechBus {}
-        auto.config.calibration.ticks_per_turn = 1440.0
         auto.angles = [0.0, 0.0]
-        auto.reference(Pad {}, 0)
-        auto.reference(Pad { x: true, y: true }, 0)
+        auto.reference(Pad {})
+        auto.reference(Pad { y: true })
         auto.start(mut bus)
         let polls = [false; 2]
         for i in 0..200 {
@@ -76,13 +75,14 @@ test "calibrated route commits both transfers and shuts down on both alliances" 
             let s = Sensors { now: i.to_i64() * 20_000_000, odometry: step.goal, flywheel_ticks: 1512.0 }
             auto.step(s, false, .None, mut bus)
             if step.kind == .Shoot && bus.output[4] > 0.0 {
-                assert bus.output[10] == 0.65 && bus.output[4] == 1.0
+                assert bus.output[10] == 0.92 && bus.output[4] == 1.0
                 polls[if index == 0 { 0 } else { 1 }] = true
             }
         }
         assert polls[0] && polls[1]
         assert auto.run.status == .Done && auto.run.skipped == 0
-        for i in 0..10 { assert bus.output[i] == 0.0 }
+        for i in 0..MECH_TURRET { assert bus.output[i] == 0.0 }
+        assert !bus.turret_enabled[0] && !bus.turret_enabled[1]
     }
 }
 
@@ -114,14 +114,16 @@ test "autonomous feed delay begins at the successful open write" {
     for course in [Course.Basic, Course.Collection] {
         let auto = autonomous(course, false)
         let bus = MechBus {}
-        auto.config.calibration.ticks_per_turn = 1440.0
         auto.angles[0] = 0.0
-        auto.reference(Pad {}, 0)
-        auto.reference(Pad { x: true, y: true }, 0)
+        auto.reference(Pad {})
+        auto.reference(Pad { y: true })
         auto.start(mut bus)
         let s = Sensors { now: 20_000_000, odometry: auto.plan.start, flywheel_ticks: 1512.0 }
         auto.step(s, true, .None, mut bus)
-        assert bus.output[MECH_BLOCKER] == 0.65 && bus.output[MECH_INTAKE] == 0.0
+        assert bus.output[MECH_BLOCKER] == 0.0 && bus.output[MECH_TURRET] == 0.5
+        s.now += 500_000_000
+        auto.step(s, true, .None, mut bus)
+        assert bus.output[MECH_BLOCKER] == 0.92 && bus.output[MECH_INTAKE] == 0.0
         s.now += 199_999_999
         auto.step(s, true, .None, mut bus)
         assert bus.output[MECH_INTAKE] == 0.0
@@ -163,18 +165,19 @@ test "collection starts the intake and path timer on releasing the shot hold" {
 test "autonomous clears stale motors and aborts on a failed open write" {
     let auto = autonomous(.Close, false)
     let bus = MechBus {}
-    for i in MECH_INTAKE..MECH_BLOCKER { bus.output[i] = 0.7 }
-    auto.config.calibration.ticks_per_turn = 1440.0
+    for i in MECH_INTAKE..MECH_TURRET { bus.output[i] = 0.7 }
     auto.angles[0] = 0.0
-    auto.reference(Pad {}, 0)
-    auto.reference(Pad { x: true, y: true }, 0)
+    auto.reference(Pad {})
+    auto.reference(Pad { y: true })
     auto.start(mut bus)
-    for i in MECH_INTAKE..MECH_BLOCKER { assert bus.output[i] == 0.0 }
+    for i in MECH_INTAKE..MECH_TURRET { assert bus.output[i] == 0.0 }
     bus.offline[MECH_BLOCKER] = true
     let s = Sensors { now: 20_000_000, odometry: auto.plan.start, flywheel_ticks: 1512.0 }
     auto.step(s, true, .None, mut bus)
-    assert auto.run.status == .Fault && bus.output[MECH_BLOCKER] == 0.78
-    for i in 0..MECH_BLOCKER { assert bus.output[i] == 0.0 }
+    s.now += 500_000_000
+    auto.step(s, true, .None, mut bus)
+    assert auto.run.status == .Fault && bus.output[MECH_BLOCKER] == 0.0
+    for i in 0..MECH_TURRET { assert bus.output[i] == 0.0 }
 }
 
 test "chase ending inside the parking tolerance requests no path" {

@@ -84,6 +84,15 @@ internal class HiveAutoAim {
         private val INVALID = HiveAimRequest(status = "Invalid aim configuration")
         private val TOO_CLOSE = HiveAimRequest(status = "Too close to HIVE for heading lock")
 
+        /** Midpoint of the raised opening's lower edge (field manual §9.6, figures 9-9 to 9-11).
+         * Use the measured tip to select the raised stop so angle noise cannot shift the lip. */
+        fun upperLip(color: HiveColor, angle: Double): HiveAimTarget? {
+            val cell = upperCell(color, angle) ?: return null
+            val x = if (color == HiveColor.RED) -12.75 else 12.75
+            val y = if (cell.audienceSide) -19.27 else 19.27
+            return cell.copy(point = Vec3(x, y, 53.5) * METERS_PER_INCH)
+        }
+
         fun upperCell(color: HiveColor, angle: Double): HiveAimTarget? {
             if (!angle.isFinite()) return null
             val (front, back) = HiveFieldModel.cellCenters(color == HiveColor.RED, angle)

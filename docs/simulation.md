@@ -15,8 +15,8 @@ tools/sim/stress.sh       # 200 random runs of each auto; takes 5 to 15 minutes
 ## Sideswipe assumptions
 
 The simulated flywheel encoder is connected to `driveFL`. The simulator confirms
-a closed blocker and a centered turret for shooting autos. It uses zero-degree
-route angles and a fixed turret encoder for those tests. It cannot verify real
+a closed blocker for shooting autos. It uses zero-degree route angles and
+the positional turret travel timer for those tests. It cannot verify real
 turret travel, angle calibration or moving-shot accuracy. Production route angles
 stay unset until calibrated.
 
@@ -145,7 +145,7 @@ Left alone, for the team to decide:
 - **The 4th preload ball misses.** Three POLLEN and the 3 NECTAR already there tip the HIVE, so the 4th arrives when the other side is up.
 - **The old basic autos hit the HIVE frame.** Basic red and blue meet the frame at about 50 in/s. Keep them off the robot until their paths change.
 - **Close-park autos start at y = 6.6 in facing the wall.** That fits only a robot up to 13.2 in long. An 18 in robot also grazes the end of a HIVE bar.
-- **The shooter may refuse to fire.** The blocker opens only within 1% of the target speed, and the controller cannot remove a steady error. With flywheels that give 8% fewer RPM per volt than `kV` says, every auto waits 7 s, keeps its balls and parks. With `kA` set from the real spin-up time, the same flywheels shoot. In chassis-aim mode, the right bumper uses the RPM gate and G1 Y uses the manual timer. Automatic mode also requires a valid turret solution and detected pollen.
+- **The shooter may refuse to fire.** Autonomous requires measured RPM within 1% of target. TeleOp uses a window of up to 60 RPM. With flywheels that give 8% fewer RPM per volt than `kV` says, every auto waits 7 s, keeps its balls and parks. With `kA` set from the real spin-up time, the same flywheels shoot. In chassis-aim mode, both the right bumper and G1 Y require measured RPM. TeleOp feeds after the blocker delay even without a turret solution or detected pollen.
 - **Being set down 2 degrees crooked** moves the far parking spot about 3 in, sometimes out of the LOADING ZONE.
 
 Do not raise `kA` without measuring: a value too large for the real flywheel can make the controller overreact.

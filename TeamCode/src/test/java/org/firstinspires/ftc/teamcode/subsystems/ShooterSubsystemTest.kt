@@ -98,7 +98,6 @@ class ShooterSubsystemTest {
         val rig = Rig(startBlocker = false)
         verify(rig.blocker, never()).setPosition(anyDouble())
         rig.shooter.setControlMode(ControlMode.MANUAL_POWER)
-        rig.shooter.setManualBlockerOpen(true)
         rig.shooter.setFlywheelPower(0.0)
         rig.shooter.forceStop()
         verify(rig.blocker, never()).setPosition(anyDouble())
@@ -122,15 +121,15 @@ class ShooterSubsystemTest {
         rig.shooter.commitOutputs()
         assertTrue(rig.shooter.feedReady)
         assertFalse(rig.shooter.blockerOpen)
-        verify(rig.blocker, never()).setPosition(0.65)
+        verify(rig.blocker, never()).setPosition(0.92)
         rig.shooter.permitBlocker(true)
         rig.shooter.commitOutputs()
-        verify(rig.blocker).setPosition(0.65)
+        verify(rig.blocker).setPosition(0.92)
         rig.shooter.permitBlocker(false)
         rig.now += 150_000_000
         rig.shooter.commitOutputs()
         assertFalse(rig.shooter.blockerOpen)
-        verify(rig.blocker, atLeast(2)).setPosition(0.78)
+        verify(rig.blocker, atLeast(2)).setPosition(0.0)
     }
 
     @Test fun `diagnostic uses the exact RPM and frozen model with the frame battery sample`() {
@@ -193,7 +192,7 @@ class ShooterSubsystemTest {
         rig.now += 3_000_000_000L
         rig.shooter.beginFrame(readFeedback = false, includeDiagnostics = false)
         rig.shooter.updateShot(0.5, ControlMode.MANUAL_POWER)
-        assertTrue(rig.shooter.feedReady)
+        assertFalse(rig.shooter.feedReady)
         rig.shooter.setFlywheelPower(0.0)
         assertFalse(rig.shooter.feedReady)
         verifyNoInteractions(rig.motor1, rig.motor2)
@@ -214,7 +213,7 @@ class ShooterSubsystemTest {
             assertEquals(rpm, rig.shooter.measuredRpm1, 1e-9)
             assertEquals(expected, rig.shooter.flywheelPower1, 1e-9)
             assertEquals(expected, rig.shooter.flywheelPower2, 1e-9)
-            assertEquals(0.78, rig.shooter.blockerCommandedPosition, 0.0)
+            assertEquals(0.0, rig.shooter.blockerCommandedPosition, 0.0)
             if (index > 0) assertEquals(100.0, rig.shooter.lqrFrequencyHz, 1e-9)
         }
         for (motor in listOf(rig.motor1, rig.motor2)) {
@@ -270,6 +269,17 @@ class ShooterSubsystemTest {
         for (stage in listOf(LoopStage.SHOOTER_OUTPUT,
                 LoopStage.BLOCKER_OUTPUT, LoopStage.VOLTAGE_POLL)) {
             assertTrue(samples.getValue(stage).calls > 0)
+        }
+    }
+
+    @Test fun `rebuilt flywheel feedforward takes more duty at lower voltage`() {
+        val rig = Rig()
+        rig.rpm(1500.0)
+        for (voltage in listOf(12.0, 10.0, 7.0)) {
+            rig.voltage = voltage
+            rig.step(power = 1500.0 / 4500.0)
+            assertEquals((7.30 / voltage).coerceAtMost(1.0), rig.power1, 1e-9)
+            assertEquals(rig.power1, rig.power2, 0.0)
         }
     }
 
@@ -401,9 +411,9 @@ class ShooterSubsystemTest {
         assertTrue(rig.shooter.blockerOpen)
         assertFalse(rig.shooter.atSpeed)
         assertEquals(0.64, FeedControls.intakePower(false, 0.0, 0.64, 0.64,
-            ControlMode.VELOCITY_LQR, rig.shooter.feedReady, false), 0.0)
+            rig.shooter.feedReady), 0.0)
         assertEquals(0.0, FeedControls.intakePower(true, 0.0, 0.64, 0.64,
-            ControlMode.VELOCITY_LQR, rig.shooter.feedReady, false), 0.0)
+            rig.shooter.feedReady), 0.0)
         rig.rpm(3025.0, 2880.0)
         rig.step(20)
         assertTrue(rig.shooter.feedReady)
@@ -494,8 +504,11 @@ class ShooterSubsystemTest {
         val rig = Rig()
         rig.step(mode = ControlMode.MANUAL_POWER)
         assertEquals(0.64, rig.power1, 0.0)
-        rig.shooter.setManualBlockerOpen(true)
+        assertFalse(rig.shooter.blockerOpen)
+        rig.rpm(2880.0)
+        rig.step(20, mode = ControlMode.MANUAL_POWER)
         assertTrue(rig.shooter.blockerOpen)
+        rig.rpm(0.0)
         rig.step(20, mode = ControlMode.VELOCITY_LQR)
         assertFalse(rig.shooter.blockerOpen)
         rig.shooter.setFlywheelPower(0.0)

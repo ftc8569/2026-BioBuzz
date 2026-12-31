@@ -39,10 +39,10 @@ def camera_mount(tilt_from_vertical_deg, roll_deg):
             @ LEVEL_CAMERA
             @ rz(math.radians(roll_deg)))
 
-CAMERA_TILT_FROM_VERTICAL_DEG = 0.0
+CAMERA_TILT_FROM_VERTICAL_DEG = 40.0
 CAMERA_ROLL_DEG = 0.0
 UP_CAMERA = camera_mount(CAMERA_TILT_FROM_VERTICAL_DEG, CAMERA_ROLL_DEG)
-ROBOT_CAMERA = camera_mount(40.0, 180.0)
+ROBOT_CAMERA = UP_CAMERA.copy()
 # Assumes the lens tilts toward robot +X; verify the mounting before gyro use.
 CAMERA_TO_ROBOT = UP_CAMERA.copy()
 
@@ -236,7 +236,16 @@ def runPipeline(image,llrobot):
         _detector=apriltag('tag36h11')
     observations=[]
     detection_image=cv2.resize(gray,None,fx=DETECTOR_SCALE,fy=DETECTOR_SCALE,interpolation=cv2.INTER_AREA)
-    for d in _detector.detect(detection_image):
+    detections = list(_detector.detect(detection_image))
+    # Retry only if no HIVE tag decoded. Meter the median to ignore isolated
+    # lights. Apply gain only to the detector input, never the displayed frame.
+    if not any(int(tag['id']) in NOMINAL for tag in detections):
+        level = float(np.median(detection_image[::8,::8]))
+        gain = min(8.0, 175.0 / max(1.0, level))
+        if gain > 1.0:
+            boosted = cv2.convertScaleAbs(detection_image, alpha=gain)
+            detections = _detector.detect(boosted)
+    for d in detections:
         tag_id=int(d['id'])
         if tag_id not in NOMINAL:continue
         corners=np.asarray(d['lb-rb-rt-lt'])/DETECTOR_SCALE
